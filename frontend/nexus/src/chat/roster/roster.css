@@ -48,6 +48,77 @@
   outline-offset: 1px;
 }
 
+.jg-roster-section-toggle--hermes {
+  flex: 1 1 auto;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--jg-text-muted, var(--jg-text-3));
+}
+
+.jg-roster-row-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.jg-roster-row-age {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--jg-text-muted, var(--jg-text-3));
+  font-variant-numeric: tabular-nums;
+}
+
+.jg-roster-branch {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 16px;
+}
+
+.jg-roster-more-sessions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--jg-text-muted, var(--jg-text-3));
+  font-size: 12.5px;
+  font-weight: 400;
+  padding: 4px 8px 6px 4px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.jg-roster-branch-elbow {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  border-left: 1.5px solid var(--border-subtle);
+  border-bottom: 1.5px solid var(--border-subtle);
+  border-bottom-left-radius: 5px;
+  margin-top: -6px;
+}
+
+.jg-roster-more-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.jg-roster-more-chevron {
+  flex: 0 0 auto;
+  transition: transform 120ms ease;
+}
+
+.jg-roster-more-chevron--open {
+  transform: rotate(90deg);
+}
+
 .jg-roster-count {
   font-size: 11px;
   font-weight: 500;
@@ -248,6 +319,7 @@
 }
 
 @media (max-width: 599px), (max-height: 499px) and (max-width: 960px) {
+  .jg-roster-empty-groups,
   .jg-rail-create-bar,
   .jg-roster-group-add {
     display: none;
@@ -453,5 +525,33 @@
   .jg-roster-row,
   .jg-roster-caret {
     transition-duration: 1ms;
+  }
+}
+
+.jg-roster .jg-roster-row-main { min-width: 0; gap: 10px; padding-block: 8px; }
+.jg-roster .jg-roster-row-text { gap: 3px; }
+.jg-roster .jg-roster-row-title { font-size: 14px; font-weight: 580; min-width: 0; }
+.jg-roster-row-title-line time {
+  margin-inline-start: auto;
+  white-space: nowrap;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--nx-chat-dim, currentColor);
+}
+/* The pinned agent is a shortcut; conversations own the reading column. */
+.jg-roster .jg-conversations { gap: 0; }
+.jg-conversations .jg-roster-row-main { min-height: 52px; padding-block: 6px; }
+.jg-conversations .jg-roster-row-title { font-size: 15px; }
+.jg-conversations .jg-roster-row + .jg-roster-row:not(.jg-roster-row--selected) {
+  border-block-start: 1px solid var(--nx-chat-border-subtle);
+}
+.jg-roster .jg-roster-agent-block > .jg-roster-row .jg-roster-row-main { padding-block: 4px; }
+@keyframes roster-working { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-effects='off'], [data-effects='reduced']) .jg-roster-status-dot[data-status='working'] {
+    animation: roster-working 1.8s ease-in-out infinite;
+  }
+  :root:not([data-effects='off'], [data-effects='reduced']) :is(.jg-roster-row, .nx-activity summary, .nx-chat-chip) {
+    transition: background-color 140ms ease, box-shadow 140ms ease;
   }
 }

@@ -208,25 +208,54 @@ export function AppShell({
 
   useEffect(() => {
     const vv = window.visualViewport;
+    const root = document.documentElement.style;
+    let nativeHeight = 0;
+    let restingHeight = window.innerHeight;
+    let restingWidth = window.innerWidth;
+    const reset = () => {
+      root.removeProperty('--jg-typing-height');
+      root.removeProperty('--jg-typing-top');
+    };
     const onResize = () => {
-      if (!vv || Math.abs(vv.scale - 1) > 0.01) return;
-      const covered = window.innerHeight - vv.height > 140;
-      const root = document.documentElement.style;
-      if (covered) root.setProperty('--jg-typing-height', `${Math.round(vv.height)}px`);
-      else root.removeProperty('--jg-typing-height');
+      if (vv && Math.abs(vv.scale - 1) > 0.01) return;
+      // WKWebView can pan the visual viewport, resize it, or only report
+      // the keyboard frame. Both heights describe the same obstruction.
+      const layout = window.innerHeight;
+      const visual = vv?.height ?? layout;
+      // The host may shrink innerHeight before or after the native event.
+      // Keep the unfocused layout as the reference, never subtract twice.
+      const editing = document.activeElement?.matches('textarea,input,[contenteditable=true]');
+      if (restingWidth !== window.innerWidth || (!nativeHeight && !editing && layout - visual <= 140)) {
+        restingWidth = window.innerWidth;
+        restingHeight = layout;
+      } else if (!nativeHeight) restingHeight = Math.max(restingHeight, layout);
+      const covered = nativeHeight > 0 || layout - visual > 140;
+      if (covered) {
+        const nativeRoom = Math.max(restingHeight, layout) - nativeHeight;
+        const rawHeight = Math.min(visual, layout, nativeRoom > 0 ? nativeRoom : layout);
+        const height = Math.max(260, Math.floor(rawHeight));
+        root.setProperty('--jg-typing-height', `${height}px`);
+        root.removeProperty('--jg-typing-top');
+        if (window.scrollY > 0 || (vv?.offsetTop ?? 0) > 0) {
+          window.scrollTo(0, 0);
+        }
+      } else reset();
       setKeyboardOpen(covered);
     };
     const onIosKeyboard = (e: Event) => {
-      const detail = (e as CustomEvent<{ visible?: boolean }>).detail;
-      if (typeof detail?.visible === 'boolean') setKeyboardOpen(detail.visible);
+      const detail = (e as CustomEvent<{ visible: boolean; height: number }>).detail;
+      nativeHeight = detail?.visible && Number.isFinite(detail.height) ? Math.max(0, detail.height) : 0;
+      onResize();
     };
     onResize();
+    vv?.addEventListener('scroll', onResize, { passive: true });
     vv?.addEventListener('resize', onResize, { passive: true });
     window.addEventListener('resize', onResize, { passive: true });
     window.addEventListener('orientationchange', onResize, { passive: true });
     window.addEventListener('jaeger:ios-keyboard', onIosKeyboard);
     return () => {
-      document.documentElement.style.removeProperty('--jg-typing-height');
+      reset();
+      vv?.removeEventListener('scroll', onResize);
       vv?.removeEventListener('resize', onResize);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);

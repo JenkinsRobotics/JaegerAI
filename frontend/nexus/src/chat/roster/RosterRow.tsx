@@ -5,8 +5,22 @@ import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { ChevronDown, Ellipsis, Pin } from 'lucide-react';
 import type { RosterStatus } from '../../gateway/rosterTypes.ts';
 
+function formatCompactAge(updatedAt?: number): string | null {
+  if (!updatedAt || !Number.isFinite(updatedAt)) return null;
+  const diffMs = Math.max(0, Date.now() - updatedAt);
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 1) return 'now';
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return `${days}d`;
+  return `${Math.floor(days / 7)}w`;
+}
+
 export interface RosterRowProps {
   title: string;
+  updatedAt?: number;
   subtitle?: string | null;
   status: RosterStatus;
   statusLabel: string;
@@ -24,6 +38,7 @@ export interface RosterRowProps {
 
 export function RosterRow({
   title,
+  updatedAt,
   subtitle,
   status,
   statusLabel,
@@ -57,7 +72,10 @@ export function RosterRow({
     }
   };
 
+  const ageLabel = formatCompactAge(updatedAt);
   const statusTone = failed ? 'stalled' : status;
+  const showDot = statusTone !== 'idle' || (updatedAt != null && Date.now() - updatedAt < 7 * 86400_000);
+  const showSubLine = Boolean(subtitle) || statusTone === 'working' || statusTone === 'waiting_on_you' || statusTone === 'stalled';
 
   return (
     <div
@@ -84,15 +102,24 @@ export function RosterRow({
             {pinned ? <Pin size={11} className="jg-roster-pin" aria-label="Pinned" /> : null}
             <span className="jg-roster-row-title">{title}</span>
           </span>
-          <span className="jg-roster-row-sub">
-            <span className="jg-roster-status-dot" data-status={statusTone} aria-hidden="true" />
-            <span className="jg-roster-status-label" data-status={statusTone}>
-              {statusLabel}
+          {showSubLine ? (
+            <span className="jg-roster-row-sub">
+              {statusTone !== 'idle' ? (
+                <span className="jg-roster-status-label" data-status={statusTone}>
+                  {statusLabel}
+                </span>
+              ) : null}
+              {statusTone !== 'idle' && subtitle ? <span className="jg-roster-sub-sep" aria-hidden="true">·</span> : null}
+              {subtitle ? <span className="jg-roster-sub-extra">{subtitle}</span> : null}
             </span>
-            {subtitle ? <span className="jg-roster-sub-sep" aria-hidden="true">·</span> : null}
-            {subtitle ? <span className="jg-roster-sub-extra">{subtitle}</span> : null}
-          </span>
+          ) : null}
         </span>
+        {(ageLabel || showDot) ? (
+          <span className="jg-roster-row-meta">
+            {showDot ? <span className="jg-roster-status-dot" data-status={statusTone} aria-hidden="true" /> : null}
+            {ageLabel ? <time className="jg-roster-row-age">{ageLabel}</time> : null}
+          </span>
+        ) : null}
       </button>
       <span className="jg-roster-row-tools">
         {expandable && onToggleExpand ? (

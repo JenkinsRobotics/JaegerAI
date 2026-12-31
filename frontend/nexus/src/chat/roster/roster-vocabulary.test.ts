@@ -63,3 +63,11 @@ test('Legacy backend role strings (specialist, subagent, bot) are mapped to §1 
   assert.equal(roster.team.find((t) => t.id === 'helper')?.role, 'Worker');
   assert.equal(roster.team.find((t) => t.id === 'ops')?.role, 'Teammate');
 });
+
+test('chat roster uses Hermes-style Group chats and Agents sections with nested sessions', () => {
+  const source = readFileSync(new URL('./ChatRoster.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /ROSTER_SECTION_LABELS\.(lead|team|active|groups)/);
+  assert.match(source, /aria-label="Group chats"/);
+  assert.match(source, /aria-label="Agents"/);
+  assert.match(source, /jg-roster-more-sessions/);
+});

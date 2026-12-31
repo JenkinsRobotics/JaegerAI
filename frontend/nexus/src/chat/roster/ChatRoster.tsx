@@ -1,10 +1,8 @@
-// Workstream D: Chat roster view (Team layout).
-// Layout top-to-bottom: Lead (pinned on top) -> Active (auto, needs-you > running > recent, hidden when empty, project-filterable)
-// -> Group chats -> Team (collapsed by default, Workers nested under parent Teammate) -> Archived and hidden footer.
+// One inbox; role controls permissions, never position.
 // Collapsible section persistence adapted from AetherStudio/core/ui/src/CollapsibleSidebar.tsx
 // (Apache-2.0, Copyright Jonathan Jenkins and Jenkins Robotics).
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Eye, Plus, Users } from 'lucide-react';
+import { ChevronDown, ChevronRight, Eye, Plus } from 'lucide-react';
 import type { NavigationAgent, SubagentRun } from '../../gateway/types.ts';
 import type { AssignmentSummary, RosterSessionSummary } from '../../gateway/rosterTypes.ts';
 import {
@@ -18,10 +16,9 @@ import { useLiveWorkFeed } from '../../work/useLiveWorkFeed.ts';
 import { WorkerDrilldown, type WorkerDrilldownTarget } from '../../work/WorkerDrilldown.tsx';
 import { AgentBlobAvatar, GroupClusterAvatar } from '../AgentBlobAvatar.tsx';
 import {
-  buildChatRoster,
+  buildChatRoster, PRIMARY_AGENT_ID,
   footerCount,
   ROSTER_SECTION_LABELS,
-  type RosterActiveItem,
   type RosterAgent,
   type RosterGroup,
   type RosterThread,
@@ -40,7 +37,7 @@ import {
 import { RosterRow } from './RosterRow.tsx';
 import './roster.css';
 
-const TEAM_STORAGE_KEY = 'jaeger-roster-section-team';
+const INBOX_PINS_KEY = 'jaeger.agent.pins.v2';
 const FOOTER_STORAGE_KEY = 'jaeger-roster-section-footer';
 const GROUP_PINS_KEY = 'jaeger.group.pins.v1';
 const AGENT_PINS_KEY = 'jaeger.agent.pins.v1';
@@ -118,11 +115,16 @@ export function ChatRoster({
   const [archivedLoaded, setArchivedLoaded] = useState(false);
   const [projectFilter, setProjectFilter] = useState<string | null>(null);
   const [attentionOpen, setAttentionOpen] = useState(false);
-  const [teamOpen, setTeamOpen] = useState(() => readBoolPref(TEAM_STORAGE_KEY, false));
   const [footerOpen, setFooterOpen] = useState(() => readBoolPref(FOOTER_STORAGE_KEY, false));
   const [expandedAgents, setExpandedAgents] = useState<Record<string, boolean>>({});
   const [pinnedGroups, setPinnedGroups] = useState<Set<string>>(() => readIdSet(GROUP_PINS_KEY));
-  const [pinnedAgents, setPinnedAgents] = useState<Set<string>>(() => readIdSet(AGENT_PINS_KEY));
+  const [pinnedAgents, setPinnedAgents] = useState<Set<string>>(() => {
+    // Carry the old top pin forward once, but respect an explicitly empty list.
+    try {
+      if (localStorage.getItem(INBOX_PINS_KEY) !== null) return readIdSet(INBOX_PINS_KEY);
+    } catch { return new Set<string>(); }
+    return readIdSet(AGENT_PINS_KEY).add(PRIMARY_AGENT_ID);
+  });
   const [menu, setMenu] = useState<{ target: RosterContextTarget; x: number; y: number } | null>(null);
   const [drilldown, setDrilldown] = useState<WorkerDrilldownTarget | null>(null);
   const [notice, setNotice] = useState('');
@@ -183,12 +185,6 @@ export function ChatRoster({
     [assignments, liveWork, allSessions, projectFilter],
   );
 
-  const toggleTeam = () => {
-    const next = !teamOpen;
-    setTeamOpen(next);
-    saveBoolPref(TEAM_STORAGE_KEY, next);
-  };
-
   const toggleFooter = () => {
     const next = !footerOpen;
     setFooterOpen(next);
@@ -242,12 +238,12 @@ export function ChatRoster({
           saveIdSet(GROUP_PINS_KEY, next);
           return next;
         });
-      } else if (target.kind === 'teammate' && target.agentId) {
+      } else if ((target.kind === 'teammate' || target.kind === 'lead') && target.agentId) {
         setPinnedAgents((prev) => {
           const next = new Set(prev);
           if (nextPinned) next.add(target.agentId!);
           else next.delete(target.agentId!);
-          saveIdSet(AGENT_PINS_KEY, next);
+          saveIdSet(INBOX_PINS_KEY, next);
           return next;
         });
       }
@@ -313,22 +309,21 @@ export function ChatRoster({
 
   const renderAgentBlock = (agent: RosterAgent) => {
     const isExpanded = Boolean(expandedAgents[agent.id]) || agent.workers.length > 0;
-    const subParts = [agent.role, agent.workers.length > 0 ? (agent.workers.length + ' worker' + (agent.workers.length === 1 ? '' : 's')) : null].filter(Boolean);
+    const extraCount = agent.threads.length;
+    const subParts = [agent.workers.length > 0 ? (agent.workers.length + ' worker' + (agent.workers.length === 1 ? '' : 's')) : null].filter(Boolean);
     return (
       <div key={agent.id} className="jg-roster-agent-block">
         <RosterRow
           title={agent.name}
+          updatedAt={agent.live.since ?? agent.home?.updatedAt ?? undefined}
           subtitle={subParts.join(' · ') || null}
           status={agent.live.status}
           statusLabel={agent.live.label}
           failed={agent.live.failed}
-          pinned={agent.pinned}
-          selected={agent.selected}
-          expandable={agent.expandable}
-          expanded={isExpanded}
-          leading={<AgentBlobAvatar agentId={agent.id} name={agent.name} isPrimary={agent.isLead} size={22} />}
+          pinned={false}
+          selected={agent.selected && !agent.threads.some((t) => t.sessionId === selectedId)}
+          leading={<AgentBlobAvatar agentId={agent.id} name={agent.name} isPrimary={agent.isLead} size={30} />}
           onSelect={() => openAgentChat(agent)}
-          onToggleExpand={() => setExpandedAgents((prev) => ({ ...prev, [agent.id]: !isExpanded }))}
           onOpenMenu={openMenuAt({
             kind: agent.isLead ? 'lead' : 'teammate',
             id: agent.id,
@@ -341,79 +336,66 @@ export function ChatRoster({
           })}
         />
         {isExpanded && agent.workers.map(renderWorkerRow)}
-        {isExpanded &&
-          agent.threads.map((t: RosterThread) => (
-            <RosterRow
-              key={'thread:' + t.sessionId}
-              title={t.title}
-              subtitle={t.projectId}
-              status={t.status}
-              statusLabel={t.status === 'waiting_on_you' ? 'Waiting on you' : t.status === 'working' ? 'Working' : 'Idle'}
-              pinned={t.pinned}
-              nested
-              selected={t.sessionId === selectedId}
-              onSelect={() => onSelect(t.sessionId)}
-              onOpenMenu={openMenuAt({
-                kind: 'thread',
-                id: t.sessionId,
-                label: t.title,
-                sessionId: t.sessionId,
-                assignmentId: null,
-                runId: null,
-                agentId: t.agentId,
-                pinned: t.pinned,
-              })}
-            />
-          ))}
+        {extraCount > 0 ? (
+          <div className="jg-roster-branch">
+            <button
+              type="button"
+              className="jg-roster-more-sessions"
+              aria-expanded={isExpanded}
+              onClick={() => setExpandedAgents((prev) => ({ ...prev, [agent.id]: !isExpanded }))}
+            >
+              <span className="jg-roster-branch-elbow" aria-hidden="true" />
+              <span className="jg-roster-more-label">
+                {extraCount} more {extraCount === 1 ? 'session' : 'sessions'}
+              </span>
+              <ChevronRight
+                size={13}
+                className={'jg-roster-more-chevron' + (isExpanded ? ' jg-roster-more-chevron--open' : '')}
+                aria-hidden="true"
+              />
+            </button>
+            {isExpanded &&
+              agent.threads.map((t: RosterThread) => (
+                <RosterRow
+                  key={'thread:' + t.sessionId}
+                  title={t.title}
+                  updatedAt={t.updatedAt}
+                  subtitle={t.projectId ? (t.projectId.replace(/\/+$/, '').split('/').pop() || t.projectId) : null}
+                  status={t.status}
+                  statusLabel={t.status === 'waiting_on_you' ? 'Waiting on you' : t.status === 'working' ? 'Working' : ''}
+                  pinned={t.pinned}
+                  nested
+                  selected={t.sessionId === selectedId}
+                  onSelect={() => onSelect(t.sessionId)}
+                  onOpenMenu={openMenuAt({
+                    kind: 'thread',
+                    id: t.sessionId,
+                    label: t.title,
+                    sessionId: t.sessionId,
+                    assignmentId: null,
+                    runId: null,
+                    agentId: t.agentId,
+                    pinned: t.pinned,
+                  })}
+                />
+              ))}
+          </div>
+        ) : null}
       </div>
     );
   };
-
-  const renderActiveRow = (item: RosterActiveItem) => (
-    <RosterRow
-      key={item.key}
-      title={item.title}
-      subtitle={[item.agentName, item.projectId].filter(Boolean).join(' · ') || null}
-      status={item.status}
-      statusLabel={item.failed ? 'Failed' : item.status === 'waiting_on_you' ? 'Waiting on you' : item.status === 'working' ? 'Working' : 'Recent'}
-      failed={item.failed}
-      pinned={item.pinned}
-      selected={Boolean(item.sessionId && item.sessionId === selectedId)}
-      onSelect={() => {
-        if (item.sessionId) onSelect(item.sessionId);
-        else {
-          setDrilldown({
-            title: item.title,
-            assignmentId: item.assignmentId,
-            runId: item.runId,
-            agentId: item.agentId,
-            failureReason: item.failureReason,
-          });
-        }
-      }}
-      onOpenMenu={openMenuAt({
-        kind: 'active',
-        id: item.key,
-        label: item.title,
-        sessionId: item.sessionId,
-        assignmentId: item.assignmentId,
-        runId: item.runId,
-        agentId: item.agentId,
-        pinned: item.pinned,
-      })}
-    />
-  );
 
   const renderGroupRow = (g: RosterGroup) => (
     <RosterRow
       key={'group:' + g.sessionId}
       title={g.title}
-      subtitle={g.memberCount > 0 ? (g.memberCount + ' members') : null}
+      updatedAt={g.updatedAt}
+      subtitle={g.memberCount > 0 ? (g.memberCount + ' agents') : null}
       status={g.live.status}
       statusLabel={g.live.label}
-      pinned={g.pinned}
+      pinned={false}
       selected={g.sessionId === selectedId}
-      leading={<GroupClusterAvatar memberCount={g.memberCount} size={22} />}
+      leading={<GroupClusterAvatar memberCount={g.memberCount} size={30} />}
       onSelect={() => onSelect(g.sessionId)}
       onOpenMenu={openMenuAt({
         kind: 'group',
@@ -428,6 +410,10 @@ export function ChatRoster({
     />
   );
 
+  const [groupsOpen, setGroupsOpen] = useState(true);
+  const [agentsOpen, setAgentsOpen] = useState(true);
+  const allAgents = useMemo(() => [roster.lead, ...roster.team], [roster.lead, roster.team]);
+  const hasAttention = roster.active.some((item) => item.priority === 'needs_you' || item.priority === 'running');
   const totalFooter = footerCount(roster.footer);
   const showFooter = totalFooter > 0 || Boolean(onLoadArchived);
 
@@ -435,92 +421,23 @@ export function ChatRoster({
     <div className="jg-roster" aria-label="Chat roster">
       {notice ? <p className="jg-roster-notice" role="status">{notice}</p> : null}
 
-      {/* 1. Lead (dispatcher) pinned on top */}
-      <section className="jg-roster-section" aria-label={ROSTER_SECTION_LABELS.lead}>
-        <div className="jg-roster-list" role="listbox" aria-label={ROSTER_SECTION_LABELS.lead}>
-          {renderAgentBlock(roster.lead)}
-        </div>
-      </section>
-
-      {/* 2. Active (automatic, ordered needs-you > running > recent, hidden when empty, project-filterable) */}
-      {(roster.active.length > 0 || attentionOpen) ? (
-        <section className="jg-roster-section" aria-label={ROSTER_SECTION_LABELS.active}>
+      {/* 1. Group chats (Hermes-style collapsible section on top) */}
+      {roster.groups.length > 0 ? (
+        <section className="jg-roster-section" aria-label="Group chats">
           <div className="jg-roster-section-head">
-            <span className="jg-roster-section-toggle">
-              <span>{ROSTER_SECTION_LABELS.active}</span>
-              <span className="jg-roster-count">{roster.active.length}</span>
-            </span>
             <button
               type="button"
-              className="jg-roster-icon-btn"
-              aria-expanded={attentionOpen}
-              aria-label="Toggle Active and attention view"
-              title="Active and attention view"
-              onClick={() => setAttentionOpen((v) => !v)}
+              className="jg-roster-section-toggle jg-roster-section-toggle--hermes"
+              aria-expanded={groupsOpen}
+              onClick={() => setGroupsOpen((v) => !v)}
             >
-              <Eye size={13} aria-hidden="true" />
+              <span>Group chats</span>
+              <ChevronDown
+                size={13}
+                className={'jg-roster-caret' + (groupsOpen ? '' : ' jg-roster-caret--folded')}
+                aria-hidden="true"
+              />
             </button>
-          </div>
-          {roster.projects.length > 0 ? (
-            <div className="jg-roster-chips" role="group" aria-label="Filter active items by project">
-              <button
-                type="button"
-                className={'jg-roster-chip' + (!projectFilter ? ' jg-roster-chip--active' : '')}
-                aria-pressed={!projectFilter}
-                onClick={() => setProjectFilter(null)}
-              >
-                All
-              </button>
-              {roster.projects.map((p) => {
-                const shortLabel = p.replace(/\/+$/, '').split('/').pop() || p;
-                return (
-                  <button
-                    key={p}
-                    type="button"
-                    className={'jg-roster-chip' + (projectFilter === p ? ' jg-roster-chip--active' : '')}
-                    aria-pressed={projectFilter === p}
-                    title={p}
-                    onClick={() => setProjectFilter(projectFilter === p ? null : p)}
-                  >
-                    {shortLabel}
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
-          {attentionOpen ? (
-            <RosterAttention
-              model={attentionModel}
-              onSelectSession={onSelect}
-              onSelectProject={setProjectFilter}
-              onSeeWork={(entry: AttentionEntry) =>
-                setDrilldown({
-                  title: entry.title,
-                  assignmentId: entry.assignmentId,
-                  runId: entry.runId,
-                  agentId: entry.agentId,
-                  failureReason: entry.failureReason,
-                })
-              }
-              onClose={() => setAttentionOpen(false)}
-            />
-          ) : (
-            <div className="jg-roster-list" role="listbox" aria-label={ROSTER_SECTION_LABELS.active}>
-              {roster.active.map(renderActiveRow)}
-            </div>
-          )}
-        </section>
-      ) : null}
-
-      {/* 3. Group chats (visible at top level, with separate New group chat action) */}
-      {(roster.groups.length > 0 || onNewGroup) ? (
-        <section className="jg-roster-section" aria-label={ROSTER_SECTION_LABELS.groups}>
-          <div className="jg-roster-section-head">
-            <span className="jg-roster-section-toggle">
-              <Users size={12} aria-hidden="true" />
-              <span>{ROSTER_SECTION_LABELS.groups}</span>
-              {roster.groups.length > 0 ? <span className="jg-roster-count">{roster.groups.length}</span> : null}
-            </span>
             {onNewGroup ? (
               <button
                 type="button"
@@ -533,40 +450,65 @@ export function ChatRoster({
               </button>
             ) : null}
           </div>
-          {roster.groups.length > 0 ? (
-            <div className="jg-roster-list" role="listbox" aria-label={ROSTER_SECTION_LABELS.groups}>
+          {groupsOpen ? (
+            <div className="jg-roster-list" role="listbox" aria-label="Group chats">
               {roster.groups.map(renderGroupRow)}
             </div>
           ) : null}
         </section>
       ) : null}
 
-      {/* 4. Team (collapsed by default, with Workers nested under each Teammate) */}
-      {roster.team.length > 0 ? (
-        <section className="jg-roster-section" aria-label={ROSTER_SECTION_LABELS.team}>
-          <div className="jg-roster-section-head">
+      {/* 2. Agents (Hermes-style unified roster: Ares + Alpha + nested "N more sessions >") */}
+      <section className="jg-roster-section" aria-label="Agents">
+        <div className="jg-roster-section-head">
+          <button
+            type="button"
+            className="jg-roster-section-toggle jg-roster-section-toggle--hermes"
+            aria-expanded={agentsOpen}
+            onClick={() => setAgentsOpen((v) => !v)}
+          >
+            <span>Agents</span>
+            <ChevronDown
+              size={13}
+              className={'jg-roster-caret' + (agentsOpen ? '' : ' jg-roster-caret--folded')}
+              aria-hidden="true"
+            />
+          </button>
+          {hasAttention ? (
             <button
               type="button"
-              className="jg-roster-section-toggle"
-              aria-expanded={teamOpen}
-              onClick={toggleTeam}
+              className="jg-roster-icon-btn"
+              aria-expanded={attentionOpen}
+              aria-label="Toggle Active and attention view"
+              title="Active and attention view"
+              onClick={() => setAttentionOpen((v) => !v)}
             >
-              <ChevronDown
-                size={12}
-                className={'jg-roster-caret' + (teamOpen ? '' : ' jg-roster-caret--folded')}
-                aria-hidden="true"
-              />
-              <span>{ROSTER_SECTION_LABELS.team}</span>
-              <span className="jg-roster-count">{roster.team.length}</span>
+              <Eye size={13} aria-hidden="true" />
             </button>
-          </div>
-          {teamOpen ? (
-            <div className="jg-roster-list" role="listbox" aria-label={ROSTER_SECTION_LABELS.team}>
-              {roster.team.map(renderAgentBlock)}
-            </div>
           ) : null}
-        </section>
-      ) : null}
+        </div>
+        {attentionOpen ? (
+          <RosterAttention
+            model={attentionModel}
+            onSelectSession={onSelect}
+            onSelectProject={setProjectFilter}
+            onSeeWork={(entry: AttentionEntry) =>
+              setDrilldown({
+                title: entry.title,
+                assignmentId: entry.assignmentId,
+                runId: entry.runId,
+                agentId: entry.agentId,
+                failureReason: entry.failureReason,
+              })
+            }
+            onClose={() => setAttentionOpen(false)}
+          />
+        ) : agentsOpen ? (
+          <div className="jg-roster-list jg-conversations" role="listbox" aria-label="Agents">
+            {allAgents.map(renderAgentBlock)}
+          </div>
+        ) : null}
+      </section>
 
       {/* 5. Archived and hidden footer */}
       {showFooter ? (
@@ -592,7 +534,7 @@ export function ChatRoster({
               {roster.footer.archived.map((t) => (
                 <RosterRow
                   key={'arch:' + t.sessionId}
-                  title={t.title}
+                  title={t.title} updatedAt={t.updatedAt}
                   subtitle=""
                   status="idle"
                   statusLabel="Archived"
@@ -614,7 +556,7 @@ export function ChatRoster({
               {roster.footer.ended.map((t) => (
                 <RosterRow
                   key={'ended:' + t.sessionId}
-                  title={t.title}
+                  title={t.title} updatedAt={t.updatedAt}
                   subtitle=""
                   status="idle"
                   statusLabel={t.lifecycle === 'retired' ? 'Retired' : 'Ended'}
@@ -635,7 +577,7 @@ export function ChatRoster({
               {roster.footer.olderThreads.map((t) => (
                 <RosterRow
                   key={'older:' + t.sessionId}
-                  title={t.title}
+                  title={t.title} updatedAt={t.updatedAt}
                   subtitle="Older"
                   status="idle"
                   statusLabel="Idle"
