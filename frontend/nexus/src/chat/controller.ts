@@ -1,3 +1,4 @@
+import { chooseStartupSession, reloadSessionId } from './startup-session.ts';
 import {openChatTabs} from './openChatTabs.ts';
 // The chat controller: the one place the chat module talks to the gateway client. It subscribes to events, feeds them to
 // the pure reducer, and exposes the actions the screen needs (send, stop, retry, sessions, models, routing, health).
@@ -8,7 +9,7 @@ import { composerDraftStore } from './composer-store.ts';
 import { emptyState, isStreaming, reduce, retryImages, retryInputId, retryPrompt, type ChatAction, type ChatState } from './state.ts';
 
 export type ChatListener = (state: ChatState) => void;
-export type ChatControllerOptions = { startBlank?: boolean; initialSessionId?: string; healthIntervalMs?: number; now?: () => number };
+export type ChatControllerOptions = { resumeSessionId?: string; startBlank?: boolean; initialSessionId?: string; healthIntervalMs?: number; now?: () => number };
 
 const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : typeof e === 'string' ? e : e ? String(e) : 'Unknown error');
 
@@ -151,9 +152,7 @@ export class ChatController {
       () => this.dispatch({ type: 'connection', state: 'closed' }),
     );
     // Do not block initial chat selection on slow model-provider enumeration.
-    const bgHealth = this.refreshHealth();
-    const bgModels = this.refreshModels();
-    const bgRouting = this.refreshRouting();
+    void Promise.allSettled([this.refreshHealth(), this.refreshModels(), this.refreshRouting()]);
     await this.refreshSessions();
     const interval = this.options.healthIntervalMs ?? 15_000;
     if (!this.started) return;
@@ -165,56 +164,18 @@ export class ChatController {
     if (typeof window !== 'undefined') window.addEventListener('focus', this.syncVisibleSessions);
 
     if (this.options.startBlank && !this.state.sessionId) {
-      void Promise.allSettled([bgHealth, bgModels, bgRouting]);
       return;
     }
-    if (this.userNavigated || this.state.sessionId) {
+    if (this.userNavigated) return;
+    if (this.state.sessionId) {
       const current = this.state.sessionId;
       if (current) await this.selectSession(current);
-      void Promise.allSettled([bgHealth, bgModels, bgRouting]);
       return;
     }
-    let startView: 'new' | 'last' | null = null;
-    try {
-      const sessCfg = await (this.gateway as unknown as { getSettingsSection?: (id: string) => Promise<Record<string, unknown>> }).getSettingsSection?.('sessions');
-      if (sessCfg?.start_view === 'new' || sessCfg?.start_view === 'last') startView = sessCfg.start_view;
-    } catch {
-      // ignore if settings API unavailable
-    }
-    if (this.userNavigated || this.state.sessionId) {
-      void Promise.allSettled([bgHealth, bgModels, bgRouting]);
-      return;
-    }
-    if (startView === 'new') {
-      // Respect user preference: stay on a clean, working blank New Chat ready to send immediately.
-      void Promise.allSettled([bgHealth, bgModels, bgRouting]);
-      return;
-    }
-    if (startView === 'last' && typeof window !== 'undefined') {
-      try {
-        const lastId = window.localStorage.getItem('jaeger.nexus.lastSessionId') || '';
-        const match = lastId ? this.state.sessions.find((s) => s.sessionId === lastId && !s.archived) : undefined;
-        if (match) {
-          await this.selectSession(match.sessionId);
-          void Promise.allSettled([bgHealth, bgModels, bgRouting]);
-          return;
-        }
-      } catch {
-        // ignore storage errors
-      }
-    }
-    // Deterministic fallback: primary Jaeger/Ares dispatch home -> primary non-agent chat -> fresh chat.
-    // Never silently jump into an unrelated specialist agent's thread.
-    const primary = this.state.sessions.find((s) => s.isDispatch && !s.archived)
-      ?? [...this.state.sessions]
-        .filter((s) => !s.archived && !s.isGroup && (!s.agentId || s.agentId === 'jaeger' || s.agentId === 'default'))
-        .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    if (primary) {
-      await this.selectSession(primary.sessionId);
-    } else if (this.state.sessionsLoaded) {
-      await this.newSession(undefined, true);
-    }
-    void Promise.allSettled([bgHealth, bgModels, bgRouting]);
+    const sid = await chooseStartupSession(this.gateway, this.state.sessions, this.options.resumeSessionId ?? reloadSessionId());
+    if (!this.started || this.userNavigated || this.state.sessionId) return;
+    if (sid) await this.selectSession(sid);
+    else if (sid === undefined && this.state.sessionsLoaded) await this.newSession(undefined, true);
   }
 
   /** Gateway events carry the session when the client knows it; otherwise they belong to the open session. */

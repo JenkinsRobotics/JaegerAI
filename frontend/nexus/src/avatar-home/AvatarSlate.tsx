@@ -47,6 +47,7 @@ import {
 } from './avatarSlateModel.ts';
 import { CharacterPicker } from './CharacterPicker.tsx';
 import './avatar-home.css';
+import './immersive.css';
 
 const LazyStage = lazy(() => import('../Stage.tsx').then((m) => ({ default: m.Stage })));
 
@@ -179,6 +180,12 @@ export function AvatarSlate({
   const [catalogError, setCatalogError] = useState('');
   const [profilesOpen, setProfilesOpen] = useState(false);
   const [droidMode, setDroidMode] = useState(false);
+  useEffect(() => {
+    if (!droidMode) return;
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setDroidMode(false); };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [droidMode]);
   const [proactivity, setProactivity] = useState<SIProactivityMode>('balanced');
   const [latestImpulse, setLatestImpulse] = useState<SIImpulseEvent | null>(null);
   const lastSpokenSeqRef = useRef<number>(0);
@@ -468,7 +475,7 @@ export function AvatarSlate({
 
   return (
     <section
-      className="jg-avatar-slate"
+      className="jg-avatar-slate" data-immersive={droidMode || undefined}
       aria-label="Avatar Home"
       data-character={selected.id}
       data-render-mode={renderMode}
@@ -546,11 +553,15 @@ export function AvatarSlate({
         </div>
       </header>
 
+      {droidMode && <div className="jg-exit-face">
+        {voiceActive && <button type="button" disabled={busy} onClick={() => void handleToggleTalk()}>Stop voice</button>}
+        <button type="button" onClick={() => setDroidMode(false)}>Exit Droid Face</button>
+      </div>}
       <div className="jg-avatar-slate-stage">
         {droidMode ? (
           <Suspense fallback={<ProceduralPresence character={selected} state={effectiveState} />}>
             <LazyStage
-              look={characterToFace(resolveActiveCharacter(catalog), selected.name)}
+              look={characterToFace(undefined, selected.name)}
               mood={effectiveState === 'speaking' ? 'happy' : 'calm'}
               level={level}
               vowels={vowels}

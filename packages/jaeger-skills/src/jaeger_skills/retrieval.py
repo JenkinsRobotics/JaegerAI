@@ -99,7 +99,11 @@ _ENGINEERING_CUES = frozenset({
     "python", "python3", "typescript", "javascript", "rust", "cargo", "swift",
     "xcode", "npm", "pnpm", "yarn", "pip", "uv", "git",
 })
-_FILE_EXT_CUE_RE = re.compile(r"\.[a-z0-9]{1,5}\b")
+_URL_CUE_RE = re.compile(r"(?:https?://|www\.)\S+|\b(?:[\w-]+\.)+(?:com|net|org|edu|gov|dev|io|ai|co|uk|app|info)\b(?:/\S*)?")
+_FILE_EXT_CUE_RE = re.compile(
+    r"\.(?:pyi?|js|[cm]js|jsx|tsx?|swift|rs|go|java|c|cc|cpp|h|hpp|rb|php|html?|css|scss|"
+    r"sql|sh|zsh|ps1|toml|ya?ml|json|xml|vue|svelte|kt|dart|cs|md)\b"
+)
 _RESEARCH_CUES = frozenset({
     "compare", "comparison", "architecture", "architectures", "explain", "summarize",
     "summary", "research", "difference", "differences", "overview", "benchmark",
@@ -118,7 +122,7 @@ def classify_query_intent(query: str) -> str:
         return "conversational"
     if _CONVERSATIONAL_RE.match(raw):
         return "conversational"
-    lower = raw.lower()
+    lower = _URL_CUE_RE.sub(" ", raw.lower())
     tokens = set(_TOKEN_RE.findall(lower))
     eng_hits = len(tokens & _ENGINEERING_CUES) + (1 if _FILE_EXT_CUE_RE.search(lower) else 0)
     res_hits = len(tokens & _RESEARCH_CUES) + sum(1 for p in _RESEARCH_PHRASES if p in lower)

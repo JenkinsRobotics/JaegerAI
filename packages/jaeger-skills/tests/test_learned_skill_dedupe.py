@@ -367,6 +367,11 @@ def test_low_signal_tool_sequence_slugs_rejected_and_deduped(tmp_path: Path) -> 
 def test_retrieval_gates_out_low_signal_and_auto_learned_skills_on_research_turns(tmp_path: Path) -> None:
     from jaeger_skills import classify_query_intent, retrieve_relevant_skills
 
+    for query in ("Research the purpose of example.com using IANA sources",
+                  "Compare https://docs.python.org/test.html and example.net",
+                  "What is iana.org?", "Research example.com and example.org"):
+        assert classify_query_intent(query) == "research"
+    assert classify_query_intent("Fix src/app.ts and check example.com") == "engineering"
     assert classify_query_intent("Good morning!") == "conversational"
     assert classify_query_intent(
         "Compare Gemini CLI, OpenAI Codex, and OpenCode agent loop architectures using web search"

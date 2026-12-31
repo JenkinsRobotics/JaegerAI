@@ -1,0 +1,34 @@
+@layer components {
+  .nx-chat .nx-chat-main .nx-chat-transcript { gap: 24px; min-width: 0; }
+  .nx-chat :is(.nx-chat-row, .nx-chat-transcript-wrap, .nx-chat-tools, .nx-chat-tool, .nx-chat-markdown, .nx-chat-assistant-name) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .nx-chat :is(.nx-chat-markdown, .nx-chat-user-text) { font-size: 15px; line-height: 1.6; }
+  .nx-chat .nx-chat-assistant-head { gap: 8px; flex-wrap: wrap; }
+  .nx-chat .nx-chat-assistant-name { font-weight: 600; letter-spacing: -.01em; }
+  .nx-chat .nx-chat-attachments img {
+    max-width: min(100%, 18rem);
+    max-height: min(32dvh, 16rem);
+    object-fit: contain;
+    border-radius: 12px;
+  }
+  .nx-chat .nx-chat-chip { max-width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  .nx-chat .nx-chat-chip img { border-radius: 12px; object-fit: contain; }
+  .nx-chat .nx-chat-chips { max-height: min(18dvh, 9rem); overflow: auto; }
+  .nx-chat .nx-chat-composer .composer-lens:not(:focus-within) {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 12%, transparent), 0 6px 20px rgb(0 0 0 / 14%);
+  }
+  .nx-activity {
+    min-width: 0;
+    border-radius: 14px;
+    background: color-mix(in srgb, currentColor 5%, transparent);
+    border: 1px solid var(--nx-chat-border-subtle);
+  }
+  .nx-activity[data-failed='true'] { border-color: var(--nx-chat-error); }
+  .nx-activity summary { cursor: pointer; padding: 12px; font-size: 13px; font-weight: 550; font-variant-numeric: tabular-nums; }
+  .nx-activity .nx-chat-tools { margin: 0 8px 8px; }
+  @container chatstage (max-width: 440px) {
+    .nx-chat .nx-chat-main .nx-chat-transcript { padding-inline: 12px; gap: 18px; }
+  }
+}

@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import secrets
 import shutil
+import sysconfig
 import socket
 import subprocess
 import threading
@@ -97,6 +98,8 @@ class BrowserWorkerManager:
         for root in repo_candidates:
             standalone = root / "packages" / "jaeger-browser" / "standalone_worker.mjs"
             pw_entry = root / "jaeger_ai" / "interfaces" / "ui" / "node_modules" / "playwright" / "index.mjs"
+            if not pw_entry.is_file():
+                pw_entry = Path(sysconfig.get_path("purelib")) / "playwright/driver/package/index.mjs"
             if standalone.is_file() and pw_entry.is_file():
                 return (
                     "playwright-standalone",

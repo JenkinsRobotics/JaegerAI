@@ -61,3 +61,15 @@ test('startup honors start_view=new and allows sending immediately on blank New 
   assert.equal(sentTo, 'sess_new_1');
   await ctrl.dispose();
 });
+
+test('reload resumes only a visible chat and respects explicit blank requests', async () => {
+  for (const [id, blank, expected] of [
+    ['other', false, 'other'], ['deleted', false, null], ['hidden', false, null], ['other', true, null],
+  ] as const) {
+    const gw = makeGateway([fakeSession({sessionId:'other',isGroup:true}), fakeSession({sessionId:'hidden',archived:true})], 'new');
+    const ctrl = new ChatController(gw, {resumeSessionId:id, startBlank:blank, healthIntervalMs:0});
+    await ctrl.start();
+    assert.equal(ctrl.getState().sessionId,expected);
+    await ctrl.dispose();
+  }
+});

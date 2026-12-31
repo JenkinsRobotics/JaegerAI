@@ -29,7 +29,7 @@ export type MessageRow = { kind: 'message'; id: string; role: 'user' | 'assistan
 export type SystemEventItem = { id: string; source: string; content: string; createdAt: number; metadata?: Record<string, unknown> };
 export type ReplyStatus = 'complete' | 'stopped' | 'failed';
 /** A finished (or failed) assistant reply. A failed one is retryable when it has a prompt. */
-export type ReplyRow = { kind: 'reply'; id: string; requestId: string; answer: string; reasoning: string; tools: ToolCall[]; status: ReplyStatus; error?: string; prompt?: string };
+export type ReplyRow = { kind: 'reply'; modelReceipt?: Record<string, unknown>; id: string; requestId: string; answer: string; reasoning: string; tools: ToolCall[]; status: ReplyStatus; error?: string; prompt?: string };
 /** A request that never reached the gateway. Retryable through its prompt, images, and stable inputId. */
 export type FailedRow = { kind: 'failed'; id: string; message: string; prompt?: string; images?: string[]; inputId?: string };
 export type ChatRow = MessageRow | ReplyRow | FailedRow;
@@ -381,11 +381,12 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       const d = state.pending;
       if (d && (d.requestId === action.requestId || d.requestId === '')) {
         const row = finishDraft(d.requestId === '' ? { ...d, requestId: action.requestId } : d, 'complete');
+        if (action.modelReceipt) row.modelReceipt = action.modelReceipt;
         if (action.content && action.content !== row.answer) row.answer = action.content;
         return { ...state, rows: replaceReply(state.rows, row), pending: null, turnState: null, groupTyping: [] };
       }
       // No draft for this request: the final content still lands, as a reply row of its own.
-      const row: ReplyRow = { kind: 'reply', id: `reply:${action.requestId}`, requestId: action.requestId, answer: action.content, reasoning: '', tools: [], status: 'complete', prompt: lastUserText(state) };
+      const row: ReplyRow = { kind: 'reply', ...(action.modelReceipt ? {modelReceipt:action.modelReceipt} : {}), id: `reply:${action.requestId}`, requestId: action.requestId, answer: action.content, reasoning: '', tools: [], status: 'complete', prompt: lastUserText(state) };
       return { ...state, rows: replaceReply(state.rows, row), turnState: null, groupTyping: [] };
     }
 

@@ -26,6 +26,13 @@ export interface ApprovalRequestResult {
   note?: string;
 }
 
+export interface BrowserOpenPayload {
+  session_id: string;
+  url: string;
+  action_id: string;
+  request_id: string;
+}
+
 export interface ClarifyOption {
   id: string;
   label: string;
@@ -136,6 +143,7 @@ export interface GroupTypingPayload {
 }
 
 export interface MessageCompletePayload {
+  model_receipt?: Record<string, unknown> | null;
   session_id: string;
   request_id: string;
   execution_generation: number;
@@ -562,6 +570,7 @@ export interface ServerRequestMap {
 }
 
 export interface GatewayEventMap {
+  "browser.open": BrowserOpenPayload;
   "gateway.ready": GatewayReadyPayload;
   "group.reaction": GroupReactionPayload;
   "group.settings_updated": GroupSettingsUpdatedPayload;

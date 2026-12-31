@@ -5,6 +5,7 @@
 //
 // It runs health(), listSessions(), createSession(), openSession(), listModels(), getRouting() and
 // deleteSession() only. It never calls send(): no prompt may reach a model.
+import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -55,14 +56,15 @@ test(
     const workspace = mkdtempSync(join(tmpdir(), 'nexus-gateway-workspace-'));
     const pythonPath = [WORKTREE, ...readdirSync(join(WORKTREE, 'packages')).map((name) => join(WORKTREE, 'packages', name, 'src'))].join(':');
     let log = '';
+    const authToken = randomBytes(32).toString('hex');
     const child: ChildProcess = spawn(PYTHON, ['-B', '-c', START_GATEWAY], {
-      env: { ...process.env, JAEGER_STATE_DIR: state, JAEGER_WORKSPACE: workspace, JAEGER_GATEWAY_PORT: String(PORT), PYTHONDONTWRITEBYTECODE: '1', PYTHONPATH: pythonPath },
+      env: { ...process.env, JAEGER_GATEWAY_TOKEN: authToken, JAEGER_STATE_DIR: state, JAEGER_WORKSPACE: workspace, JAEGER_GATEWAY_PORT: String(PORT), PYTHONDONTWRITEBYTECODE: '1', PYTHONPATH: pythonPath },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     child.stdout?.on('data', (chunk: Buffer) => (log += chunk.toString()));
     child.stderr?.on('data', (chunk: Buffer) => (log += chunk.toString()));
     const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
-    const gateway = createGateway({ url: ORIGIN, reconnect: false });
+    const gateway = createGateway({ url: ORIGIN, authToken, reconnect: false });
     try {
       await waitHealthy(120_000);
       assert.ok(readdirSync(state).length > 0, 'the gateway wrote its state into the temp dir, not the installed app');
@@ -71,7 +73,7 @@ test(
       assert.equal(health.ok, true);
       const uiVersion = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
       assert.equal(health.version, uiVersion, 'Gateway and Nexus must use the same release version');
-      console.log('health', JSON.stringify(health));
+      console.log('health', health.version);
 
       const sessions = await gateway.listSessions();
       assert.ok(Array.isArray(sessions));
@@ -96,7 +98,7 @@ test(
       assert.equal(typeof routing.primary, 'string');
       assert.equal(typeof routing.fallback, 'string');
       assert.equal(typeof routing.primaryPinned, 'boolean');
-      console.log('routing', JSON.stringify(routing));
+      console.log('routing received');
 
       await gateway.deleteSession(created.sessionId);
       assert.ok(!(await gateway.listSessions()).some((s) => s.sessionId === created.sessionId), 'the session is gone');

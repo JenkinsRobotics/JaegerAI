@@ -263,6 +263,9 @@ def settle_turn_execution(
         session_id=session_id,
     )
     result["model_id"] = actual_model_id
+    result["model_receipt"] = {
+        key: exec_receipt[key] for key in ("requested_model", "resolved_model", "served_model", "task_route", "fallback_occurred")
+    }
     session_auto_comp = int((getattr(rt, "_last_auto_compactions", None) or {}).pop(session_id, 0))
     if session_auto_comp:
         result["context_compactions"] = int(result.get("context_compactions") or 0) + session_auto_comp

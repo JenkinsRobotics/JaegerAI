@@ -1,0 +1,36 @@
+@layer components {
+  .jg-avatar-slate[data-immersive] {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    height: 100dvh;
+    padding: 0;
+    background: var(--workspace-background);
+  }
+  .jg-avatar-slate[data-immersive] :is(.jg-avatar-slate-top, .jg-avatar-slate-dock) { display: none; }
+  .jg-avatar-slate[data-immersive] .jg-avatar-slate-stage { position: absolute; inset: 0; min-height: 0; }
+  .jg-exit-face {
+    position: absolute;
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    top: calc(12px + env(safe-area-inset-top, 0px));
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .jg-exit-face button, .face.vrm .vrm-note button {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pill);
+    background: var(--elevated-background);
+    color: var(--ink-primary);
+    min-height: 44px;
+    padding-inline: 16px;
+    cursor: pointer;
+  }
+  .face.vrm .vrm-note {
+    position: absolute; inset: auto 8px 20%;
+    display: grid; justify-items: center; text-align: center;
+    white-space: normal; overflow-wrap: anywhere; padding: 12px; gap: 8px;
+    background: var(--elevated-background); color: var(--ink-primary); border-radius: 12px;
+  }
+}

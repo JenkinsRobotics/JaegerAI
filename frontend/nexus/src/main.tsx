@@ -46,6 +46,7 @@ import {
   type WorkbenchState,
 } from './workbench/model.ts';
 import { EventLog } from './layout-editor/EventLog.tsx';
+import { rememberPrimarySession } from './chat/startup-session.ts';
 import { ChatModule } from './chat/index.tsx';
 import { AgentOverviewPane, Routines } from './chat/AgentPanel.tsx';
 import { BesideChat } from './BrowserPane.tsx';
@@ -187,6 +188,12 @@ function App() {
       return next;
     });
   }, []);
+
+  useEffect(() => {
+    if (snap.browserRequestSeq && snap.browserUrl) {
+      setWorkbenchState(prev => openPanelInSideGroup(prev, 'browser'));
+    }
+  }, [snap.browserRequestSeq, snap.browserUrl]);
 
   const applyTheme = useCallback(() => {
     applyDocumentTheme();
@@ -449,6 +456,7 @@ function App() {
   }, []);
 
   const handleSessionChange = useCallback((sid: string | null) => {
+    if (sid) rememberPrimarySession(sid);
     runtime.setSession(sid);
     setFooterTarget(null);
   }, []);

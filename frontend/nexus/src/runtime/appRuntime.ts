@@ -97,7 +97,8 @@ export class JaegerAppRuntime {
   /** Deduplicated event ingestion for Gateway events. */
   ingestGatewayEvent(event: GatewayEvent): void {
     const raw = event as Record<string, unknown>;
-    const seqKey = typeof raw.seq === 'number' ? `${event.type}:${raw.seq}` : null;
+    if (event.type === 'browser.open' && event.sessionId !== this.state.activeSessionId) return;
+    const seqKey = event.type === 'browser.open' ? event.actionId : typeof raw.seq === 'number' ? `${event.type}:${raw.seq}` : null;
     if (seqKey) {
       if (this.seenEventKeys.has(seqKey)) return;
       this.seenEventKeys.add(seqKey);
@@ -108,6 +109,10 @@ export class JaegerAppRuntime {
       }
     }
 
+    if (event.type === 'browser.open') {
+      this.openBrowserUrl(event.url);
+      return;
+    }
     if (event.type === 'connection') {
       const s = event.state;
       const connection: ConnectionStatus =
@@ -274,7 +279,7 @@ export class JaegerAppRuntime {
   }
 
   setSession(sessionId: string | null): void {
-    this.update({ activeSessionId: sessionId });
+    if (sessionId !== this.state.activeSessionId) this.update({ activeSessionId: sessionId, browserUrl: null });
   }
 
   setConnection(connection: ConnectionStatus): void {

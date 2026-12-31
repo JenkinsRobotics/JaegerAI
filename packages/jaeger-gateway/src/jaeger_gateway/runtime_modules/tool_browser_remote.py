@@ -140,29 +140,20 @@ def youtube_browse_session(rt: Any) -> Any:
 
 
 def emit_sidebar_browser_open(rt: Any, url: str, *, title: str = "", autoplay: bool = True) -> dict[str, Any]:
-    payload = {
-        "url": url,
-        "title": title,
-        "autoplay": bool(autoplay),
-        "ts": time.time(),
-    }
     run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
     sid = str(run_ctx.get("session_id") or "")
+    hub = run_ctx.get("hub") or getattr(rt, "hub", None)
+    if not sid or hub is None:
+        return {"queued": False, "error": "No active chat session."}
+    payload = {"url": url, "title": title, "autoplay": bool(autoplay), "ts": time.time(),
+               "action_id": uuid.uuid4().hex, "request_id": str(run_ctx.get("request_id") or "")}
     gen = int(run_ctx.get("generation") or 0)
-    hub = run_ctx.get("hub") or rt.hub
-    if sid and hub is not None:
-        try:
-            if gen > 0:
-                hub.publish(sid, "browser.open", payload, generation=gen)
-            else:
-                hub.publish(sid, "browser.open", payload)
-        except Exception:
-            logger.debug("Suppressed exception", exc_info=True)
     try:
-        rt.global_bus.publish("browser.open", {**payload, "session_id": sid})
+        hub.publish(sid, "browser.open", payload, **({"generation": gen} if gen else {}))
     except Exception:
-        logger.debug("Suppressed exception", exc_info=True)
-    return payload
+        logger.warning("Could not request a session browser view", exc_info=True)
+        return {"queued": False, "error": "Browser view request failed."}
+    return {"queued": True, **payload}
 
 
 def youtube_browse(rt: Any, action: str, *, url: str, direction: str, approval: str | None) -> Any:
@@ -305,15 +296,15 @@ def open_in_browser_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
             logger.debug("Handled exception", exc_info=True)
             return {"ok": False, "opened_in": target, "url": raw, "error": str(exc)}
 
-    emit_sidebar_browser_open(rt, raw, title=title, autoplay=autoplay)
+    request = emit_sidebar_browser_open(rt, raw, title=title, autoplay=autoplay)
     return {
-        "ok": True,
-        "opened_in": "sidebar",
-        "opened_in_sidebar": True,
-        "url": raw,
-        "title": title,
-        "autoplay": autoplay,
-        "message": "Opened directly in the user's right-sidebar browser beside chat.",
+        "ok": False, "opened_in_sidebar": False, "url": raw,
+        "action_id": request.get("action_id"),
+        "status": "awaiting_owner" if request["queued"] else "failed",
+        "message": request.get("error") or (
+            "Browser view requested. Navigation is unconfirmed. Wait for the owner's grant. "
+            "Use supervised_browser observe to verify the page. Do not retry or report that it opened."
+        ),
     }
 
 

@@ -63,7 +63,7 @@ _DOMAIN_GUIDANCE: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ("audio_output",),
         ),
         (
-            ("Browser & YouTube: Use `open_in_browser` (default target='safari'). For songs or YouTube videos without a verified URL in chat, "
+            ("Browser & YouTube: Request a sidebar view with open_in_browser. Only claim navigation after supervised_browser confirms the page. For songs or YouTube videos without a verified URL in chat, "
             "run `web_search` first to grab a real youtube.com/watch URL—never guess a video ID."),
             ("open_in_browser", "web_search"),
         ),

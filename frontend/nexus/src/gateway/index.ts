@@ -178,6 +178,11 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
       drafts.set(requestId, draft);
       return delta ? [{ type: 'message.delta', channel, delta, requestId }] : [];
     }
+    case 'browser.open': {
+      const url = text(p.url), actionId = text(p.action_id);
+      if (!event.session_id || !actionId || !/^https?:\/\//i.test(url)) return [];
+      return [{type:'browser.open', sessionId:event.session_id, url, actionId, requestId}];
+    }
     case 'message.complete': {
       const draft = drafts.get(requestId);
       drafts.delete(requestId);
@@ -186,7 +191,8 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
       }
       // A cancelled or failed turn may seal with empty content; the streamed text is then the message.
       const content = text(p.content) || draft?.answer || '';
-      const out: GatewayEvent[] = [{ type: 'message.complete', requestId, content }];
+      const out: GatewayEvent[] = [{ type: 'message.complete', requestId, content,
+        ...(isRecord(p.model_receipt) ? {modelReceipt:p.model_receipt} : {}) }];
       if (text(p.error)) out.push({ type: 'error', message: text(p.error), requestId });
       return out;
     }

@@ -276,7 +276,8 @@ export type GatewayEvent =
       allowFreeform?: boolean;
     }
   | { type: 'request.answered'; requestId: string }
-  | { type: 'message.complete'; requestId: string; content: string }
+  | { type: 'message.complete'; requestId: string; content: string; modelReceipt?: Record<string, unknown> }
+  | { type: 'browser.open'; sessionId: string; url: string; actionId: string; requestId: string }
   | { type: 'turn.state'; state: string }
   | { type: 'todo.updated'; steps: TodoStep[]; requestId?: string }
   | { type: 'session.mode_changed'; mode: SessionInteractiveMode; override?: boolean }

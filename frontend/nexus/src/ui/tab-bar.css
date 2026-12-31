@@ -105,3 +105,14 @@
     font-size: 12.5px;
   }
 }
+
+/* Keep the short section lists visible in compact work and agent views. */
+.jg-work-shell, .jg-agents-page { container-type: inline-size; }
+@container (max-width: 660px) {
+  :is(.jg-work-shell, .jg-agents-page) .jg-tab-bar {
+    flex-wrap: wrap; height: auto; padding: 0 6px; gap: 0;
+  }
+  :is(.jg-work-shell, .jg-agents-page) .jg-tab-btn {
+    padding: 6px 8px; min-height: 40px; max-width: 100%; font-size: .8rem;
+  }
+}

@@ -638,7 +638,7 @@ class RunCoordinator:
                 stopped, result = False, review
             elif stopped:
                 saved = (self._store.get_request(item.request_id) or {}).get("result") or {}
-                kept = ("usage", "tool_calls", "worktree", "agent_id", "model_id", "group_messages_persisted", "group_replies", "group_id")
+                kept = ("usage", "tool_calls", "worktree", "agent_id", "model_id", "model_receipt", "group_messages_persisted", "group_replies", "group_id")
                 result = {k: result[k] for k in kept if k in result}
                 result.update(ok=False, verdict="interrupted", content="Aborted: Stopped by owner",
                               tool_receipts=saved.get("tool_receipts", []))
@@ -689,6 +689,8 @@ class RunCoordinator:
                 asst_metadata["visuals"] = reply_visuals
             if isinstance(result.get("worktree"), Mapping) and result["worktree"]:
                 asst_metadata["worktree"] = dict(result["worktree"])
+            if isinstance(result.get("model_receipt"), Mapping):
+                asst_metadata["model_receipt"] = dict(result["model_receipt"])
             if result.get("agent_id"):
                 asst_metadata["agent_id"] = str(result["agent_id"])
             if result.get("error"):
@@ -708,6 +710,7 @@ class RunCoordinator:
                 "request_id": item.request_id, "verdict": result.get("verdict", "complete"),
                 "usage": result.get("usage") or {}, "content": content,
                 "queue_remaining": len(next_q), "queue": next_q,
+                **({"model_receipt": asst_metadata["model_receipt"]} if "model_receipt" in asst_metadata else {}),
                 **({"message_id": asst_msg_id} if asst_msg_id > 0 else {}),
                 **({"context_receipt": asst_metadata["context_receipt"]} if "context_receipt" in asst_metadata else {}),
             }

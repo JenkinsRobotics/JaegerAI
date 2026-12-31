@@ -4,6 +4,7 @@ import { TabBar, type TabItem } from '../ui/TabBar.tsx';
 import { TeammateManager } from './agents-manage/TeammateManager.tsx';
 import { WorkerHistory } from './agents-manage/WorkerHistory.tsx';
 import { PromotionProposals } from './agents-manage/PromotionProposals.tsx';
+import { AgentConversations } from './AgentConversations.tsx';
 import './agents.css';
 import './agents-manage/agents-manage.css';
 
@@ -66,7 +67,10 @@ export default function Page({ gateway, go, back }: PageProps) {
 
       <div className="jg-agents-body">
         {tab === 'teammates' ? (
-          <TeammateManager gateway={gateway} go={go} refreshSignal={refreshSignal} />
+          <>
+            <AgentConversations gateway={gateway} go={go} refresh={refreshSignal} />
+            <TeammateManager gateway={gateway} go={go} refreshSignal={refreshSignal} />
+          </>
         ) : tab === 'worker-history' ? (
           <WorkerHistory />
         ) : (

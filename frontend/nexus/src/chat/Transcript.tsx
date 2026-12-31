@@ -1,7 +1,7 @@
 // The transcript: history, the reply being streamed (reasoning collapsed, tool cards, markdown), failed rows with Retry,
 // a thinking indicator while the first token is awaited, auto-follow near the bottom and a "Jump to latest" button.
 import { memo, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
-import { Check, ChevronDown, ChevronRight, Copy, CornerUpLeft, FileDiff, PanelRight, RotateCcw, RotateCw, SmilePlus, Wrench } from 'lucide-react';
+import { ChevronDown, ChevronRight, CornerUpLeft, PanelRight, RotateCw, SmilePlus, Wrench } from 'lucide-react';
 import { useTranscriptJump } from './useTranscriptJump.ts';
 import { Markdown } from './Markdown.tsx';
 import { RequestCard } from './RequestCard.tsx';
@@ -12,7 +12,7 @@ import { extractToolFiles, formatToolArgs, formatToolDuration, hasDisplayArgs } 
 import type { MessageReactionEntry, RequestDecision, SessionDiffInfo, SubagentRun } from '../gateway/index.ts';
 import { AgentBlobAvatar } from './AgentBlobAvatar.tsx';
 import { GroupTypingStrip } from './GroupRoomControls.tsx';
-import { summarizeAlertPill } from './routine-filter.ts';
+import { AlertPillRow, CheckpointPill, CopyMeta, ModelReceipt } from './ReplyDetails.tsx';
 import { groupTranscriptRows } from './handoffs.ts';
 import { GroupedHandoffPill, LiveWorkingPill, SingleHandoffPill } from './HandoffIndicators.tsx';
 import { isWorkspaceFileTool, resolveTurnCheckpointBadge, type TurnCheckpointBadge } from './live-plan.ts';
@@ -364,97 +364,6 @@ function draftToReply(draft: ReplyDraft): ReplyRow {
   return { kind: 'reply', id: `reply:${draft.requestId}`, requestId: draft.requestId, answer: draft.answer, reasoning: draft.reasoning, tools: draft.tools, status: 'complete' };
 }
 
-function formatTime(ms?: number): string {
-  if (!ms) return '';
-  try {
-    return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  } catch {
-    return '';
-  }
-}
-
-function CopyMeta({ text, createdAt }: { text: string; createdAt?: number }) {
-  const [copied, setCopied] = useState(false);
-  const time = formatTime(createdAt);
-  const copy = () => {
-    if (!text) return;
-    navigator.clipboard?.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    }).catch(() => {});
-  };
-  return (
-    <div className="nx-chat-meta">
-      {time ? <span className="nx-chat-meta-time">{time}</span> : null}
-      {text ? (
-        <button type="button" className="nx-chat-meta-copy" onClick={copy} aria-label="Copy message">
-          {copied ? <><Check size={12} />Copied</> : <><Copy size={12} />Copy</>}
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
-function AlertPillRow({ row, onOpenActivity }: { row: MessageRow; onOpenActivity?: () => void }) {
-  const info = summarizeAlertPill(row.content, row.metadata);
-  return (
-    <div className="nx-chat-row nx-chat-row-system" data-message-id={row.id}>
-      <details className="nx-chat-system-pill">
-        <summary>
-          <span className="nx-chat-pill-dot nx-chat-pill-dot-alert" aria-hidden="true" />
-          <span className="nx-chat-pill-status">{info.status}</span>
-          <span className="nx-chat-pill-title">{info.title}</span>
-          {onOpenActivity ? (
-            <button type="button" className="nx-chat-pill-link" onClick={(e) => { e.preventDefault(); onOpenActivity(); }}>
-              View in Activity
-            </button>
-          ) : null}
-        </summary>
-        {info.preview ? <div className="nx-chat-system-pill-body">{info.preview}</div> : null}
-      </details>
-    </div>
-  );
-}
-
-/* handoffs rendered via HandoffIndicators */
-
-function CheckpointPill({
-  badge,
-  onOpenReview,
-  onOpenRewind,
-}: {
-  badge: TurnCheckpointBadge;
-  onOpenReview?: () => void;
-  onOpenRewind?: (checkpointId?: string) => void;
-}) {
-  const shortId = badge.checkpointId ? badge.checkpointId.slice(0, 10) : null;
-  const diffLabel =
-    badge.changedFilesCount > 0
-      ? `View diff (${badge.changedFilesCount} ${badge.changedFilesCount === 1 ? 'file' : 'files'})`
-      : 'View diff';
-  const revertLabel =
-    badge.changedFilesCount > 0
-      ? `Revert ${badge.changedFilesCount} ${badge.changedFilesCount === 1 ? 'file' : 'files'}`
-      : 'Revert changes';
-  return (
-    <div className="jg-checkpoint-bar" role="group" aria-label="Turn checkpoint actions">
-      {shortId ? <span className="jg-checkpoint-id">ckpt {shortId}</span> : null}
-      {onOpenReview ? (
-        <button type="button" className="jg-ckpt-btn" onClick={onOpenReview}>
-          <FileDiff size={12} aria-hidden="true" />
-          <span>{diffLabel}</span>
-        </button>
-      ) : null}
-      {onOpenRewind ? (
-        <button type="button" className="jg-ckpt-btn jg-ckpt-warn" onClick={() => onOpenRewind(badge.checkpointId)}>
-          <RotateCcw size={12} aria-hidden="true" />
-          <span>{revertLabel}</span>
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
 const RowView = memo(function RowView({
   agentName,
   row,
@@ -565,6 +474,7 @@ const RowView = memo(function RowView({
             <img className="nx-chat-assistant-avatar" src="jaeger-mark.svg" alt="" width={24} height={24} />
           )}
           <span className="nx-chat-assistant-name">{rowSpeaker}</span>
+          <ModelReceipt value={meta?.model_receipt} />
           {rowRole ? <span className="nx-chat-meta-time">{rowRole}</span> : null}
           {isGroup && onReplyTo ? (
             <span className="nx-chat-msg-quick-actions">
@@ -748,6 +658,7 @@ function ReplyView({
       <div className="nx-chat-assistant-head">
         <img className="nx-chat-assistant-avatar" src="jaeger-mark.svg" alt="" width={24} height={24} />
         <span className="nx-chat-assistant-name">{agentName}</span>
+        <ModelReceipt value={reply.modelReceipt} />
       </div>
       {reply.reasoning ? <Reasoning text={reply.reasoning} open={streaming && !reply.answer} /> : null}
       {reply.tools.length ? (
