@@ -91,7 +91,7 @@ SOFTWARE.
 .nd-library .portal-page-header p,.nd-library .lib-empty p {margin:5px 0;color:var(--portal-text-secondary);font-size:14px}
 .nd-library .portal-page-sticky-bar,.nd-library .lib-section-head,.nd-library .lib-tools,.nd-library .lib-location,.nd-library .lib-alert {display:flex;align-items:center;gap:8px}
 .nd-library .portal-page-sticky-bar {position:sticky;top:0;z-index:2;background:var(--lib-bg);padding-block:8px;flex-wrap:wrap;border-bottom:1px solid var(--portal-stroke-divider)}
-.nd-library .portal-page-sticky-bar nav {display:flex;gap:12px;overflow:auto}
+.nd-library .portal-page-sticky-bar nav {display:flex;gap:12px;overflow:auto;min-width:0;max-width:100%;scrollbar-width:none}
 .nd-library .portal-page-sticky-bar nav button {font-size:14px;font-weight:600;color:var(--portal-text-secondary);padding:5px 0;white-space:nowrap;border-bottom:2px solid transparent}
 .nd-library .portal-page-sticky-bar button[aria-pressed=true] {color:inherit;border-color:var(--portal-surface-brand)}
 .nd-library .portal-page-sticky-bar button span {font-size:12px;color:var(--portal-text-tertiary)}
@@ -115,6 +115,7 @@ SOFTWARE.
 .nd-library .library-markdown-body [role=heading] {font-weight:600;font-size:1.25em;margin-block:.8em}
 .nd-library .library-markdown-body pre {overflow:auto}
 @container (max-width: 720px) {
+  .nd-library .portal-page-sticky-bar nav {flex-wrap:wrap;gap:6px 12px;overflow:visible}
   .nd-library .lib-tools {width:100%}
   .nd-library .library-search {flex:1;min-width:0}
   .nd-library .library-stage {padding:24px 12px}

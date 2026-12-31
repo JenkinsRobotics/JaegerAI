@@ -4,13 +4,20 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: clip;
   background: var(--jg-surface-canvas, var(--background));
 }
 
 .jg-work-body {
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
   overflow-y: auto;
+  overflow-x: clip;
 }
 
 .jg-plans-wrap {
@@ -303,4 +310,11 @@
   flex-direction: column;
   gap: 2px;
   font-size: 12.5px;
+}
+
+@media (max-width: 760px) {
+  .jg-plans-wrap {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--jg-pad-panel, 12px);
+  }
 }

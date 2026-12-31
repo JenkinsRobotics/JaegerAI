@@ -3,6 +3,9 @@
   display: flex;
   align-items: center;
   gap: 2px;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 0 var(--jg-pad-page, 20px);
   border-bottom: 1px solid var(--jg-border-subtle, var(--border-subtle));
   background: var(--jg-surface-canvas, var(--background));

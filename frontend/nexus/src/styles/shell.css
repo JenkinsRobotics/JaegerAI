@@ -533,10 +533,16 @@
       margin: 0;
       border-radius: 0;
       border: 0;
+      padding-top: var(--safe-top);
       padding-bottom: var(--safe-bottom);
       --jaeger-status-island-bottom: 0px;
       --jaeger-status-trailing: 0px;
       --safe-right: 0px;
+    }
+
+    .jg-main > * {
+      --safe-top: 0px;
+      --safe-bottom: 0px;
     }
 
     :root[data-island-edge="left"] .jg-main {
@@ -631,6 +637,11 @@
       border-radius: 0;
       border: 0;
       padding: var(--safe-top) var(--safe-right) 0 0;
+    }
+
+    .jg-main > :not(.jg-workbench-keepalive) {
+      box-sizing: border-box;
+      padding-bottom: var(--safe-bottom);
     }
 
     .jg-main > *,
@@ -733,11 +744,13 @@
     }
 
     :root[data-island-edge="right"] .jg-status-bar-frame {
-      padding-right: 16px;
+      box-sizing: border-box;
+      padding-right: calc(16px + var(--safe-right));
     }
 
     :root[data-island-edge="left"] .jg-status-bar-frame {
-      padding-left: 16px;
+      box-sizing: border-box;
+      padding-left: calc(16px + var(--safe-left));
     }
   }
 
