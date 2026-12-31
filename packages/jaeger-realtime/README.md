@@ -15,7 +15,7 @@
 
 ## Public API
 
-Exported from `jaeger_realtime` (`__all__`, 56 names): `RealtimeVoiceSession`, `AmbientSpeechGate`, `FullDuplexVoiceBridge`.
+Exported from `jaeger_realtime` (`__all__`, 53 names): `RealtimeVoiceSession`, `AmbientSpeechGate`, `FullDuplexVoiceBridge`.
 
 ## Dependencies and boundaries
 

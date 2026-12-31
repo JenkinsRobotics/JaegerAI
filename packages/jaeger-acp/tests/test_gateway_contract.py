@@ -176,10 +176,16 @@ def test_real_gateway_app_contract(tmp_path: Path) -> None:
         if prompt == "hold":
             release.wait(10)
             return {"ok": True, "content": "held"}
-        approval = store.create_approval(sid, "shell", "Run tests?")
+        approval = store.create_approval(
+            sid,
+            "shell",
+            "Run tests?",
+            execution_generation=int(_generation or 1),
+        )
         event_hub.publish(sid, "approval.requested", {
             "approval_id": approval["approval_id"],
             "session_id": sid,
+            "execution_generation": approval["execution_generation"],
             "tool_name": "shell",
             "prompt": "Run tests?",
         })

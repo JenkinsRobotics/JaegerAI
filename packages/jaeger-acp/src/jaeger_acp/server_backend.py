@@ -205,7 +205,13 @@ class GatewayAcpBackend:
         session.gateway_session_id = gw_sid
         return gw_sid
 
-    async def _resolve_approval(self, approval_id: str, decision: PermissionDecision) -> None:
+    async def _resolve_approval(
+        self,
+        approval_id: str,
+        decision: PermissionDecision,
+        *,
+        execution_generation: int | None = None,
+    ) -> None:
         # The gateway stores an approval as approved only for decision values in
         # approve/approved/allow/allow_session/session/allow_always/always/yes
         # (event_journal_repo.resolve_approval). "allow_once" is not in that set,
@@ -217,6 +223,8 @@ class GatewayAcpBackend:
                 body = {"decision": "allow"}
         else:
             body = {"decision": "deny"}
+        if execution_generation is not None:
+            body["execution_generation"] = execution_generation
         try:
             await asyncio.to_thread(
                 self._post_json_sync,
@@ -540,4 +548,6 @@ class GatewayAcpBackend:
         }
         decision = await ctx.request_permission(tc_update, None)
         if approval_id:
-            await self._resolve_approval(approval_id, decision)
+            raw_gen = event.get("execution_generation")
+            gen = raw_gen if type(raw_gen) is int else None
+            await self._resolve_approval(approval_id, decision, execution_generation=gen)
