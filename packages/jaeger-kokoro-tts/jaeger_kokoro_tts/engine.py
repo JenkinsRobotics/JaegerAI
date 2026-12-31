@@ -50,9 +50,6 @@ from ._engine_helpers import (
     _HF_TRUE_VALUES,
     _env_true,
     ensure_hf_offline_if_cached,
-    _neutralize_espeak_in_loaded_modules,
-    configure_no_espeak_g2p,
-    skip_unknown_word,
     REFERENCE_SAMPLE_RATE,
     _MlxResult,
     _LIPS,
@@ -249,7 +246,6 @@ class KokoroTTS:
                             warnings.simplefilter("ignore")
                             import mlx_audio  # noqa: F401 — absent off Apple Silicon
                             ensure_hf_offline_if_cached(KOKORO_MLX_REPO, self.voice)
-                            _neutralize_espeak_in_loaded_modules()
                             self._pipeline = _MlxPipeline(self.lang)
                         self.compute = "mlx"
                         log("kokoro", "Kokoro on the Apple GPU (MLX).")
@@ -283,24 +279,13 @@ class KokoroTTS:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore", category=UserWarning)
                     warnings.simplefilter("ignore", category=FutureWarning)
-                    from kokoro import KPipeline
-                    _neutralize_espeak_in_loaded_modules()
-                    if self._bundled_assets is not None:
-                        from kokoro import KModel
-                        model = KModel(
-                            repo_id="hexgrad/Kokoro-82M",
-                            config=str(self._bundled_assets / "config.json"),
-                            model=str(self._bundled_assets / "kokoro-v1_0.pth"),
-                        )
-                        self._pipeline = KPipeline(
-                            lang_code=self.lang,
-                            repo_id="hexgrad/Kokoro-82M",
-                            model=model,
-                        )
-                    else:
-                        self._pipeline = KPipeline(
-                            lang_code=self.lang, repo_id="hexgrad/Kokoro-82M",
-                        )
+                    # kokoro's package import loads KPipeline, which imports
+                    # misaki.espeak and therefore phonemizer. Use the bare
+                    # misaki pipeline instead (fallback skips unknown words).
+                    from ._bare_pipeline import TorchKokoroPipeline
+                    self._pipeline = TorchKokoroPipeline(
+                        self.lang, self._bundled_assets,
+                    )
                     try:
                         self.compute = next(
                             self._pipeline.model.parameters()).device.type

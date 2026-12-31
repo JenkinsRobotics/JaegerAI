@@ -114,42 +114,9 @@ def ensure_hf_offline_if_cached(
     return True
 
 
-class _DisabledEspeakModule:
-    """Stub module that prevents Kokoro/mlx-audio from loading GPL espeak-ng."""
-
-    class EspeakFallback:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            raise RuntimeError("espeak fallback disabled by license policy")
-
-    class EspeakG2P:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            raise RuntimeError("espeak G2P disabled by license policy")
-
-
 def skip_unknown_word(_token: Any = None) -> tuple[None, None]:
     """Explicit OOV fallback callable for misaki.en.G2P (skips unknown words without espeak)."""
     return None, None
-
-
-def _neutralize_espeak_in_loaded_modules() -> None:
-    """Prevent mlx-audio / kokoro from constructing an EspeakFallback."""
-    import sys
-
-    disabled = _DisabledEspeakModule()
-    mlx_kp = sys.modules.get("mlx_audio.tts.models.kokoro.pipeline")
-    if mlx_kp is not None and hasattr(mlx_kp, "_get_misaki_espeak"):
-        mlx_kp._get_misaki_espeak = lambda: disabled
-    kokoro_kp = sys.modules.get("kokoro.pipeline")
-    if kokoro_kp is not None and hasattr(kokoro_kp, "espeak"):
-        kokoro_kp.espeak = disabled
-
-
-def configure_no_espeak_g2p(pipe: Any) -> Any:
-    """Ensure a Kokoro pipeline uses bare misaki with no espeak fallback."""
-    g2p = getattr(pipe, "g2p", None)
-    if g2p is not None and hasattr(g2p, "fallback"):
-        g2p.fallback = skip_unknown_word
-    return pipe
 
 
 # Sample rate the AEC reference buffer is expected to run at. AEC math
@@ -277,8 +244,8 @@ class _MlxPipeline:
         import io
         with contextlib.redirect_stdout(io.StringIO()):   # it print()s on load
             self._model = load_model(KOKORO_MLX_REPO)
-            _neutralize_espeak_in_loaded_modules()
-            self._pipe = configure_no_espeak_g2p(self._model._get_pipeline(lang))
+            from ._bare_pipeline import MlxBarePipeline
+            self._pipe = MlxBarePipeline(self._model, lang)
         self._lang, self._vocab = lang, self._model.vocab
         # ponytail: one render at a time. Two threads rendering at once
         # worked when tried, but MLX does not promise it; drop the lock
@@ -294,8 +261,14 @@ class _MlxPipeline:
         lang = voice[:1]
         if lang == self._lang or lang not in ("a", "b"):
             return self._pipe
-        _neutralize_espeak_in_loaded_modules()
-        return configure_no_espeak_g2p(self._model._get_pipeline(lang))
+        from ._bare_pipeline import MlxBarePipeline
+        pipes = getattr(self, "_pipes", None)
+        if pipes is None:
+            pipes = {}
+            self._pipes = pipes
+        if lang not in pipes:
+            pipes[lang] = MlxBarePipeline(self._model, lang)
+        return pipes[lang]
 
     def __call__(self, text: str, *, voice: str, speed: float = 1.0):
         with self._lock:

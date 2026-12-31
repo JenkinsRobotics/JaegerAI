@@ -30,6 +30,10 @@ def test_apple_silicon_renders_on_mlx():
     audio = tts.render("Hello there.")
     assert tts.compute == "mlx"
     assert audio is not None and audio.ndim == 1 and len(audio) > 8000
+    assert "phonemizer" not in sys.modules
+    assert "misaki.espeak" not in sys.modules
+    assert "espeakng_loader" not in sys.modules
+    assert "kokoro.pipeline" not in sys.modules
 
 
 @pytest.mark.model
@@ -44,3 +48,7 @@ def test_off_apple_silicon_mlx_is_never_tried(monkeypatch):
     assert tried == [] and not any("MLX" in m for m in logged)
     assert tts.compute in ("cuda", "cpu")
     assert audio is not None and audio.ndim == 1 and len(audio) > 8000
+    assert "phonemizer" not in sys.modules
+    assert "misaki.espeak" not in sys.modules
+    assert "espeakng_loader" not in sys.modules
+    assert "kokoro.pipeline" not in sys.modules

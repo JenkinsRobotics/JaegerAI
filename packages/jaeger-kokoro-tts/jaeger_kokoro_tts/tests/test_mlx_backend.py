@@ -17,9 +17,16 @@ from jaeger_kokoro_tts import engine as eng
 def fake_torch_kokoro(monkeypatch):
     """Stand-ins for the PyTorch path, so no model is loaded."""
     built = []
-    mod = types.ModuleType("kokoro")
-    mod.KPipeline = lambda **kw: built.append(kw) or "torch-pipeline"
-    monkeypatch.setitem(sys.modules, "kokoro", mod)
+
+    class _Torch:
+        def __init__(self, lang, bundled=None):
+            built.append({"lang": lang, "bundled": bundled})
+
+    monkeypatch.setattr(
+        "jaeger_kokoro_tts._bare_pipeline.TorchKokoroPipeline", _Torch, raising=False,
+    )
+    import jaeger_kokoro_tts._bare_pipeline as bare
+    monkeypatch.setattr(bare, "TorchKokoroPipeline", _Torch)
     monkeypatch.setattr(eng, "ensure_hf_offline_if_cached", lambda *a, **k: True)
     monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
     monkeypatch.delenv("JAEGER_KOKORO_BACKEND", raising=False)
@@ -41,7 +48,7 @@ def test_a_broken_mlx_falls_back_to_pytorch(fake_torch_kokoro, monkeypatch):
         raise RuntimeError("no metal")
     monkeypatch.setattr(eng, "_MlxPipeline", boom)
     tts = eng.KokoroTTS()
-    assert tts._ensure_pipeline() == "torch-pipeline" and tts.compute == "cpu"
+    assert tts._ensure_pipeline() .__class__.__name__ == "_Torch" and tts.compute == "cpu"
     # PyTorch may still need to download: offline must not be left forced.
     assert "HF_HUB_OFFLINE" not in os.environ
 
@@ -53,7 +60,7 @@ def test_the_backend_can_be_forced_either_way(fake_torch_kokoro, monkeypatch):
         eng.KokoroTTS()._ensure_pipeline()
     monkeypatch.setenv("JAEGER_KOKORO_BACKEND", "torch")
     monkeypatch.setattr(eng, "_MlxPipeline", lambda lang: "mlx")
-    assert eng.KokoroTTS()._ensure_pipeline() == "torch-pipeline"
+    assert eng.KokoroTTS()._ensure_pipeline() .__class__.__name__ == "_Torch"
 
 
 def test_mlx_chunks_look_like_kokoros(monkeypatch):
@@ -92,15 +99,19 @@ def test_a_british_voice_is_read_with_british_rules():
     read = lambda lang: lambda text, voice, speed: iter(
         [types.SimpleNamespace(audio=np.full(2, float(ord(lang))))])
     pipe._pipe = read("a")
-    pipe._model = types.SimpleNamespace(_get_pipeline=read)
+    pipe._pipes = {"b": read("b")}
+    pipe._model = types.SimpleNamespace()
     heard = lambda voice: chr(int(next(iter(pipe("hi", voice=voice))).audio[0]))
     assert [heard("af_heart"), heard("bf_emma"), heard("am_adam"), heard("jf_alpha")] == ["a", "b", "a", "a"]
 
 
-def test_no_espeak_fallback_is_configured_on_pipeline():
-    """Kokoro pipelines must use bare misaki with OOV skip fallback, never espeak."""
-    fake_g2p = types.SimpleNamespace(fallback="espeak-placeholder")
-    fake_pipe = types.SimpleNamespace(g2p=fake_g2p)
-    eng.configure_no_espeak_g2p(fake_pipe)
-    assert fake_g2p.fallback is eng.skip_unknown_word
-    assert fake_g2p.fallback("oovword") == (None, None)
+def test_bare_g2p_skips_unknown_words_and_never_imports_phonemizer():
+    """Bare misaki G2P skips unknown words, and building it imports no phonemizer."""
+    import jaeger_kokoro_tts._bare_pipeline as bare
+
+    g2p = bare._english_g2p(False)
+    assert g2p.fallback is bare.skip_unknown_word
+    assert g2p.fallback("oovword") == (None, None)
+    assert "phonemizer" not in sys.modules
+    assert "misaki.espeak" not in sys.modules
+    assert "espeakng_loader" not in sys.modules

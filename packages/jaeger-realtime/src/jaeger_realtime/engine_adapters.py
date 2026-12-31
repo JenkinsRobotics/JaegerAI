@@ -192,33 +192,8 @@ class _BaseMlxTtsAdapter:
         )
 
 
-def _skip_unknown_word(_token: Any = None) -> tuple[None, None]:
-    return None, None
-
-
-class _DisabledEspeakModule:
-    class EspeakFallback:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            raise RuntimeError("espeak fallback disabled by license policy")
-
-    class EspeakG2P:
-        def __init__(self, *args: Any, **kwargs: Any) -> None:
-            raise RuntimeError("espeak G2P disabled by license policy")
-
-
 class KokoroTtsAdapter(_BaseMlxTtsAdapter):
-    def _ensure_model(self) -> Any:
-        import sys
-
-        model = super()._ensure_model()
-        mlx_kp = sys.modules.get("mlx_audio.tts.models.kokoro.pipeline")
-        if mlx_kp is not None and hasattr(mlx_kp, "_get_misaki_espeak"):
-            mlx_kp._get_misaki_espeak = lambda: _DisabledEspeakModule()
-        for pipe in getattr(model, "_pipelines", {}).values():
-            g2p = getattr(pipe, "g2p", None)
-            if g2p is not None and hasattr(g2p, "fallback"):
-                g2p.fallback = _skip_unknown_word
-        return model
+    """Kokoro on MLX using bare misaki G2P, never mlx-audio's espeak pipeline."""
 
     def __init__(self, model_id: str = "mlx-community/Kokoro-82M-bf16", default_voice: str = "af_heart") -> None:
         super().__init__(
@@ -228,6 +203,55 @@ class KokoroTtsAdapter(_BaseMlxTtsAdapter):
             sample_rate=24000,
             notes="Fast MLX Kokoro-82M bf16 local TTS",
         )
+        self._bare = None
+
+    def synthesize_stream(
+        self, text: str, *, voice: str | None = None, speed: float = 1.0
+    ) -> Iterator[tuple[Any, int]]:
+        import numpy as np
+
+        model = self._ensure_model()
+        if self._bare is None:
+            from misaki import en
+
+            def _skip(_token=None):
+                return None, None
+
+            self._bare = en.G2P(trf=False, british=False, fallback=_skip, unk="")
+            self._bare_british = en.G2P(trf=False, british=True, fallback=_skip, unk="")
+        chosen = voice or self._default_voice or "af_heart"
+        g2p = self._bare_british if str(chosen).startswith("b") else self._bare
+        phonemes, _tokens = g2p(text)
+        if not phonemes:
+            return
+        sr = int(getattr(model, "sample_rate", self.capability.sample_rate))
+        voice_path = _mlx_voice_file(model, str(chosen))
+        from mlx_audio.tts.models.kokoro.voice import load_voice_tensor
+
+        pack = load_voice_tensor(voice_path)
+        with self._lock:
+            output = model(phonemes[:510], pack[len(phonemes[:510]) - 1], speed, return_output=True)
+            arr = np.asarray(output.audio, dtype=np.float32).reshape(-1)
+            if arr.size > 0:
+                yield arr, sr
+
+
+def _mlx_voice_file(model: Any, voice: str) -> str:
+    from pathlib import Path
+
+    if voice.endswith(".safetensors"):
+        return voice
+    model_path = getattr(getattr(model, "config", None), "model_path", None)
+    if model_path is not None:
+        local = Path(model_path) / "voices" / f"{voice}.safetensors"
+        if local.is_file():
+            return str(local)
+    from huggingface_hub import hf_hub_download
+
+    return hf_hub_download(
+        repo_id="mlx-community/Kokoro-82M-bf16",
+        filename=f"voices/{voice}.safetensors",
+    )
 
 
 class Qwen3TtsAdapter(_BaseMlxTtsAdapter):
