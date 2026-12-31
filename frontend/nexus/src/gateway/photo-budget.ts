@@ -1,10 +1,16 @@
-// Match _canonical_ws's aiohttp max_msg_size (12 MiB exclusive) after JSON encoding.
+// Match _canonical_ws's aiohttp max_msg_size (12 MiB exclusive) and MAX_RUN_IMAGE_BYTES (6 MiB decoded).
 export const FRAME_LIMIT = 12 * 1024 * 1024;
+const PER_IMAGE_LIMIT = 7_500_000;
+const GATEWAY_NATIVE_RE = /^data:image\/(jpeg|jpg|png|webp|gif);base64,/i;
 const tooLarge = 'Photos do not fit this message. Try fewer photos or a smaller JPEG.';
 
+function needsTranscode(src: string, budget: number): boolean {
+  return !GATEWAY_NATIVE_RE.test(src) || src.length > budget;
+}
+
 async function reducePhoto(src: string, budget: number): Promise<string> {
-  if (src.length <= budget) return src;
-  if (!/^data:image\/(jpeg|png|webp|heic|heif);base64,/i.test(src)) throw Error(tooLarge);
+  if (!needsTranscode(src, budget)) return src;
+  if (!/^data:image\/[a-z0-9.+-]+;base64,/i.test(src)) throw Error(tooLarge);
   if (typeof Image === 'undefined' || typeof document === 'undefined') return src;
   const image = new Image();
   image.src = src;
@@ -30,8 +36,10 @@ async function reducePhoto(src: string, budget: number): Promise<string> {
 export async function fitPhotos(prompt: string, images: string[]): Promise<string[]> {
   if (!images.length) return images;
   const available = FRAME_LIMIT - 4096 - new TextEncoder().encode(JSON.stringify(prompt)).length;
-  if (images.reduce((sum, src) => sum + src.length, 0) <= available) return images;
-  const budget = Math.floor(available / images.length);
+  const totalTooBig = images.reduce((sum, src) => sum + src.length, 0) > available;
+  const anyNeedsWork = totalTooBig || images.some((src) => needsTranscode(src, PER_IMAGE_LIMIT));
+  if (!anyNeedsWork) return images;
+  const budget = Math.min(PER_IMAGE_LIMIT, Math.floor(available / images.length));
   if (budget < 16384) throw Error(tooLarge);
   const fitted: string[] = [];
   for (const src of images) fitted.push(await reducePhoto(src, budget));

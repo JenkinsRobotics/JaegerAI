@@ -500,6 +500,28 @@ def _decode_validated_image(raw_item: str) -> ValidatedImage:
     is_jpg = raw_bytes[:3] == b"\xff\xd8\xff"
     is_webp = len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP"
     is_gif = raw_bytes[:6] in (b"GIF87a", b"GIF89a")
+    is_heif = len(raw_bytes) >= 12 and raw_bytes[4:8] == b"ftyp" and raw_bytes[8:12] in (
+        b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1",
+    )
+    if is_heif:
+        import subprocess
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="jaeger_heif_") as tmpdir:
+            src_path = Path(tmpdir) / "in.heic"
+            dst_path = Path(tmpdir) / "out.jpg"
+            src_path.write_bytes(raw_bytes)
+            proc = subprocess.run(
+                ["sips", "-s", "format", "jpeg", "-s", "formatOptions", "85", str(src_path), "--out", str(dst_path)],
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+            if proc.returncode == 0 and dst_path.is_file():
+                converted = dst_path.read_bytes()
+                if converted and len(converted) <= MAX_RUN_IMAGE_BYTES and converted[:3] == b"\xff\xd8\xff":
+                    raw_bytes = converted
+                    is_jpg = True
     if not (is_png or is_jpg or is_webp or is_gif):
         raise ValueError("invalid_image_attachment: image must be valid base64 PNG, JPEG, WebP, or GIF within size limit")
     ext = "png" if is_png else ("jpg" if is_jpg else ("webp" if is_webp else "gif"))
