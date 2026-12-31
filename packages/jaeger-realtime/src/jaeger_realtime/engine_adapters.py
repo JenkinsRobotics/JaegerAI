@@ -400,8 +400,23 @@ def _prepare_whisper_wav(audio_or_path: Any, sample_rate: int) -> tuple[str, boo
     return tmp_path, True
 
 
+def _local_mlx_whisper_dir(model_name: str) -> Path | None:
+    """Return a locally converted MLX Whisper directory, never an HF repo id."""
+    candidates = []
+    env_dir = os.environ.get("JAEGER_MLX_STT_MODEL", "").strip()
+    if env_dir:
+        candidates.append(Path(env_dir).expanduser())
+    slug = model_name.split("/")[-1]
+    candidates.append(Path.home() / ".jaeger" / "models" / "mlx" / slug)
+    candidates.append(Path.home() / ".jaeger" / "models" / "mlx" / f"whisper-{slug}")
+    for cand in candidates:
+        if cand.is_dir() and (cand / "config.json").is_file() and any(cand.glob("*.safetensors")):
+            return cand
+    return None
+
+
 class WhisperFallbackSttAdapter:
-    """Metal/CPU fallback STT adapter backed by pywhispercpp."""
+    """Default STT adapter: Whisper on MLX, with pywhispercpp only as fallback."""
 
     def __init__(self, model_name: str = "base.en") -> None:
         self.capability = EngineCapability(
@@ -433,6 +448,16 @@ class WhisperFallbackSttAdapter:
         return None
 
     def probe(self) -> EngineProbeResult:
+        mlx_dir = _local_mlx_whisper_dir(self.capability.model_id)
+        if mlx_dir is not None and importlib.util.find_spec("mlx_audio") is not None:
+            return EngineProbeResult(
+                name=self.capability.name,
+                kind="stt",
+                model_id=str(mlx_dir),
+                available=True,
+                reason=f"mlx_converted:{mlx_dir.name}",
+                sample_rate=16000,
+            )
         if importlib.util.find_spec("pywhispercpp") is None:
             return EngineProbeResult(
                 name=self.capability.name,
@@ -461,7 +486,37 @@ class WhisperFallbackSttAdapter:
             sample_rate=16000,
         )
 
+    def _transcribe_mlx(self, audio_or_path: Any, sample_rate: int, mlx_dir: Path) -> TranscriptionResult:
+        t0 = time.monotonic()
+        wav_path, cleanup = _prepare_whisper_wav(audio_or_path, sample_rate)
+        try:
+            with self._lock:
+                if self._model is None or getattr(self, "_backend", "") != "mlx":
+                    from mlx_audio.stt.utils import load_model
+
+                    self._model = load_model(str(mlx_dir))
+                    self._backend = "mlx"
+                result = self._model.generate(wav_path)
+            text = str(getattr(result, "text", result) or "").strip()
+            return TranscriptionResult(
+                engine=self.capability.name,
+                model_id=str(mlx_dir),
+                text=text,
+                latency_ms=round((time.monotonic() - t0) * 1000.0, 2),
+            )
+        finally:
+            if cleanup:
+                try:
+                    os.unlink(wav_path)
+                except OSError:
+                    logger.debug("Failed to remove temporary Whisper wav %s", wav_path)
+
     def transcribe(self, audio_or_path: Any, *, sample_rate: int = 16000) -> TranscriptionResult:
+        mlx_dir = _local_mlx_whisper_dir(self.capability.model_id)
+        if mlx_dir is not None and self._model is None and importlib.util.find_spec("mlx_audio") is not None:
+            return self._transcribe_mlx(audio_or_path, sample_rate, mlx_dir)
+        if mlx_dir is not None and getattr(self, "_backend", "") == "mlx":
+            return self._transcribe_mlx(audio_or_path, sample_rate, mlx_dir)
         ggml = self._find_cached_ggml()
         if ggml is None:
             raise RuntimeError(f"whisper_model_not_cached:{self.capability.model_id}")

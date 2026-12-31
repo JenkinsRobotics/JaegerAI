@@ -35,8 +35,16 @@ def _hf_snapshot_exists(repo_id: str) -> Path | None:
     if not repo_id:
         return None
     direct = Path(repo_id).expanduser()
-    if direct.is_dir():
+    if direct.is_dir() and (direct / "config.json").is_file():
         return direct
+    local_converted = Path.home() / ".jaeger" / "models" / "mlx" / repo_id.split("/")[-1]
+    if local_converted.is_dir() and (local_converted / "config.json").is_file():
+        return local_converted
+    env_dir = os.environ.get("JAEGER_MLX_WAKE_MODEL_DIR", "").strip()
+    if env_dir:
+        cand = Path(env_dir).expanduser()
+        if cand.is_dir() and (cand / "config.json").is_file():
+            return cand
     hub_root = Path(
         os.environ.get("HF_HUB_CACHE")
         or (Path(os.environ.get("HF_HOME", str(Path.home() / ".cache/huggingface"))) / "hub")
@@ -149,7 +157,10 @@ class MlxKeywordWakeBackend:
         try:
             from mlx_audio.stt.utils import load_model
 
-            self._model = load_model(self._model_id)
+            snap = _hf_snapshot_exists(self._model_id)
+            if snap is None:
+                raise RuntimeError(f"mlx_whisper_not_converted:{self._model_id}")
+            self._model = load_model(str(snap))
             return self._model
         finally:
             if prev_offline is None:

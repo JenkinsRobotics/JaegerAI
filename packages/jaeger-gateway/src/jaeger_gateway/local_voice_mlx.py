@@ -77,11 +77,9 @@ def whisper_mlx_available() -> bool:
     if importlib.util.find_spec("mlx_audio") is None:
         return False
     model_id = os.environ.get("JAEGER_MLX_STT_MODEL", DEFAULT_WHISPER_STT_MODEL).strip() or DEFAULT_WHISPER_STT_MODEL
-    if _local_whisper_mlx_dir(model_id) is not None:
-        return True
-    if pref == "mlx_whisper":
-        return True
-    return _hf_model_cached(model_id)
+    # Only a locally converted MLX directory counts. Do not treat an HF repo id
+    # as available, because that can fetch an unlicensed conversion.
+    return _local_whisper_mlx_dir(model_id) is not None
 
 
 def active_stt_provider() -> str:
@@ -320,7 +318,10 @@ def _get_whisper_mlx_model() -> Any:
     global _whisper_mlx_model, _whisper_mlx_model_id, _whisper_mlx_failed
     model_id = os.environ.get("JAEGER_MLX_STT_MODEL", DEFAULT_WHISPER_STT_MODEL).strip() or DEFAULT_WHISPER_STT_MODEL
     local_dir = _local_whisper_mlx_dir(model_id)
-    target = str(local_dir) if local_dir is not None else model_id
+    if local_dir is None:
+        _whisper_mlx_failed = True
+        raise RuntimeError(f"MLX Whisper STT unavailable: converted model not found for {model_id}")
+    target = str(local_dir)
     if _whisper_mlx_model is not None and _whisper_mlx_model_id == target:
         return _whisper_mlx_model
     with _whisper_mlx_lock:
