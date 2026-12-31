@@ -19,7 +19,6 @@ from .store_db import (
 from .stream import restore_saved_presentation
 
 
-
 VALID_LIFECYCLES: frozenset[str] = frozenset({"active", "ended", "retired", "archived"})
 _UNSET = object()
 
@@ -99,7 +98,10 @@ class SessionRepository:
                 ) VALUES (?, 'Jaeger Chat', '', 'idle', '{}', ?, ?)""",
                 (sid, now, now),
             )
-        return self.get_session(sid) or {}
+        session = self.get_session(sid) or {}
+        if (session.get("metadata") or {}).get("lifecycle") in ("ended", "retired", "archived"):
+            return self.select_startup_session()
+        return session
 
     def test_log_session(self) -> dict[str, Any]:
         """Single dedicated testing & diagnostics log, kept strictly separate from the master chat."""
@@ -615,6 +617,8 @@ class SessionRepository:
                 (next_status, json.dumps(meta, default=str), now, session_id),
             )
             dispatch_sid = current(conn)
+            if dispatch_sid == session_id and next_lc in ("ended", "retired", "archived"):
+                dispatch_sid = self._select_startup_session(conn)["session_id"]
             updated = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
         projected = _project_session_row(updated, dispatch_sid)
         if clear_context:
@@ -739,28 +743,47 @@ class SessionRepository:
         return projected
 
     def select_startup_session(self, *, visibility: SessionVisibility = FULL_JOURNAL) -> dict[str, Any]:
-        """Deterministically pick the startup active owner session; never select retired/ended/archived."""
+        """Deterministically pick and persist an active owner session when the home is inactive."""
         with self._db._lock, self._db.connect() as conn:
-            dispatch_sid = current(conn)
-            home = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (dispatch_sid,)).fetchone()
-            if home is not None:
-                projected = _project_session_row(home, dispatch_sid)
-                if projected["lifecycle"] == "active":
-                    return projected
-            rows = conn.execute(
-                f"SELECT s.* FROM sessions s WHERE {visibility.sql('s')} ORDER BY s.updated_at DESC, s.session_id DESC LIMIT 100",
-            ).fetchall()
-            for r in rows:
-                proj = _project_session_row(r, dispatch_sid)
-                md = proj["metadata"]
-                if (
-                    proj["lifecycle"] == "active"
-                    and md.get("kind") not in ("test_log", "agent_internal")
-                    and not md.get("bot_id")
-                    and not md.get("group_id")
-                    and not md.get("room_id")
-                    and not md.get("internal")
-                    and proj["session_id"] not in (AGENT_SESSION_ID, TEST_LOG_SESSION_ID)
-                ):
-                    return proj
-        return self.create_session(title="Jaeger Chat", metadata={"lifecycle": "active", "generation": 1})
+            conn.execute("BEGIN IMMEDIATE")
+            return self._select_startup_session(conn, visibility)
+
+    def _select_startup_session(
+        self, conn: sqlite3.Connection, visibility: SessionVisibility = FULL_JOURNAL,
+    ) -> dict[str, Any]:
+        dispatch_sid = current(conn)
+        home = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (dispatch_sid,)).fetchone()
+        if home is not None:
+            projected = _project_session_row(home, dispatch_sid)
+            if projected["lifecycle"] == "active":
+                return projected
+        rows = conn.execute(
+            f"SELECT s.* FROM sessions s WHERE {visibility.sql('s')} ORDER BY s.updated_at DESC, s.session_id DESC"
+        ).fetchall()
+        chosen = None
+        for r in rows:
+            proj = _project_session_row(r, dispatch_sid)
+            md = proj["metadata"]
+            if (
+                proj["lifecycle"] == "active"
+                and SessionVisibility().permits(proj["session_id"])
+                and md.get("kind") in (None, "", "chat")
+                and md.get("source") in (None, "local", "mobile")
+                and not any(md.get(k) for k in ("private", "hidden", "bot_id", "group_id", "room_id", "internal"))
+            ):
+                chosen = proj["session_id"]
+                break
+        if chosen is None:
+            chosen = f"sess_{uuid.uuid4().hex[:12]}"
+            now = time.time()
+            conn.execute(
+                """INSERT INTO sessions(session_id, title, workspace, status, metadata_json, created_at, updated_at)
+                   VALUES (?, 'Jaeger Chat', '', 'idle', ?, ?, ?)""",
+                (chosen, json.dumps({"lifecycle": "active", "generation": 1}), now, now),
+            )
+        home_meta = json.loads(home["metadata_json"] or "{}") if home is not None else {}
+        if home_meta.get("lifecycle") in ("ended", "retired", "archived"):
+            conn.execute("INSERT OR REPLACE INTO dispatch_home(singleton, session_id) VALUES (1, ?)", (chosen,))
+            dispatch_sid = chosen
+        row = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (chosen,)).fetchone()
+        return _project_session_row(row, dispatch_sid)

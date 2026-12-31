@@ -38,3 +38,27 @@ def test_startup_selection_is_deterministic_and_never_picks_retired_or_ended(tmp
     fresh = select_startup_session(store)
     assert fresh["session_id"] not in (home["session_id"], next_sid, other_active, archived)
     assert fresh["lifecycle"] == "active"
+
+
+def test_main_chat_replaces_retired_or_archived_home_and_persists_choice(tmp_path: Path) -> None:
+    db = tmp_path / "gw.sqlite3"
+    store = GatewayStore(db)
+    home = store.main_chat_session()["session_id"]
+    store.append_message(home, "user", "RETIRED_CANARY")
+    private = store.create_session(title="Private", metadata={"private": True})["session_id"]
+
+    retire_session(store, home)
+    replacement = store.main_chat_session()
+    assert replacement["session_id"] not in (home, private)
+    assert replacement["lifecycle"] == "active"
+    assert replacement["is_dispatch"] is True
+    assert store.dispatch_id == replacement["session_id"]
+    assert store.list_messages(replacement["session_id"]) == []
+
+    reopened = GatewayStore(db)
+    assert reopened.main_chat_session()["session_id"] == replacement["session_id"]
+    archive_session(reopened, replacement["session_id"])
+    after_archive = reopened.main_chat_session()
+    assert after_archive["session_id"] not in (home, private, replacement["session_id"])
+    assert after_archive["lifecycle"] == "active"
+    assert reopened.get_session(home)["lifecycle"] == "retired"
