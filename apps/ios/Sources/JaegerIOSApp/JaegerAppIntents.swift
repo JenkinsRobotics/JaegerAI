@@ -110,3 +110,19 @@ struct JaegerAppShortcuts: AppShortcutsProvider {
         )
     }
 }
+
+
+@available(iOS 16.0, *)
+struct TalkToJaegerIntent: AppIntent {
+    static var title: LocalizedStringResource = "Talk to Jaeger"
+    static var description = IntentDescription("Open or join the shared Jaeger voice session.")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        if let url = URL(string: "jaeger://voice?door=ios_lock_widget") {
+            await UIApplication.shared.open(url)
+        }
+        return .result()
+    }
+}

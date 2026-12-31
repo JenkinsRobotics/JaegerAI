@@ -246,5 +246,6 @@ struct JaegerWidgetBundle: WidgetBundle {
     var body: some Widget {
         JaegerStatusWidget()
         JaegerLiveActivityWidget()
+        JaegerTalkWidget()
     }
 }

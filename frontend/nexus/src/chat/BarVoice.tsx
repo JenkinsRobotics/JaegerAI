@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { openWakeStream, type WakeStreamHandle } from '../voice/voiceSessionClient';
+import { voiceSessionStore } from '../voice/voiceSessionStore';
 import type { Gateway } from '../gateway/index.ts';
 import type { ChatState } from './state.ts';
 import { wakeCommand } from './bar.ts';
@@ -34,6 +36,7 @@ export function useBarVoice(
   const active = useRef<AbortController | null>(null);
   const rec = useRef<MediaRecorder | null>(null);
   const conv = useRef<VoiceConversationHandle | null>(null);
+  const wakeStream = useRef<WakeStreamHandle | null>(null);
   const ttsPlayer = useRef<SpeakStreamPlayer | null>(null);
   const streamer = useRef<SentenceStreamer | null>(null);
   const latest = useRef({ state, send, insert, onStop, api, voice, mode, read });
@@ -220,7 +223,22 @@ export function useBarVoice(
     setPhase('Connecting…');
     try {
       if (kind === 'talk') {
+        void voiceSessionStore.openDoor('composer');
         await startFullDuplexTalk(ctl);
+        return;
+      }
+      if (kind === 'wake') {
+        setPhase('Listening for “Hey Jaeger”');
+        wakeStream.current = openWakeStream(
+          () => {
+            if (signal.aborted) return;
+            void voiceSessionStore.openDoor('wake');
+            void start('talk');
+          },
+          (err) => {
+            if (!signal.aborted) notice(err.message);
+          },
+        );
         return;
       }
       if (!api || !navigator.mediaDevices || !window.MediaRecorder) {
@@ -255,7 +273,7 @@ export function useBarVoice(
         };
         const timer = setTimeout(() => {
           if (recorder.state === 'recording') recorder.stop();
-        }, kind === 'wake' ? 6000 : 19000);
+        }, 19000);
         signal.addEventListener('abort', onAbort, { once: true });
         recorder.ondataavailable = (e) => parts.push(e.data);
         recorder.onstop = () => {
@@ -267,23 +285,13 @@ export function useBarVoice(
           finish(() => reject(new Error('Recording failed.')));
         };
         recorder.start();
-        setPhase(kind === 'wake' ? 'Listening for “Hey Jaeger”' : 'Listening…');
+        setPhase('Listening…');
       });
       release();
       if (signal.aborted) return;
       setPhase('Transcribing…');
-      const text = await api.transcribe(clip, signal).catch((e) => {
-        if (kind === 'wake' && /silence|non-speech|background audio/i.test(e.message)) return '';
-        throw e;
-      });
+      const text = await api.transcribe(clip, signal);
       if (signal.aborted) return;
-      if (kind === 'wake') {
-        const command = wakeCommand(text);
-        if (!command) { void start('wake'); return; }
-        latest.current.insert(command);
-        stop();
-        return;
-      }
       latest.current.insert(text);
       stop();
     } catch (e) {

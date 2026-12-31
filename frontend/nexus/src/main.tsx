@@ -1,3 +1,4 @@
+import { installGlobalVoiceDoorListeners } from './voice/voiceSessionStore';
 import {isValidPanelId} from './registry/panels.ts';
 // Jaeger AI — Clean-Slate Modular WebUI Entry Point
 // Strict CSS cascade order: vendor -> tokens -> base -> legacy -> shell -> workbench -> components.
@@ -276,12 +277,14 @@ function App() {
         applyMacSceneBudget(budget);
       },
     });
+    const disposeVoiceDoors = installGlobalVoiceDoorListeners();
     const disposeSceneBudget = installSceneBudgetScheduler();
     return () => {
       disposeSizeClass();
       disposeObstruction();
       disposeIOSBridge();
       disposeMacBridge();
+      disposeVoiceDoors();
       disposeSceneBudget();
       mq?.removeEventListener?.('change', onThemeChange);
       window.removeEventListener('message', onMessage);

@@ -11,6 +11,7 @@ final class JaegerBridge: NSObject, WKScriptMessageHandler {
     var onLiveActivity: ((String, String, String, String, Double?, Bool) -> Void)?
     var onHandoff: ((String, String) -> Void)?
     private(set) var pageReady = false
+    private var pendingIntent: (action: String, prompt: String?)?
 
     static func makeUserScripts() -> [WKUserScript] {
         [WKUserScript(source: BridgeCodec.viewportFitCoverScript,
@@ -31,6 +32,10 @@ final class JaegerBridge: NSObject, WKScriptMessageHandler {
             let controller = webView?.navigationDelegate as? JaegerWebViewController
             controller?.forwardScene(force: true)
             controller?.forwardCapabilitiesAndNetwork()
+            if let queued = pendingIntent {
+                pendingIntent = nil
+                sendIntentAction(action: queued.action, prompt: queued.prompt)
+            }
         case .reload:
             onReload?()
         case .haptic(let style):
@@ -129,6 +134,10 @@ final class JaegerBridge: NSObject, WKScriptMessageHandler {
     }
 
     func sendIntentAction(action: String, prompt: String?) {
-        webView?.evaluateJavaScript(BridgeCodec.intentActionScript(action: action, prompt: prompt), completionHandler: nil)
+        guard pageReady, let webView else {
+            pendingIntent = (action, prompt)
+            return
+        }
+        webView.evaluateJavaScript(BridgeCodec.intentActionScript(action: action, prompt: prompt), completionHandler: nil)
     }
 }

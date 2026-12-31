@@ -15,6 +15,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     private var window: NSWindow?
     private var webView: WKWebView?
     private var themeBridge: ThemeBridge?
+    private var voiceHotkey: VoiceHotkey?
     private var gatewayStatusMenuItem: NSMenuItem?
     private var gatewayHealthMenuItem: NSMenuItem?
     private var restartGatewayMenuItem: NSMenuItem?
@@ -154,6 +155,12 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         companion.views.onDashboard = { [weak self] in self?.showPanel("jaeger:activity") }
         companion.onSetup = { [weak self] in self?.showWindow() }
         companion.install(menu, button: statusItem.button)
+        menu.addItem(VoiceMenuItem.make(target: self, action: #selector(talkToJaegerFromMenu)))
+        if voiceHotkey == nil {
+            let hk = VoiceHotkey { [weak self] in self?.openVoiceDoor("mac_hotkey") }
+            hk.register()
+            self.voiceHotkey = hk
+        }
         let gwInfo = NSMenuItem(title: "Gateway: \(GatewayConfig.displayHost(for: gateway))", action: nil, keyEquivalent: "")
         gwInfo.isEnabled = false
         menu.addItem(gwInfo)
@@ -512,6 +519,38 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
             NSWorkspace.shared.open(url)
         }
         decisionHandler(.cancel)
+    }
+
+    @objc private func talkToJaegerFromMenu() {
+        openVoiceDoor("mac_menubar")
+    }
+
+    private func openVoiceDoor(_ door: String) {
+        showWindow()
+        webView?.callAsyncJavaScript(
+            "window.dispatchEvent(new CustomEvent('jaeger:mac-open-voice', { cancelable: true, detail: { door } }))",
+            arguments: ["door": door],
+            in: nil,
+            in: .page,
+            completionHandler: nil
+        )
+    }
+
+    @available(macOS 12.0, *)
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        guard type == .microphone,
+              let originURL = URL(string: "\(origin.protocol)://\(origin.host)\(origin.port > 0 ? ":\(origin.port)" : "")"),
+              isGateway(originURL) else {
+            decisionHandler(.deny)
+            return
+        }
+        decisionHandler(.grant)
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,

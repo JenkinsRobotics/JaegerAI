@@ -1,0 +1,42 @@
+.jaeger-status-ring {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text-secondary, #9aa0a6);
+}
+
+.jaeger-status-ring__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.jaeger-status-ring[data-state='off'] {
+  color: var(--text-muted, #6c727a);
+}
+
+.jaeger-status-ring[data-state='listening'] {
+  color: var(--accent-ok, #22c55e);
+}
+
+.jaeger-status-ring[data-state='thinking'] {
+  color: var(--accent-info, #3b82f6);
+}
+
+.jaeger-status-ring[data-state='speaking'] {
+  color: var(--accent-primary, #6366f1);
+}
+
+.jaeger-status-ring[data-state='working'] {
+  color: var(--accent-warn, #f59e0b);
+}
+
+.jaeger-status-ring__duplex {
+  font-size: 11px;
+  opacity: 0.8;
+}
