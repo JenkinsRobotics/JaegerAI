@@ -97,6 +97,9 @@ run_stage0() {
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/check_assets_licenses.py"
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/check_repo_hygiene.py" --tracked-only
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/prepare_release.py" --check
+  echo "=== [STAGE 0] Agent behavior benchmark ratchet ==="
+  PYTHONPATH="${STANDALONE_SRC_PATHS}:${REPO_ROOT}" "${VENV_PY}" -B -m dev.benchmark.agent_behavior \
+    --gate --baseline "${REPO_ROOT}/dev/benchmark/agent_behavior/baseline-56909e02a-dispatcher.json"
 }
 
 run_evals() {

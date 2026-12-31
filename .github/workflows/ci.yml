@@ -119,6 +119,7 @@ jobs:
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/prepare_release.py --check
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/gen_gateway_contracts.py --check
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/prompt_surface.py check
+          PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B -m dev.benchmark.agent_behavior --gate --baseline dev/benchmark/agent_behavior/baseline-56909e02a-dispatcher.json
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/refresh_api_registry.py --check
       - name: Run standalone package, layering, E2E, and hygiene tests (with single-pass flake check)
         run: |
