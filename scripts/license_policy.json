@@ -121,5 +121,42 @@
       "id": "proprietary_or_unknown",
       "pattern": "^(?:|unknown|none|unlicensed|noassertion|proprietary|custom|other|all[-_ ]?rights[-_ ]?reserved|see license(?: in license)?)$"
     }
-  ]
+  ],
+  "custom_asset_classes": {
+    "vroid_vrm": {
+      "kind": "vroid-vrm",
+      "license": "LicenseRef-VRoid-Pixiv",
+      "allowed_path": "frontend/nexus/src/avatar-home/assets/ares.vrm",
+      "summary": "Custom pixiv license, denied for code and plugins. Only the finished Ares VRM export with a complete review entry is allowed. pixiv retains rights in its provided content.",
+      "guidelines_url": "https://vroid.com/en/studio/guidelines",
+      "terms_url": "https://policies.pixiv.net/en.html#vroidstudio",
+      "allowed_source_urls": [
+        "https://vroid.com/en/studio",
+        "https://vroid.com/en/studio/guidelines"
+      ],
+      "allowed_origins": [
+        "vroid-default",
+        "jenkins-robotics-original"
+      ],
+      "required_confirmations": [
+        "built_on_vroid_default_presets",
+        "finished",
+        "no_separate_licenses",
+        "pixiv_content_carve_out",
+        "no_avatar_generation"
+      ],
+      "runtime_upload_references": [
+        {
+          "file": "packages/jaeger-gateway/src/jaeger_gateway/routes_office_avatar.py",
+          "reference": "avatar.vrm",
+          "reason": "Fallback filename for a user-uploaded avatar; not a bundled asset."
+        },
+        {
+          "file": "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/character_catalog_service.py",
+          "reference": "{cid}.vrm",
+          "reason": "Dynamic filename for a user-uploaded character avatar; not a bundled asset."
+        }
+      ]
+    }
+  }
 }

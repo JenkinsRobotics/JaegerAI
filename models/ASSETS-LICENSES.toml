@@ -12,6 +12,42 @@
 
 schema_version = 1
 
+[asset_classes.vroid_vrm]
+spdx_license = "LicenseRef-VRoid-Pixiv"
+allowed_path = "frontend/nexus/src/avatar-home/assets/ares.vrm"
+review_required = true
+
+# No Ares VRM has been added. Do not add an [[asset]] entry until the finished
+# export has been reviewed. The only permitted path is the one above.
+# .vroid sources, extracted VRoid preset assets, all other VRM files, and
+# VRM/VRoid items with their own licenses (BOOTH, VRoid Hub, etc.) are denied.
+#
+# Future entry template:
+# [[asset]]
+# id = "frontend/nexus/src/avatar-home/assets/ares.vrm"
+# name = "Ares"
+# kind = "vroid-vrm"
+# asset_class = "vroid_vrm"
+# version = "1.0.0"
+# source_url = "https://vroid.com/en/studio"
+# spdx_license = "LicenseRef-VRoid-Pixiv"
+# commercial_use = true
+# distribution = "bundled"
+# sha256 = "<SHA-256 of the reviewed export>"
+# evidence = "<Record of base model, presets, displayed licenses, and original textures>"
+#
+# [asset.review]
+# reviewed_by = "<reviewer>"
+# review_date = "<YYYY-MM-DD>"
+# basis = "VRoid Studio Guidelines and pixiv VRoid Studio Terms of Use Articles 12 and 13"
+# built_on_vroid_default_presets = true
+# finished = true
+# no_separate_licenses = true
+# pixiv_content_carve_out = true
+# no_avatar_generation = true
+# base_model = "<VRoid built-in base model>"
+# presets = ["<preset names>"]
+
 # --- Bundled Fonts (frontend/nexus/public/fonts/) ---
 
 [[asset]]

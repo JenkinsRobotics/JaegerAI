@@ -35,6 +35,14 @@ from scripts.check_licenses import (  # noqa: E402
     load_policy,
     normalize_pkg_name,
 )
+from scripts.check_vroid_assets import (
+    is_vrm_entry,
+    is_vrm_reference,
+    scan_vroid_repo,
+    validate_class_declaration,
+    validate_vroid_entry,
+    vroid_rule,
+)
 
 DEFAULT_MANIFEST = REPO_ROOT / "models" / "ASSETS-LICENSES.toml"
 
@@ -42,7 +50,7 @@ _HF_MODEL_RE = re.compile(
     r"""(?:https?://huggingface\.co/|["'])(mlx-community|hexgrad|kyutai|nvidia|Systran|ggerganov|bartowski|Qwen|meta-llama|unsloth|ResembleAI|UsefulSensors)/([A-Za-z0-9._-]+)"""
 )
 _DIRECT_MODEL_URL_RE = re.compile(
-    r"""https?://[^\s"'<>]+\.(?:gguf|onnx|vrm|glb|safetensors|pt|pth|ckpt)"""
+    r"""https?://[^\s"'<>]+\.(?:gguf|onnx|glb|safetensors|pt|pth|ckpt)"""
 )
 _BUNDLED_ASSET_RE = re.compile(
     r"""\.(?:vrm|glb|gltf|onnx|gguf|safetensors|pt|pth|ckpt|wav|mp3|ogg|flac|ttf|otf|woff2?)$""",
@@ -72,6 +80,8 @@ def discover_code_referenced_assets(repo_root: Path) -> dict[str, list[str]]:
 
     refs: dict[str, set[str]] = {}
     for rel in tracked:
+        if is_vrm_reference(rel):
+            continue  # scripts/check_vroid_assets.py enforces VRM/VRoid-specific rules.
         if _BUNDLED_ASSET_RE.search(rel):
             refs.setdefault(rel, set()).add(rel)
             continue
@@ -123,6 +133,9 @@ def validate_manifest(
     data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
     assets = data.get("asset") or []
     declared_ids: set[str] = set()
+    rule = vroid_rule(policy)
+    for item in validate_class_declaration(data, rule):
+        findings.append(AssetFinding("vroid", *item))
 
     for entry in assets:
         aid = str(entry.get("id") or "").strip()
@@ -130,6 +143,13 @@ def validate_manifest(
             findings.append(
                 AssetFinding("manifest", "<missing-id>", "UNKNOWN", "invalid_entry", "Asset entry missing non-empty 'id'")
             )
+            continue
+        if is_vrm_entry(entry, rule):
+            if aid in declared_ids:
+                findings.append(AssetFinding("vroid", aid, str(entry.get("spdx_license") or "UNKNOWN"), "vroid_duplicate", f"Duplicate VRM/VRoid manifest entry {aid!r}"))
+            declared_ids.add(aid)
+            for item in validate_vroid_entry(entry, rule, repo_root):
+                findings.append(AssetFinding("vroid", *item))
             continue
         declared_ids.add(aid)
         lic = str(entry.get("spdx_license") or "").strip()
@@ -158,6 +178,14 @@ def validate_manifest(
             findings.append(
                 AssetFinding("manifest", aid, lic or "UNKNOWN", "missing_evidence", f"Asset {aid!r} missing 'evidence'")
             )
+
+    # VRoid source files are denied anywhere in the repository, even if a caller
+    # requests manifest-only checking through another option.
+    if repo_root is not None:
+        issues = scan_vroid_repo(repo_root, rule, declared_ids)
+        for item in issues:
+            scope = "unlisted_asset" if item[2] == "unlisted_in_manifest" else "vroid"
+            findings.append(AssetFinding(scope, *item))
 
     if check_code_coverage and repo_root is not None:
         code_refs = discover_code_referenced_assets(repo_root)

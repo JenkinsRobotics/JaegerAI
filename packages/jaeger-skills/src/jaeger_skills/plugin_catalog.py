@@ -37,7 +37,7 @@ def _load_shared_license_policy() -> dict:
             "0BSD", "ISC", "Zlib", "Unicode-DFS-2016", "Unicode-3.0", "PSF-2.0",
             "Python-2.0", "CC0-1.0", "Unlicense", "BlueOak-1.0.0", "BSL-1.0", "MPL-2.0",
         ],
-        "allowed_asset_only_spdx": ["CC-BY-4.0", "CC-BY-3.0", "OFL-1.1"],
+        "allowed_asset_only_spdx": ["OFL-1.1"],
         "allowed_with_exceptions": [
             "LLVM-exception", "Swift-exception", "Universal-FOSS-exception-1.0", "Font-exception-2.0",
         ],
