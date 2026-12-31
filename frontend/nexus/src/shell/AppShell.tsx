@@ -1,5 +1,4 @@
 import {NavIcon} from '../registry/NavIcon.tsx';
-import {usePhoneTabs,PhoneEditor} from '../registry/PhoneTabs.tsx';
 import {
   Bell,
   BookOpen,
@@ -285,7 +284,6 @@ export function AppShell({
     window.dispatchEvent(new CustomEvent('jaeger:cover-rail-action', { detail: { action } }));
   };
 
-  const [tabs,changeTabs] = usePhoneTabs();
   const pinnedAddons = ADDON_DESTINATIONS.filter((d) => pinnedAddonIds.includes(d.id));
   const notifVisible = visibleCount(notificationsCount);
   const inboxVisible = visibleCount(inboxUnread);
@@ -382,7 +380,6 @@ export function AppShell({
             </>
           )}
 
-          {drawerOpen && <PhoneEditor tabs={tabs} change={changeTabs} />}
           {pinnedAddons.length > 0 && (
             <>
               <div className="jg-nav-divider" role="separator" />

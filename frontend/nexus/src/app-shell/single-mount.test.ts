@@ -9,10 +9,10 @@ test('AppShell removes JS 680px mobile branch and defines locked 5-slot compact 
   const src = fs.readFileSync(path.join(ROOT, 'src/app-shell/AppShell.tsx'), 'utf8');
   assert.equal(src.includes('max-width: 680px'), false, 'AppShell must not branch layout on JS matchMedia 680px');
   assert.equal(src.includes('COMPACT_TABS'), true);
-  for (const file of ['app-shell', 'shell']) {
-    const shell = fs.readFileSync(path.join(ROOT, 'src/' + file + '/AppShell.tsx'), 'utf8');
-    assert.match(shell, /usePhoneTabs\(\)/);
-    assert.doesNotMatch(shell, /COMPACT_TABS\s*=\s*\[/);
+  for (const file of ['app-shell/AppShell.tsx', 'settings/general.tsx']) {
+    const srcFile = fs.readFileSync(path.join(ROOT, 'src/' + file), 'utf8');
+    assert.match(srcFile, /usePhoneTabs\(\)/);
+    assert.doesNotMatch(srcFile, /COMPACT_TABS\s*=\s*\[/);
   }
 });
 
