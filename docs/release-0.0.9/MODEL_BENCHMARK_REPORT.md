@@ -9,7 +9,6 @@ The following results were reported in the original handoff for a 32 GB Apple Si
 | MiniCPM-o 4.5 | 7/16 | 6.14 GB | 1.31 s | Opt-in camera, audio and temporal interpretation |
 | Qwen4 35B A3B oQ3e MTP | 11/16 | 10.23 GB | 6.23 s | On-demand local reasoning and tool use |
 | Gemma 4 E4B 4-bit | 9/16 | 5.32 GB | 1.34 s | Smaller image, clip and context helper |
-| LFM3 Omni 2B 4-bit | Different four-case check | About 2 GB | Unrecorded | Speech and image preprocessing |
 
 Qwen led MiniCPM by four tasks in the reported comparison. That test cannot establish who handles live media better. No score here justifies a bundled local default or download.
 
