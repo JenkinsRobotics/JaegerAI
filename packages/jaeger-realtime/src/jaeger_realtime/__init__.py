@@ -12,7 +12,6 @@ from .duplex_policy import (
 from .engine_adapters import (
     ChatterboxTurboTtsAdapter,
     KokoroTtsAdapter,
-    Lfm3OmniS2sAdapter,
     MoonshineSttAdapter,
     Qwen3TtsAdapter,
     WhisperFallbackSttAdapter,
@@ -83,7 +82,6 @@ __all__ = [
     "GateDecision",
     "KokoroTtsAdapter",
     "LLMSpeechGate",
-    "Lfm3OmniS2sAdapter",
     "LocalMultimodalClient",
     "MoonshineSttAdapter",
     "MultimodalProbeResult",

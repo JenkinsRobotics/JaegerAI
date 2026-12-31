@@ -47,10 +47,10 @@ def test_config_hot_reloader_valid_and_invalid_json(tmp_path: Path) -> None:
     assert "model_routing.json" in reloader.last_errors
 
     # Valid update fires callback and clears error
-    cfg.write_text(json.dumps({"primary": "omlx:LFM3-Omni-2B-MLX-4bit"}), encoding="utf-8")
+    cfg.write_text(json.dumps({"primary": "omlx:Ministral-3-3B-Instruct-2512-4bit"}), encoding="utf-8")
     assert reloader.poll_once() == ["model_routing.json"]
     assert len(seen) == 1
-    assert seen[0][1]["primary"] == "omlx:LFM3-Omni-2B-MLX-4bit"
+    assert seen[0][1]["primary"] == "omlx:Ministral-3-3B-Instruct-2512-4bit"
     assert reloader.last_errors == {}
 
 

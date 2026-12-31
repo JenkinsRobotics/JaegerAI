@@ -13,8 +13,8 @@ class _CloudLeg:
         return {'content': 'cloud leg answered', 'tool_calls': []}
 
 class _LocalWithCloudFallback:
-    name = 'omlx:LFM3-Omni-2B-MLX-4bit'
-    model_id = 'omlx:LFM3-Omni-2B-MLX-4bit'
+    name = 'omlx:Ministral-3-3B-Instruct-2512-4bit'
+    model_id = 'omlx:Ministral-3-3B-Instruct-2512-4bit'
     fallbacks = (_CloudLeg(),)
     def complete(self, messages, **kwargs):
         raise AssertionError('local leg should not run when governor denies slot')

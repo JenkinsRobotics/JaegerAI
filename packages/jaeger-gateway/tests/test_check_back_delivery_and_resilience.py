@@ -168,7 +168,7 @@ def test_outward_shell_classifier_allows_local_checks_and_flags_push() -> None:
 
 
 def test_governor_guarded_local_model_falls_back_on_eviction_failure() -> None:
-    local = NS(model_id="omlx:LFM3-Omni-2B-MLX-4bit", name="omlx:LFM3-Omni-2B-MLX-4bit", complete=lambda *_a, **_kw: "local")
+    local = NS(model_id="omlx:Ministral-3-3B-Instruct-2512-4bit", name="omlx:Ministral-3-3B-Instruct-2512-4bit", complete=lambda *_a, **_kw: "local")
     cloud = NS(model_id="codex:gpt-6.3-astra", name="codex:gpt-6.3-astra", complete=lambda *_a, **_kw: {"content": "cloud_ok"})
     gov = NS(
         acquire_heavy_model=lambda *_a, **_kw: (False, "eviction_failed:omlx:pinned"),

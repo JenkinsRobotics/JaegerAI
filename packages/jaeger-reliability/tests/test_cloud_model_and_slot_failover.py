@@ -15,7 +15,7 @@ def test_codex_model_not_supported_triggers_fallback():
 
 def test_local_slot_eviction_failure_triggers_fallback():
     exc = RuntimeError(
-        "Local model slot unavailable (omlx:LFM3-Omni-2B-MLX-4bit): eviction_failed:omlx:pinned"
+        "Local model slot unavailable (omlx:Ministral-3-3B-Instruct-2512-4bit): eviction_failed:omlx:pinned"
     )
     assert classify_error(exc) == FailoverReason.TRANSIENT.value
     detailed = classify_error_detailed(exc)

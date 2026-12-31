@@ -47,7 +47,7 @@ def _detect_hardware() -> dict[str, Any]:
         "memory_gb": mem_gb,
         "recommended_local_models": [
             {"id": "omlx:auto", "role": "perception_lightweight", "size_gb": 4.8},
-            {"id": "LFM3-Omni-2B-MLX-4bit", "role": "audio_video_lightweight", "size_gb": 2.0},
+            {"id": "Qwen3-VL-4B-Instruct-4bit", "role": "vision_lightweight", "size_gb": 2.5},
         ],
         "max_heavy_resident_models": 1,
     }
