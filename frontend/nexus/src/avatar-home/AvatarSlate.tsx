@@ -3,7 +3,7 @@
 // and works with camera, live-vision, and people-recognition modules OFF.
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Bot, ChevronDown, Mic, SlidersHorizontal, Square } from 'lucide-react';
+import { Bot, ChevronDown, Mic, SlidersHorizontal, Sparkles, Square, VolumeX } from 'lucide-react';
 import type { Gateway } from '../gateway/types.ts';
 import type { Face } from '../agent.ts';
 import type { RuntimeSnapshot } from '../runtime/types.ts';
@@ -12,6 +12,8 @@ import { Vrm } from '../Vrm.tsx';
 import { StatusRing } from '../voice/StatusRing.tsx';
 import { voiceSessionStore, type VoiceSessionStore } from '../voice/voiceSessionStore.ts';
 import type { VoiceState } from '../voice/voiceSessionClient.ts';
+import { useHomeLiveVoice } from '../voice/useHomeLiveVoice.ts';
+import { useLiveWorkFeed } from '../work/useLiveWorkFeed.ts';
 import {
   avatarPackToFace,
   characterToFace,
@@ -155,6 +157,7 @@ function ProceduralPresence({
 }
 
 export function AvatarSlate({
+  gateway,
   navigate,
   characters: propCharacters,
   initialCharacterId,
@@ -251,9 +254,39 @@ export function AvatarSlate({
     [characters, selectedId],
   );
 
-  const effectiveState: VoiceState = voiceSnap.active
-    ? (loopStateOverride ?? voiceSnap.state)
-    : 'off';
+  const activeProfile = resolveActiveCharacter(catalog);
+  const liveVoice = useHomeLiveVoice({
+    gateway,
+    sessionId: runtime?.activeSessionId,
+    voiceId: activeProfile?.voice_id,
+  });
+
+  const liveWork = useLiveWorkFeed();
+  const runningRuns = useMemo(
+    () => (liveWork.snapshot?.runs ?? []).filter((r) => r.status === 'running' || r.status === 'queued'),
+    [liveWork.snapshot],
+  );
+  const waitingRuns = useMemo(
+    () => (liveWork.snapshot?.runs ?? []).filter((r) => r.status === 'waiting_approval'),
+    [liveWork.snapshot],
+  );
+
+  useEffect(() => {
+    voiceStore.updateSignals({ activeWorkers: runningRuns.length });
+  }, [runningRuns.length, voiceStore]);
+
+  const voiceActive = liveVoice.active || voiceSnap.active;
+  const effectiveState: VoiceState = voiceActive
+    ? liveVoice.phase === 'speaking'
+      ? 'speaking'
+      : liveVoice.phase === 'thinking' || liveVoice.phase === 'transcribing'
+        ? 'thinking'
+        : liveVoice.phase === 'hearing' || liveVoice.phase === 'listening'
+          ? 'listening'
+          : (loopStateOverride ?? voiceSnap.state)
+    : runningRuns.length > 0
+      ? 'working'
+      : 'off';
 
   const renderMode = resolveEffectiveRenderMode(selected);
 
@@ -303,21 +336,24 @@ export function AvatarSlate({
     if (busy) return;
     setBusy(true);
     try {
-      if (voiceSnap.active) {
+      if (voiceActive) {
+        liveVoice.stop();
         await stopLoopResources(loopId);
         await voiceStore.close();
         setCaption('');
         return;
       }
 
-      const session = await voiceStore.openDoor('composer');
-      if (session && selected.id !== 'jaeger') {
-        void voiceStore.addressTeammate(selected.id).catch(() => undefined);
+      if (gateway) {
+        await liveVoice.toggle();
+      } else {
+        await voiceStore.openDoor('composer');
       }
 
+      const activeVoiceId = voiceStore.getSnapshot().session?.voice_session_id;
       const started = await startAvatarLoop({
         characterId: selected.id,
-        voiceSessionId: session?.voice_session_id,
+        voiceSessionId: activeVoiceId,
       });
 
       if (started.ok && started.data.loop_id) {
@@ -335,7 +371,7 @@ export function AvatarSlate({
     } finally {
       setBusy(false);
     }
-  }, [busy, handleLoopEvent, loopId, selected.id, stopLoopResources, voiceSnap.active, voiceStore]);
+  }, [busy, gateway, handleLoopEvent, liveVoice, loopId, selected.id, stopLoopResources, voiceActive, voiceStore]);
 
   const handleSelectCharacter = useCallback(
     (nextId: string) => {
@@ -353,16 +389,29 @@ export function AvatarSlate({
   );
 
   const liveCaption =
+    liveVoice.error ||
+    liveVoice.lastReply ||
     caption ||
-    (effectiveState === 'listening'
-      ? `Listening to you for ${selected.name}…`
-      : effectiveState === 'thinking'
-        ? `${selected.name} is thinking…`
-        : effectiveState === 'speaking'
-          ? `${selected.name} is speaking…`
-          : effectiveState === 'working'
-            ? 'Working in the background…'
-            : '');
+    (liveVoice.phase === 'connecting'
+      ? 'Connecting full-duplex voice…'
+      : liveVoice.phase === 'hearing'
+        ? 'Hearing you…'
+        : liveVoice.phase === 'transcribing'
+          ? 'Understanding…'
+          : effectiveState === 'listening'
+            ? `Listening · Ares is ready`
+            : effectiveState === 'thinking'
+              ? `${selected.name} is thinking…`
+              : effectiveState === 'speaking'
+                ? `${selected.name} is speaking…`
+                : '');
+
+  const ambientLabel =
+    waitingRuns.length > 0
+      ? `${waitingRuns.length} item${waitingRuns.length === 1 ? '' : 's'} waiting on you`
+      : runningRuns.length > 0
+        ? `Ares · ${runningRuns.length} agent${runningRuns.length === 1 ? '' : 's'} working in background`
+        : '';
 
   return (
     <section
@@ -390,6 +439,7 @@ export function AvatarSlate({
               className="jg-avatar-switcher-thumb"
             />
           ) : null}
+          <span className="jg-si-badge" aria-label="Synthetic Intelligence">SI</span>
           <span className="jg-avatar-switcher-name">{selected.name}</span>
           <span className="jg-avatar-switcher-role">{selected.role}</span>
           <ChevronDown size={14} aria-hidden="true" className="jg-avatar-switcher-caret" />
@@ -459,6 +509,22 @@ export function AvatarSlate({
       </div>
 
       <footer className="jg-avatar-slate-dock">
+        {ambientLabel ? (
+          <button
+            type="button"
+            className="jg-si-ambient-pill"
+            data-attention={waitingRuns.length > 0 ? 'true' : 'false'}
+            onClick={() => navigate?.('work')}
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            <span>{ambientLabel}</span>
+          </button>
+        ) : null}
+
+        {liveVoice.lastHeard && voiceActive ? (
+          <p className="jg-avatar-heard">You: {liveVoice.lastHeard}</p>
+        ) : null}
+
         {liveCaption ? (
           <p className="jg-avatar-caption" role="status" aria-live="polite">
             {liveCaption}
@@ -469,12 +535,12 @@ export function AvatarSlate({
           <button
             type="button"
             className="jg-avatar-talk-btn"
-            data-active={voiceSnap.active ? 'true' : 'false'}
+            data-active={voiceActive ? 'true' : 'false'}
             disabled={busy}
-            aria-pressed={voiceSnap.active}
+            aria-pressed={voiceActive}
             onClick={() => void handleToggleTalk()}
           >
-            {voiceSnap.active ? (
+            {voiceActive ? (
               <>
                 <Square size={15} aria-hidden="true" />
                 <span>Stop</span>
@@ -486,11 +552,23 @@ export function AvatarSlate({
               </>
             )}
           </button>
+
+          {liveVoice.phase === 'speaking' ? (
+            <button
+              type="button"
+              className="jg-avatar-interrupt-btn"
+              onClick={() => liveVoice.interrupt()}
+              aria-label="Interrupt response"
+            >
+              <VolumeX size={15} aria-hidden="true" />
+              <span>Interrupt</span>
+            </button>
+          ) : null}
         </div>
 
-        {renderMode === 'procedural' ? (
+        {renderMode === 'procedural' && !droidMode ? (
           <p className="jg-avatar-vrm-hint">
-            Procedural presence active · Choose a 2D character or add a VRM model
+            SI Presence · Routed via Ares · Choose a 2D character, Droid Face, or 3D VRM
           </p>
         ) : null}
       </footer>

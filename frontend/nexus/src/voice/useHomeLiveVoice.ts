@@ -28,7 +28,7 @@ export interface HomeLiveVoiceState {
 }
 
 export function useHomeLiveVoice(opts: {
-  gateway: Gateway;
+  gateway?: Gateway;
   sessionId?: string | null;
   voiceId?: string;
 }): HomeLiveVoiceState {
@@ -65,7 +65,7 @@ export function useHomeLiveVoice(opts: {
     }
     speakingRef.current = false;
     if (activeReqIdRef.current && activeSessionRef.current) {
-      void gateway.cancelRun?.(activeSessionRef.current).catch(() => undefined);
+      void gateway?.cancelRun?.(activeSessionRef.current).catch(() => undefined);
     }
     activeReqIdRef.current = null;
   }, [gateway]);
@@ -106,8 +106,8 @@ export function useHomeLiveVoice(opts: {
 
   const start = useCallback(async () => {
     stop();
-    const api = gateway.composer;
-    if (!api || typeof navigator === 'undefined' || !navigator.mediaDevices) {
+    const api = gateway?.composer;
+    if (!gateway || !api || typeof navigator === 'undefined' || !navigator.mediaDevices) {
       setError('Live microphone capture is unavailable in this browser.');
       return;
     }
@@ -125,11 +125,13 @@ export function useHomeLiveVoice(opts: {
       }
       if (signal.aborted) return;
 
-      // Resolve or create a session so Home voice turns persist in the owner's main thread
+      // Resolve or create the primary dispatcher (Ares / jaeger) home session so SI voice pulls Ares by default
       let targetSid = activeSessionRef.current;
       if (!targetSid) {
         const sessions = await gateway.listSessions().catch(() => []);
-        targetSid = sessions[0]?.sessionId ?? null;
+        const primarySession =
+          sessions.find((s) => s.isHome || s.agentId === 'jaeger' || s.agentId === 'ares') ?? sessions[0];
+        targetSid = primarySession?.sessionId ?? null;
         if (!targetSid) {
           const created = await gateway.createSession();
           targetSid = created.sessionId;

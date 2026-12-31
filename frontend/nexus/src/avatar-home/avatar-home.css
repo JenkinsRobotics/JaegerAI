@@ -77,6 +77,22 @@
     border: 1px solid var(--border-subtle);
   }
 
+  .jg-si-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1px 6px;
+    border-radius: var(--jg-radius-pill);
+    border: 1px solid var(--accent-border);
+    background: var(--jg-accent-subtle);
+    color: var(--jg-accent-text);
+    font-family: var(--font-mono);
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    flex-shrink: 0;
+  }
+
   .jg-avatar-switcher-name {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -413,6 +429,67 @@
     max-width: 42rem;
     margin-inline: auto;
     min-width: 0;
+  }
+
+  .jg-si-ambient-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 5px 12px;
+    border-radius: var(--jg-radius-pill);
+    border: 1px solid var(--border-hairline);
+    background: var(--glass-fill);
+    color: var(--jg-text-secondary);
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      background-color var(--motion-fast) var(--motion-ease),
+      border-color var(--motion-fast) var(--motion-ease),
+      color var(--motion-fast) var(--motion-ease);
+  }
+
+  .jg-si-ambient-pill[data-attention='true'] {
+    border-color: var(--accent-border);
+    background: var(--jg-accent-subtle);
+    color: var(--jg-accent-text);
+  }
+
+  .jg-si-ambient-pill:hover {
+    background: var(--jg-surface-overlay);
+    color: var(--jg-text-primary);
+  }
+
+  .jg-avatar-heard {
+    margin: 0;
+    max-width: 100%;
+    font-size: 0.75rem;
+    color: var(--jg-text-muted);
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+
+  .jg-avatar-interrupt-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 16px;
+    border-radius: var(--jg-radius-pill);
+    border: 1px solid var(--jg-border-default);
+    background: var(--glass-fill);
+    color: var(--jg-text-primary);
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .jg-avatar-interrupt-btn:hover {
+    background: var(--jg-surface-overlay);
   }
 
   .jg-avatar-caption {
