@@ -31,7 +31,8 @@
     "espeak-ng",
     "espeakng-loader",
     "phonemizer",
-    "phonemizer-fork"
+    "phonemizer-fork",
+    "ultralytics"
   ],
   "allowed_with_exceptions": [
     "LLVM-exception",
@@ -115,7 +116,7 @@
     },
     {
       "id": "restricted_model_license",
-      "pattern": "(?<![a-z0-9])(?:llama[-_ ]?[23]|gemma(?:[-_ ]terms)?|nvidia[-_ ]?(?:open[-_ ]?model|proprietary)|qwen[-_ ]?research|deepseek[-_ ]?model|mistral[-_ ]?(?:non[-_ ]?production|research))"
+      "pattern": "(?<![a-z0-9])(?:llama[-_ ]?[23]|gemma(?:[-_ ]terms)?|nvidia[-_ ]?(?:open[-_ ]?model|proprietary)|qwen[-_ ]?research|deepseek[-_ ]?model|mistral[-_ ]?(?:non[-_ ]?production|research)|flux[-_ .]?1[-_ ]?dev|funasr|sensevoice|kimi|glm[-_ ]?5|liquidai|lfm[-_ ]?3|mistral[-_ ]?large[-_ ]?4)"
     },
     {
       "id": "proprietary_or_unknown",
