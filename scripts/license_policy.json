@@ -186,6 +186,18 @@
         "id": "liquidai-lfm",
         "pattern": "(?:liquid[-_ ]?ai(?:/|%2f)lfm[A-Za-z0-9_.-]*|(?<![A-Za-z0-9])lfm(?:[-_ .]?[0-9][A-Za-z0-9_.-]*|[-_][A-Za-z0-9_.-]+|omni[A-Za-z0-9_.-]*|(?![A-Za-z0-9]))|(?<![A-Za-z0-9])(?:liquid[-_]?ai|liquid4all)(?:/|[-_])[A-Za-z0-9_.-]+|(?<![A-Za-z0-9])leap[-_](?:llm|sdk)(?![A-Za-z0-9]))",
         "reason": "LiquidAI LFM models and packages use the custom LFM Open License v1.0, which is not on the allowlist"
+      },
+      {
+        "id": "kimi-weights",
+        "pattern": "(?<![A-Za-z0-9])(?:kimi|moonshot)[A-Za-z0-9_.-]*",
+        "reason": "Kimi / Moonshot local models and weights use a custom license not on the allowlist",
+        "allow_hosted_api": true
+      },
+      {
+        "id": "glm-weights",
+        "pattern": "(?<![A-Za-z0-9])(?:chat)?glm(?:[-_ .]?\\d[A-Za-z0-9_.-]*|[-_][A-Za-z0-9_.-]+)?(?![A-Za-z0-9])|(?<![A-Za-z0-9])(?:zai-org|THUDM)/[A-Za-z0-9_.-]+",
+        "reason": "GLM local models and weights use a custom license not on the allowlist",
+        "allow_hosted_api": true
       }
     ],
     "catalog_files": [
@@ -194,6 +206,52 @@
       "packages/jaeger-models/src/jaeger_models/catalog.py",
       "packages/jaeger-models/src/jaeger_models/hwfit.py",
       "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/model_catalog_service.py"
-    ]
+    ],
+    "hosted_api_exemption": {
+      "description": "Hosted APIs that the user signs into or supplies credentials for are allowed. This applies only to denied-reference rules with allow_hosted_api=true. Downloadable weights and local catalog entries remain denied.",
+      "kinds": [
+        "cloud",
+        "subscription",
+        "gateway",
+        "hosted-api"
+      ],
+      "auth_types": [
+        "api_key",
+        "oauth",
+        "oauth_device_code",
+        "oauth_pkce"
+      ],
+      "provider_registries": [
+        "packages/jaeger-models/src/jaeger_models/optional_providers.py"
+      ],
+      "provider_constructors": {
+        "OptionalProviderSpec": [
+          "id",
+          "name",
+          "kind",
+          "api_key_env",
+          "base_url_env",
+          "default_base_url",
+          "auth_type",
+          "aliases",
+          "docs_url",
+          "description"
+        ]
+      },
+      "provider_reference_lists": [
+        {
+          "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_catalog.py",
+          "name": "_PROVIDER_PRIORITY"
+        }
+      ],
+      "adapter_modules": [
+        {
+          "file": "packages/jaeger-reliability/src/jaeger_reliability/moonshot_schema.py",
+          "provider": "moonshot",
+          "reason": "Translates tool schemas for the user-credentialed Moonshot hosted API."
+        }
+      ],
+      "ignore_comments": true
+    }
   }
 }

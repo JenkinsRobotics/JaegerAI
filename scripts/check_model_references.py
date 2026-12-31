@@ -8,6 +8,12 @@ import re
 from pathlib import Path
 from typing import Any
 
+from scripts.hosted_api_exemptions import (
+    hosted_providers,
+    is_hosted_catalog_entry,
+    mask_hosted_references,
+)
+
 logger = logging.getLogger(__name__)
 Issue = tuple[str, str, str, str]
 
@@ -37,7 +43,7 @@ def _repo_files(root: Path) -> list[str]:
         if not path.is_file() or path.is_symlink():
             continue
         rel = path.relative_to(root).as_posix()
-        if any(part in _SKIP_PARTS for part in Path(rel).parts):
+        if any(part in _SKIP_PARTS or part.endswith((".egg-info", ".dist-info")) for part in Path(rel).parts):
             continue
         if path.name.startswith("test_") or path.name.endswith("_test.py"):
             continue
@@ -54,6 +60,7 @@ def scan_denied_references(root: Path, policy: dict[str, Any]) -> list[Issue]:
     issues: list[Issue] = []
     if not compiled:
         return issues
+    providers: dict[str, str] | None = None
     self_files = {
         "scripts/license_policy.json",
         "models/ASSETS-LICENSES.toml",
@@ -67,9 +74,20 @@ def scan_denied_references(root: Path, policy: dict[str, Any]) -> list[Issue]:
         if path.stat().st_size > 2_000_000:
             continue
         text = path.read_text(encoding="utf-8", errors="ignore")
-        for lineno, line in enumerate(text.splitlines(), 1):
-            for rule_id, pattern, reason in compiled:
-                match = pattern.search(line)
+        masked: str | None = None
+        lines = text.splitlines()
+        masked_lines: list[str] = []
+        for lineno, line in enumerate(lines, 1):
+            for rule_index, (rule_id, pattern, reason) in enumerate(compiled):
+                checked = line
+                if rules[rule_index].get("allow_hosted_api") is True and pattern.search(line):
+                    if masked is None:
+                        if providers is None:
+                            providers = hosted_providers(root, policy)
+                        masked = mask_hosted_references(rel, text, policy, providers)
+                        masked_lines = masked.splitlines()
+                    checked = masked_lines[lineno - 1]
+                match = pattern.search(checked)
                 if not match:
                     continue
                 issues.append((
@@ -207,6 +225,8 @@ def scan_catalog_manifest_rows(root: Path, declared_ids: set[str], policy: dict[
             continue
         for lineno, catalog, fields in _catalog_entries(path):
             if catalog == "BUILTIN_COOKBOOK":
+                continue
+            if catalog != "BUILTIN_ON_DEVICE_CATALOG" and is_hosted_catalog_entry(root, fields, policy):
                 continue
             if _hosted_api(fields):
                 continue
