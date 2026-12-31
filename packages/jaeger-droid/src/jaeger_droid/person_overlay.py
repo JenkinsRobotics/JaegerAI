@@ -1,20 +1,24 @@
 """Real-time local face + 80-class object overlay for the Droid camera preview.
 
-Draws named faces (YuNet + SFace via PeopleRegistry) and live objects (YOLO11n
-ONNX on CPU, ~36 ms, zero GPU contention) on the preview MJPEG stream while
-leaving raw frames sent to the active vision model completely unannotated.
+Draws named faces (YuNet + SFace via PeopleRegistry) and live objects
+(RT-DETRv2 r18vd, PekingU/rtdetr_v2_r18vd, Apache-2.0) on the preview MJPEG
+stream while leaving raw frames sent to the active vision model unannotated.
 """
 from __future__ import annotations
 
+import logging
+import os
 from pathlib import Path
 import threading
 import time
 from typing import Any
-import logging
 
 logger = logging.getLogger(__name__)
 
-# Standard 80 COCO object labels (YOLO11n / YOLOv8n output order)
+RTDETR_MODEL_ID = "PekingU/rtdetr_v2_r18vd"
+RTDETR_REVISION = "5650961749fa93567c0d46fc7f43ea4f9e914107"
+
+# Standard 80 COCO object labels (RT-DETRv2 COCO class order)
 COCO_CLASSES: tuple[str, ...] = (
     "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck",
     "boat", "traffic light", "fire hydrant", "stop sign", "parking meter", "bench",
@@ -38,86 +42,95 @@ _OUTDOOR_ONLY_CLASSES: frozenset[str] = frozenset({
 })
 
 
-class _YoloObjectDetector:
-    """Lightweight CPU ONNX YOLO detector (zero GPU contention, indoor false-positive filtered)."""
+def resolve_rtdetr_model_source(models_dir: Path | None = None) -> Path | None:
+    """Return a local cached directory for PekingU/rtdetr_v2_r18vd without network I/O."""
+    env_dir = os.environ.get("JAEGER_RTDETR_MODEL_DIR", "").strip()
+    if env_dir:
+        cand = Path(env_dir).expanduser()
+        if cand.is_dir() and (cand / "config.json").is_file():
+            return cand
+    base = models_dir or (Path.home() / ".cache/jaeger/models")
+    local_dir = base / "rtdetr_v2_r18vd"
+    if local_dir.is_dir() and (local_dir / "config.json").is_file():
+        return local_dir
+    hub_root = Path(
+        os.environ.get("HF_HUB_CACHE")
+        or (Path(os.environ.get("HF_HOME", str(Path.home() / ".cache/huggingface"))) / "hub")
+    ).expanduser()
+    snaps = hub_root / f"models--{RTDETR_MODEL_ID.replace('/', '--')}" / "snapshots"
+    if snaps.is_dir():
+        candidates = sorted(
+            (d for d in snaps.iterdir() if d.is_dir() and (d / "config.json").is_file()),
+            key=lambda d: d.stat().st_mtime,
+            reverse=True,
+        )
+        if candidates:
+            return candidates[0]
+    return None
 
-    def __init__(self, model_path: Path, *, conf_threshold: float = 0.42, nms_threshold: float = 0.45) -> None:
-        import onnxruntime as ort
 
-        opts = ort.SessionOptions()
-        opts.intra_op_num_threads = 2
-        self._sess = ort.InferenceSession(str(model_path), sess_options=opts, providers=["CPUExecutionProvider"])
-        self._inp_name = self._sess.get_inputs()[0].name
+class RtDetrObjectDetector:
+    """Apache-2.0 CPU RT-DETRv2 r18vd object detector (indoor false-positive filtered)."""
+
+    def __init__(
+        self,
+        model_source: Path | str = RTDETR_MODEL_ID,
+        *,
+        conf_threshold: float = 0.42,
+        revision: str = RTDETR_REVISION,
+        local_files_only: bool = True,
+        processor: Any = None,
+        model: Any = None,
+    ) -> None:
         self._conf = float(conf_threshold)
-        self._nms = float(nms_threshold)
+        self._source = str(model_source)
+        if processor is not None and model is not None:
+            self._processor = processor
+            self._model = model
+            return
+        from transformers import AutoImageProcessor, AutoModelForObjectDetection
+
+        load_kwargs: dict[str, Any] = {"local_files_only": local_files_only}
+        if not Path(self._source).is_dir():
+            load_kwargs["revision"] = revision
+        self._processor = AutoImageProcessor.from_pretrained(self._source, **load_kwargs)
+        self._model = AutoModelForObjectDetection.from_pretrained(self._source, **load_kwargs)
+        self._model.eval()
 
     def detect(self, image: Any) -> list[dict[str, Any]]:
-        import cv2
-        import numpy as np
+        import torch
+        from PIL import Image
 
         orig_h, orig_w = int(image.shape[0]), int(image.shape[1])
         if orig_h <= 0 or orig_w <= 0:
             return []
 
-        # Letterbox resize to 640x640 preserving aspect ratio
-        size = 640
-        scale = min(size / float(orig_w), size / float(orig_h))
-        new_w, new_h = int(round(orig_w * scale)), int(round(orig_h * scale))
-        resized = cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
-        pad_x = (size - new_w) // 2
-        pad_y = (size - new_h) // 2
-        canvas = np.full((size, size, 3), 114, dtype=np.uint8)
-        canvas[pad_y:pad_y + new_h, pad_x:pad_x + new_w] = resized
+        rgb = image[:, :, ::-1]
+        pil_img = Image.fromarray(rgb)
+        inputs = self._processor(images=pil_img, return_tensors="pt")
+        with torch.no_grad():
+            outputs = self._model(**inputs)
 
-        blob = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-        blob = np.transpose(blob, (2, 0, 1))[None, :, :, :]
+        processed = self._processor.post_process_object_detection(
+            outputs,
+            threshold=self._conf,
+            target_sizes=[(orig_h, orig_w)],
+        )[0]
 
-        out = self._sess.run(None, {self._inp_name: blob})[0]  # (1, 84, 8400)
-        preds = out[0].T  # (8400, 84)
-        class_scores = preds[:, 4:]
-        class_ids = np.argmax(class_scores, axis=1)
-        scores = class_scores[np.arange(len(preds)), class_ids]
-
-        mask = scores >= self._conf
-        if not np.any(mask):
-            return []
-
-        filt_preds = preds[mask]
-        filt_ids = class_ids[mask]
-        filt_scores = scores[mask]
-
-        boxes_xywh: list[list[int]] = []
-        confs: list[float] = []
-        cls_list: list[int] = []
-        for row, cid, sc in zip(filt_preds, filt_ids, filt_scores):
-            cx, cy, bw, bh = float(row[0]), float(row[1]), float(row[2]), float(row[3])
-            x1 = int(max(0, min(orig_w - 1, (cx - bw * 0.5 - pad_x) / scale)))
-            y1 = int(max(0, min(orig_h - 1, (cy - bh * 0.5 - pad_y) / scale)))
-            x2 = int(max(0, min(orig_w, (cx + bw * 0.5 - pad_x) / scale)))
-            y2 = int(max(0, min(orig_h, (cy + bh * 0.5 - pad_y) / scale)))
-            w = max(1, x2 - x1)
-            h = max(1, y2 - y1)
-            boxes_xywh.append([x1, y1, w, h])
-            confs.append(float(sc))
-            cls_list.append(int(cid))
-
-        idxs = cv2.dnn.NMSBoxes(boxes_xywh, confs, self._conf, self._nms)
-        if len(idxs) == 0:
-            return []
-
+        id2label = getattr(getattr(self._model, "config", None), "id2label", None) or {}
         results: list[dict[str, Any]] = []
-        flat_idxs = np.asarray(idxs).reshape(-1).tolist()
-        frame_area = float(max(1, orig_w * orig_h))
-        for i in flat_idxs[:16]:
-            x, y, w, h = boxes_xywh[i]
-            cid = cls_list[i]
-            label = COCO_CLASSES[cid] if 0 <= cid < len(COCO_CLASSES) else f"obj_{cid}"
-            conf = float(confs[i])
-            area_ratio = (w * h) / frame_area
-            # Reject giant full-frame background hallucinations (e.g. wall/room labeled 'truck 34%')
-            if area_ratio > 0.78 and label != "person":
-                continue
+        for score_t, label_t, box_t in zip(processed["scores"], processed["labels"], processed["boxes"]):
+            conf = float(score_t.item() if hasattr(score_t, "item") else score_t)
+            cid = int(label_t.item() if hasattr(label_t, "item") else label_t)
+            label = str(id2label.get(cid, id2label.get(str(cid), COCO_CLASSES[cid] if 0 <= cid < len(COCO_CLASSES) else str(cid))))
             if label in _OUTDOOR_ONLY_CLASSES and conf < 0.68:
+                continue
+            x1, y1, x2, y2 = [float(v.item() if hasattr(v, "item") else v) for v in box_t]
+            x = max(0, int(round(x1)))
+            y = max(0, int(round(y1)))
+            w = max(0, int(round(x2 - x1)))
+            h = max(0, int(round(y2 - y1)))
+            if w <= 0 or h <= 0:
                 continue
             cx_norm = (x + w * 0.5) / float(max(1, orig_w))
             pos = "left" if cx_norm < 0.36 else ("right" if cx_norm > 0.64 else "center")
@@ -132,7 +145,7 @@ class _YoloObjectDetector:
 
 
 class PersonOverlay:
-    """Renders real-time named face boxes + YOLO object boxes + semantic vision HUD onto preview frames."""
+    """Renders real-time named face boxes + RT-DETRv2 object boxes + semantic vision HUD onto preview frames."""
 
     def __init__(self, people_registry: Any = None, *, on_detections: Any = None, semantic_getter: Any = None):
         try:
@@ -152,15 +165,12 @@ class PersonOverlay:
             if cv2 is not None and yunet_path.is_file()
             else None
         )
-        # Prefer higher-accuracy YOLOv8s if cached, cleanly falling back to YOLO11n
-        yolo_s = models_dir / "yolo_objects_s.onnx"
-        yolo_n = models_dir / "yolo_objects.onnx"
-        yolo_path = yolo_s if yolo_s.is_file() else yolo_n
-        self._object_detector: _YoloObjectDetector | None = None
-        self._detector_model_name = yolo_path.name if yolo_path.is_file() else ""
-        if cv2 is not None and yolo_path.is_file():
+        rtdetr_dir = resolve_rtdetr_model_source(models_dir)
+        self._object_detector: RtDetrObjectDetector | None = None
+        self._detector_model_name = rtdetr_dir.name if rtdetr_dir is not None else ""
+        if cv2 is not None and rtdetr_dir is not None:
             try:
-                self._object_detector = _YoloObjectDetector(yolo_path, conf_threshold=0.42)
+                self._object_detector = RtDetrObjectDetector(rtdetr_dir, conf_threshold=0.42, local_files_only=True)
             except Exception as exc:  # noqa: BLE001
                 logger.debug("__init__: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 self._object_detector = None

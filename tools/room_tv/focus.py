@@ -1,7 +1,7 @@
 import math, json, subprocess, time, urllib.request as u
 from pathlib import Path
 import cv2
-from jaeger_droid.person_overlay import _YoloObjectDetector
+from jaeger_droid.person_overlay import RtDetrObjectDetector, resolve_rtdetr_model_source
 from jaeger_droid.host_droid import HostDroidEmbodiment
 
 
@@ -16,7 +16,8 @@ def speakable(line,confirmed,elapsed):
 
 
 def detector():
-    return _YoloObjectDetector(Path.home()/'.cache/jaeger/models/yolo_objects_s.onnx',conf_threshold=.18)
+    src = resolve_rtdetr_model_source()
+    return RtDetrObjectDetector(src, conf_threshold=.18) if src is not None else None
 
 
 def boxes(det,im):
