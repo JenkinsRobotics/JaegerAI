@@ -364,7 +364,7 @@ class DestructiveAndEvasionInspector:
                             "tirith",
                             proposal_id=proposal.proposal_id,
                         )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Suppressed exception", exc_info=True)
 
         cat_reason = catastrophic_reason(proposal.tool_name, proposal.arguments)
@@ -461,7 +461,7 @@ class PermissionRules:
                 continue
             try:
                 data = _json.loads(p.read_text(encoding="utf-8"))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.debug("load_from_files: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
                 continue
             if not isinstance(data, Mapping):

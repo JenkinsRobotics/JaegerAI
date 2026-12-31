@@ -173,7 +173,7 @@ def _persist_approval(
     if callable(execution_mode_setter):
         try:
             res = execution_mode_setter(mode=exec_mode)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             _LOG.warning("execution_mode_setter failed for approval mode %s: %s", mode, exc, exc_info=True)
             raise ContractValidationError(4003, f"Could not apply approval mode: {exc}") from exc
         if isinstance(res, dict):
@@ -332,7 +332,7 @@ def switch_local(
     if wants_global and callable(model_selector):
         try:
             model_selector(route)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             _LOG.warning("[phone-ws] global model_selector failed for %r: %s", route, exc)
             if not sid:
                 raise ContractValidationError(4003, f"Could not select global model: {exc}") from exc

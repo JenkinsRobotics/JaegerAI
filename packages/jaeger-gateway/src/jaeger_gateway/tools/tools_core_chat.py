@@ -525,7 +525,7 @@ def register_core_chat_tools(runtime: Any, reg: ToolRegFn) -> None:
         payload = {"session_id": sid, "request_id": req_id, "steps": normalized}
         try:
             runtime.hub.publish(sid, "todo.updated", payload, generation=gen if gen > 0 else None)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not publish todo.updated to SessionEventHub for %s", sid, exc_info=True)
         runtime.global_bus.publish("todo.updated", payload)
         completed = sum(1 for s in normalized if s["status"] in ("done", "skipped"))

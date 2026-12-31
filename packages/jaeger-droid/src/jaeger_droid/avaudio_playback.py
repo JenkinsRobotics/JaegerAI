@@ -117,7 +117,7 @@ class NativeDuplexPlaybackMixin:
             player.stop()
             self.last_interrupt_ms = round((time.monotonic() - requested) * 1000.0, 2)
             player.play()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Handled exception in avaudio_playback", exc_info=True)
             self.last_error = f"AVAudioPlayerNode stop failed: {exc}"
 
@@ -168,7 +168,7 @@ class NativeDuplexPlaybackMixin:
                         av.AVAudioPlayerNodeCompletionDataRendered,
                         _done,
                     )
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.debug("Playback scheduleBuffer failed; retiring buffer callback", exc_info=True)
                     _done(None)
 
@@ -276,7 +276,7 @@ class NativeDuplexPlaybackMixin:
                     if self._on_barge_in is not None:
                         try:
                             self._on_barge_in()
-                        except Exception:  # noqa: BLE001
+                        except Exception:
                             logger.debug("Suppressed exception", exc_info=True)
                 self._in_speech = True
                 self._endpoint_revision += 1
@@ -344,7 +344,7 @@ class NativeDuplexPlaybackMixin:
         pcm16 = (np.clip(merged, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
         try:
             cb(pcm16)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
 
     def _set_vad_state(self, state: str) -> None:
@@ -353,6 +353,6 @@ class NativeDuplexPlaybackMixin:
             if self._on_vad_state is not None:
                 try:
                     self._on_vad_state(state)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.debug("Suppressed exception", exc_info=True)
 

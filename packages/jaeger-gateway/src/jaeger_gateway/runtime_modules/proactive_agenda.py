@@ -46,7 +46,7 @@ def _load_agenda_runs(rt: Any) -> dict[str, float]:
         raw = rt.world.get("cognition", "agenda_runs")
         if isinstance(raw, Mapping):
             return {str(k): float(v) for k, v in raw.items() if isinstance(v, (int, float))}
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception", exc_info=True)
     return {}
 
@@ -60,7 +60,7 @@ def _save_agenda_run(rt: Any, key: str, ts: float) -> None:
         runs = dict(keep)
     try:
         rt.world.observe(domain="cognition", key="agenda_runs", value=runs, source="proactive_agenda")
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception", exc_info=True)
 
 
@@ -95,7 +95,7 @@ def _pick_due_agenda_item(rt: Any, now_ts: float) -> dict[str, Any] | None:
     # Secondary source: high-confidence active predictions from CognitionGraph.
     try:
         preds = rt.cognition_graph.list_predictions(status="active", limit=5) if hasattr(rt.cognition_graph, "list_predictions") else []
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Handled exception", exc_info=True)
         preds = []
     for pred in preds:
@@ -180,7 +180,7 @@ def autonomous_agenda_step(rt: Any, _payload: dict[str, Any]) -> dict[str, Any]:
                     content[:1400],
                     urgent=False,
                 )
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
 
     agent_id = rt.subagents.spawn(

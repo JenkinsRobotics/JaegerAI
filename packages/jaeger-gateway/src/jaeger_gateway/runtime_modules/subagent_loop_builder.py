@@ -332,15 +332,15 @@ def _register_confined_child_builtins(
         allow_network=child_allow_network,
         shell_timeout_s=120.0 if (child_elevated or child_allow_network) else 45.0,
     )
-    for name in list(child_tools._tools.keys()):  # noqa: SLF001
-        spec = child_tools._tools[name]  # noqa: SLF001
+    for name in list(child_tools._tools.keys()):
+        spec = child_tools._tools[name]
         if (
             name in excluded
             or name in rebound_meta_tools
             or requires_owner_context(name)
             or (read_only_child and not spec.read_only)
         ):
-            child_tools._tools.pop(name, None)  # noqa: SLF001
+            child_tools._tools.pop(name, None)
 
 
 def _prepare_child_tool_registry(
@@ -436,7 +436,7 @@ def _subagent_scratch_and_roots(role: str, effective_profile: SandboxProfile | N
     scratch_dir = cache_root / "agent-workspaces" / safe_role_slug
     try:
         scratch_dir.mkdir(parents=True, exist_ok=True)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Could not create subagent scratch dir %s", scratch_dir, exc_info=True)
     extra = (
         scratch_dir.resolve(),
@@ -498,7 +498,7 @@ def _resolve_child_origin_session(rt: Any, child_id: str, meta: Mapping[str, Any
             rec = rt.subagents.get_agent(child_id) or {}
             if isinstance(rec, Mapping):
                 origin_sid = str(rec.get("parent_id") or "").strip() or None
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not resolve subagent origin_session for %s", child_id, exc_info=True)
             origin_sid = None
     return origin_sid or child_id
@@ -558,10 +558,10 @@ def build_subagent_loop(
         is_autonomous=is_autonomous,
         extra_writable_roots=extra_writable,
     )
-    for name, spec in source_registry._tools.items():  # noqa: SLF001
+    for name, spec in source_registry._tools.items():
         if name in excluded or name in rebound_meta_tools or requires_owner_context(name):
             continue
-        if confined_override and (name in child_tools._tools or name.startswith("pty_")):  # noqa: SLF001
+        if confined_override and (name in child_tools._tools or name.startswith("pty_")):
             continue
         if read_only_child and not spec.read_only:
             continue
@@ -590,7 +590,7 @@ def build_subagent_loop(
                 try:
                     res = invoke_subagent_message_bot(rt, role=_role, child_id=_cid, args=args)
                     return ToolResult("message_bot", bool(res.get("ok")), output=json.dumps(res, ensure_ascii=False))
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     logger.warning("Subagent message_bot failed (%s -> %s): %s", _role, args.get("target_bot_id"), exc, exc_info=True)
                     return ToolResult("message_bot", False, error=str(exc))
 
@@ -652,7 +652,7 @@ def build_subagent_loop(
         specialist_mem_store = None if meta.get("work_profile") else _register_specialist_memory_tools(
             rt, child_tools, role, read_only_child=read_only_child,
         )
-    except Exception:  # noqa: BLE001 - memory must never break worker setup
+    except Exception:
         logger.debug("Specialist memory tools unavailable", exc_info=True)
         specialist_mem_store = None
     role_intro = (
@@ -677,7 +677,7 @@ def build_subagent_loop(
                 if isinstance(h, Mapping) and h.get("enabled", True)
                 and str(h.get("alias") or h.get("name") or h.get("host_id") or "").strip()
             )
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Handled exception", exc_info=True)
         remote_keywords = ()
     progressive_enabled = os.environ.get("JAEGER_ALL_TOOLS", "").strip().lower() not in ("1", "true", "yes")
@@ -696,7 +696,7 @@ def build_subagent_loop(
     if specialist_mem_store is not None:
         try:
             specialist_memory_block = render_specialist_memory_block(specialist_mem_store, role)
-        except Exception:  # noqa: BLE001 - memory must never break worker setup
+        except Exception:
             logger.debug("Specialist memory prompt block unavailable", exc_info=True)
     specialist_memory_instruction = ""
     if specialist_mem_store is not None:

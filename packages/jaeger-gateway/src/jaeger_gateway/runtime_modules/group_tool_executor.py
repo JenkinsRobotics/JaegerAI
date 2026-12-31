@@ -26,7 +26,12 @@ from jaeger_models.invocation import complete_model
 from jaeger_orchestration import PriorityTier
 from jaeger_reliability import ReliabilityEngine
 
-from ..client_controls import ClientControls, ClientToolGate, offline_tools, requires_owner_context
+from ..client_controls import (
+    ClientControls,
+    ClientToolGate,
+    offline_tools,
+    requires_owner_context,
+)
 from ..group_settings import GroupRoomSettings
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from ..stream import SessionEventHub
@@ -65,7 +70,7 @@ def _resolve_group_workspace_and_tools(rt: Any, session_id: str, offline: str) -
     workspace: Path | None = None
     try:
         workspace = workspace_for_session(rt, session_id, require_bound=False)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("workspace_for_session fallback in group chat for %s", session_id, exc_info=True)
     if workspace is None:
         raw_ws = getattr(rt, "workspace", None)
@@ -79,7 +84,7 @@ def _resolve_group_workspace_and_tools(rt: Any, session_id: str, offline: str) -
                 if offline
                 else tools_for_workspace(rt, workspace)
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("tools_for_workspace fallback in group chat for %s", session_id, exc_info=True)
     if tools is None:
         tools = getattr(rt, "tools", None)
@@ -93,7 +98,7 @@ def _session_interactive_mode(rt: Any, session_id: str) -> str:
         mode = get_effective_session_mode(rt, session_id)
         val = str(getattr(mode, "value", mode) or "agent").strip().lower()
         return val
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("session_mode lookup fallback for %s", session_id, exc_info=True)
         return "agent"
 
@@ -323,7 +328,7 @@ def _cross_room_recall_enabled(rt: Any, offline: str, settings: GroupRoomSetting
         return False
     try:
         return awake.chat_settings().get("chat_recall") is True
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("chat_settings check failed in group tool executor", exc_info=True)
         return False
 

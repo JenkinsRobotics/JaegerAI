@@ -86,7 +86,7 @@ def _evaluate_status_filter(status_filter: Any, tool_name: str) -> tuple[bool, s
             result = status_filter(tool_name)
         else:
             return True, ""
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("status_filter lookup failed for %s", tool_name, exc_info=True)
         return True, ""
 

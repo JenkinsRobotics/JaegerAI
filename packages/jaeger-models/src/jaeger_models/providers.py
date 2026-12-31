@@ -61,7 +61,7 @@ def emit_activity_heartbeat(label: str = "stream") -> None:
     if hb is not None:
         try:
             hb(label)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Activity heartbeat callback failed", exc_info=True)
 
 
@@ -690,8 +690,8 @@ class AnthropicModel:
 
 
 
-from .providers_ollama import OllamaModel  # noqa: E402
-from .providers_cloud import (  # noqa: E402
+from .providers_ollama import OllamaModel
+from .providers_cloud import (
     OLLAMA_CLOUD_DEFAULT_BASE_URL,
     OLLAMA_CLOUD_HOSTED_MODELS_URL,
     _build_default_model_inner,

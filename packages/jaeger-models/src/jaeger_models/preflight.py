@@ -223,7 +223,7 @@ def _resolve_local_fallback(
             r = str(resolver(cfg) or "").strip()
             if r:
                 candidates.append(r)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("preflight lookup failed; continuing with defaults", exc_info=True)
     for raw in (cfg.fallback, cfg.jev_local_model, cfg.background, cfg.primary):
         s = str(raw or "").strip()
@@ -279,7 +279,7 @@ class PreflightGate:
                 loaded = self._config_provider()
                 if isinstance(loaded, HybridRoutingConfig):
                     return loaded
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("preflight lookup failed; continuing with defaults", exc_info=True)
         return self._static_config if self._static_config is not None else HybridRoutingConfig()
 
@@ -299,7 +299,7 @@ class PreflightGate:
         if self._metering_hook is not None:
             try:
                 self._metering_hook(decision)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("preflight lookup failed; continuing with defaults", exc_info=True)
 
     def stats(self) -> dict[str, Any]:
@@ -348,7 +348,7 @@ class PreflightGate:
         if self.ledger is not None and hasattr(self.ledger, "spend_in_window"):
             try:
                 spend = float(self.ledger.spend_in_window(window_s=86400.0) or 0.0)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("preflight ledger lookup failed; using zero", exc_info=True)
                 spend = 0.0
 
@@ -393,7 +393,7 @@ class PreflightGate:
                 try:
                     health = self.ledger.recent_health(model_id=mid, window_s=900.0) or {}
                     recent_errs = int(health.get("recent_errors") or 0)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.debug("preflight ledger lookup failed; using zero", exc_info=True)
                     recent_errs = 0
                 if recent_errs >= threshold:
@@ -429,7 +429,7 @@ class PreflightGate:
                 from .cli_subscription import subscription_bucket_fallbacks
 
                 cloud_alts = subscription_bucket_fallbacks(mid)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Subscription failover lookup failed for %s", mid, exc_info=True)
                 cloud_alts = []
             for alt_id in cloud_alts:
@@ -571,7 +571,7 @@ class PreflightGate:
                     "latency_ms": int(latency_ms),
                     "timestamp": ts,
                 })
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("preflight lookup failed; continuing with defaults", exc_info=True)
 
 

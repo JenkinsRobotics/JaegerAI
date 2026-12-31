@@ -90,7 +90,7 @@ def resolve_independent_member_profile(
     spec_agent = None
     try:
         _, spec_agent = resolve_run_character_and_agent(rt, character_id="default", agent_id=canonical_id)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Could not resolve native specialist identity for %s", canonical_id, exc_info=True)
 
     display_name = ""
@@ -204,7 +204,7 @@ def build_member_independent_history(
         if callable(getattr(store, "get_context_reset_after_id", None)):
             try:
                 after_id = int(store.get_context_reset_after_id(session_id) or 0)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Could not query compaction cursor for %s", session_id, exc_info=True)
         try:
             if after_id > 0:
@@ -285,7 +285,7 @@ def _load_private_agent_memory_block(rt: Any, member: GroupMemberProfile) -> str
             snap = memory_snapshot_block(rt)
             if snap:
                 blocks.append(f"<private_agent_memory agent=\"@{member.member_id}\">\n{snap}\n</private_agent_memory>")
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Primary private memory block unavailable", exc_info=True)
         return "\n\n".join(blocks)
 
@@ -295,7 +295,7 @@ def _load_private_agent_memory_block(rt: Any, member: GroupMemberProfile) -> str
             from .subagent_memory_tools import _specialist_memory_store
 
             spec_mem = _specialist_memory_store(rt)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Lazy specialist memory store lookup skipped", exc_info=True)
     if spec_mem is not None:
         try:
@@ -306,7 +306,7 @@ def _load_private_agent_memory_block(rt: Any, member: GroupMemberProfile) -> str
                     "(Private to you unless you choose to reference a relevant technical fact.)\n"
                     "</private_agent_memory>"
                 )
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Specialist private memory lookup failed for %s", member.member_id, exc_info=True)
 
     roster = getattr(rt, "bot_roster", None)
@@ -318,7 +318,7 @@ def _load_private_agent_memory_block(rt: Any, member: GroupMemberProfile) -> str
             ws_ctx = direct_context(rt, direct_bot, False)
             if ws_ctx and ws_ctx.strip():
                 blocks.append(ws_ctx.strip())
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Specialist workspace context unavailable for %s", member.member_id, exc_info=True)
     return "\n\n".join(blocks)
 
@@ -360,7 +360,7 @@ def build_independent_system_prompt(
         spec_agent = None
         try:
             _, spec_agent = resolve_run_character_and_agent(rt, character_id="default", agent_id=member.member_id)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Specialist prompt resolution fallback for %s", member.member_id, exc_info=True)
         member_identity = IdentityProfile(ai_name=member.display_name, owner_name=ident.owner_name)
         base = compile_layered_system_prompt(member_identity, character=None, agent=spec_agent)

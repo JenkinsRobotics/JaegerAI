@@ -37,7 +37,7 @@ def _is_likely_text_only_local(model_id: str) -> bool:
 def _detect_image_mime(b64_image: str) -> str:
     try:
         head = base64.b64decode(b64_image[:32], validate=False)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Handled exception", exc_info=True)
         return "image/jpeg"
     if head.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -98,7 +98,7 @@ def _call_omlx_vision(model_id: str, *, b64_image: str, prompt: str, num_predict
         headers=headers,
     )
     opener = build_opener(ProxyHandler({}))
-    with opener.open(req, timeout=timeout_s) as response:  # noqa: S310
+    with opener.open(req, timeout=timeout_s) as response:
         body = json.load(response)
     choices = body.get("choices") if isinstance(body, dict) else None
     if isinstance(choices, list) and choices:
@@ -164,11 +164,11 @@ def call_ollama_vision(
                     data=json.dumps(payload).encode(),
                     headers={"Content-Type": "application/json"},
                 )
-                with urlopen(req, timeout=timeout_s) as response:  # noqa: S310
+                with urlopen(req, timeout=timeout_s) as response:
                     answer = str(json.load(response).get("response") or "").strip()
             if answer:
                 return candidate, answer
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Vision candidate %s failed: %s", candidate, exc, exc_info=True)
             if first_exc is None:
                 first_exc = exc
@@ -235,7 +235,7 @@ def describe_images(
                             {"tool": "vision", "note": f"image {i + 1} described via fallback {used_model}"},
                             generation=generation,
                         )
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     logger.debug("Handled exception", exc_info=True)
                     answer = ""
                     hub.publish(session_id, "tool", {"tool": "vision", "error": f"image {i + 1}: {exc}"},

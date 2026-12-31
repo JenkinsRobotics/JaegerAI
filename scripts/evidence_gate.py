@@ -1,14 +1,17 @@
 """Read-only, point-in-time Jaeger chat evidence. Exit 2 = insufficient proof, 1 = failure."""
 import argparse
 import json
+import logging
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import time
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
+
+logger = logging.getLogger(__name__)
 
 PREFIX = 'Do not use any tools or perform any actions. Reply with exactly: '
 REQUIRED = ('gateway', 'build', 'catalog', 'phone_options', 'iphone', 'request_route', 'runtime')
@@ -55,8 +58,9 @@ def main():
             status, detail = fn()
         except HTTPError as ex:
             status, detail = ('BLOCKED' if ex.code in (401, 403) else 'FAIL'), f'HTTP {ex.code}'
-        except Exception as ex:
-            status, detail = 'FAIL', type(ex).__name__
+        except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError, AttributeError) as ex:
+            logger.warning('evidence probe %s failed: %s: %s', key, type(ex).__name__, str(ex))
+            status, detail = 'FAIL', f'{type(ex).__name__}: {ex}'
         rows[key] = dict(status=status, detail=detail, observed=time.time(), expires=start+300)
 
     def get(path):
@@ -104,7 +108,7 @@ def main():
     for sid in args.session:
         if not re.fullmatch('sess_[a-zA-Z0-9_]+', sid):
             parser.error('Invalid session ID')
-        probe('history:'+sid, lambda: history(sid))
+        probe('history:'+sid, lambda sid=sid: history(sid))
     probe('iphone', lambda: ('BLOCKED', 'No native client observation of selection, send and reopen; device probe required'))
     probe('request_route', lambda: ('BLOCKED', 'No per-request served-model receipt collected; aggregate telemetry insufficient'))
     probe('runtime', stable)

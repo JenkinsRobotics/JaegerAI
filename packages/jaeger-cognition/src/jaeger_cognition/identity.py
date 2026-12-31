@@ -113,7 +113,7 @@ class IdentityStore:
                 from jaeger_memory.learning import PersistentLearningStore
 
                 learning_store = PersistentLearningStore(self._dir)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.debug("__init__: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 learning_store = None
         self.owner_model = OwnerModel(

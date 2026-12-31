@@ -216,7 +216,7 @@ def settle_turn_execution(
     )
     raw_attempts = getattr(turn_model, "last_attempts", None)
     if raw_attempts is None and hasattr(turn_model, "_inner"):
-        raw_attempts = getattr(turn_model._inner, "last_attempts", None)  # noqa: SLF001
+        raw_attempts = getattr(turn_model._inner, "last_attempts", None)
     failed_attempts = [
         {
             "model": str(getattr(att, "model_name", "")),

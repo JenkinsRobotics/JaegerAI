@@ -754,8 +754,6 @@ __all__ = [
     "BROADCAST_MENTIONS",
     "ConversationManager",
     "MENTION_RE",
-    "ParticipationOutcome",
-    "SpeakerCandidateScore",
     "TurnRoutingPlan",
     "detect_direct_addressed_members",
     "is_repetitive_reply",

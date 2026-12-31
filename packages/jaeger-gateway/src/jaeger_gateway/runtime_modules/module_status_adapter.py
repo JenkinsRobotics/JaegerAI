@@ -224,7 +224,7 @@ class GatewayModuleStatusAdapter:
                     )
                     if pkg:
                         mapping[clean] = pkg
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Failed reading tool sources from rt.tools", exc_info=True)
         return mapping
 
@@ -271,7 +271,7 @@ class GatewayModuleStatusAdapter:
                         rec = fn(assignment_id)
                         if rec is not None:
                             return rec
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         logger.debug("Assignment lookup by id failed", exc_info=True)
         if agent_id:
             for meth_name in ("get_by_agent_id", "find_by_agent_id"):
@@ -281,7 +281,7 @@ class GatewayModuleStatusAdapter:
                         rec = fn(agent_id)
                         if rec is not None:
                             return rec
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         logger.debug("Assignment lookup by agent_id failed", exc_info=True)
             for meth_name in ("list_assignments", "list_all", "all"):
                 fn = getattr(assignments, meth_name, None)
@@ -295,7 +295,7 @@ class GatewayModuleStatusAdapter:
                             )
                             if str(rec_agent or "") == agent_id:
                                 return rec
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         logger.debug("Assignment scan by agent_id failed", exc_info=True)
         return None
 
@@ -313,7 +313,7 @@ class GatewayModuleStatusAdapter:
                         item = fn(item_id)
                         if item is not None:
                             return item
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         logger.debug("Task board lookup failed for %s", item_id, exc_info=True)
         return None
 
@@ -456,7 +456,7 @@ class GatewayModuleStatusAdapter:
                 try:
                     inserted = self.ingestor.ingest_receipt_file(receipt_file)
                     total += len(inserted)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.debug(
                         "On-disk receipt ingestion skipped for %s",
                         receipt_file,
@@ -508,7 +508,7 @@ class GatewayModuleStatusAdapter:
                 self.ingestor.ingest_envelope(envelope, bus_id="global")
                 if envelope.seq > 0:
                     self.ledger.set_cursor("global", "global", envelope.seq)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("GlobalEventBus status ingestion failed", exc_info=True)
 
         recent_fn = getattr(global_bus, "recent", None)
@@ -560,7 +560,7 @@ class GatewayModuleStatusAdapter:
         for unsub in unsubs:
             try:
                 unsub()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Module status unsubscribe failed", exc_info=True)
         self.ledger.close()
 

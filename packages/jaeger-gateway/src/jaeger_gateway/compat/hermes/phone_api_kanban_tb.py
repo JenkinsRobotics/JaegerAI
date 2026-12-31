@@ -73,6 +73,6 @@ def create_task_board_item(
         out = to_kanban(item)
         out["status"] = status
         return out
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("TaskBoard add_item failed; falling back to local kanban JSON", exc_info=True)
         return None

@@ -60,7 +60,7 @@ def list_hosted_ollama_cloud_models(
     getter = fetch or _prov()._get_json
     try:
         data = getter(OLLAMA_CLOUD_HOSTED_MODELS_URL, timeout_s=timeout_s)
-    except Exception:  # noqa: BLE001 - offline, blocked or slow: callers handle an empty catalog
+    except Exception:
         logger.debug("Handled exception in providers_cloud", exc_info=True)
         return []
     items = data.get("data") if isinstance(data, Mapping) else None

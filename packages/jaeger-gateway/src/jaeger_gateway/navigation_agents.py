@@ -21,7 +21,7 @@ def _profile_rows(store) -> list[dict]:
                 for r in db.execute('SELECT agent_id, name FROM nexus_agent_profiles ORDER BY rowid')
                 if r and r[0]
             ]
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug('Could not list nexus_agent_profiles in read_agents', exc_info=True)
         return []
 
@@ -36,7 +36,7 @@ def _roster_bots(runtime) -> list:
             b for b in list_fn()
             if getattr(b, 'enabled', True) and str(getattr(b, 'kind', 'agent') or 'agent') != 'runner'
         ]
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug('Could not list bot_roster in read_agents', exc_info=True)
         return []
 

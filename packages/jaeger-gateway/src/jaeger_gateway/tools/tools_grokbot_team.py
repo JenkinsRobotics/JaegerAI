@@ -26,7 +26,7 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
             return False
         try:
             settings = get_settings()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not read authorized_grants in tools_grokbot_team", exc_info=True)
             return False
         owner_auto = getattr(settings, "owner_autonomy", False)

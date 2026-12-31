@@ -64,7 +64,7 @@ def _teardown_failed_engine(input_node: Any, engine: Any) -> None:
         if engine is not None:
             engine.stop()
             engine.reset()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.debug("_teardown_failed_engine: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
 
 
@@ -280,7 +280,7 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
             self._running = False
             self.start()
             return True
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("_restart_audio_engines: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             self.last_error = f"watchdog_restart_failed: {exc}"
             return False
@@ -304,16 +304,16 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
             if device is not None:
                 try:
                     device.stop()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.warning("Playback stop failed", exc_info=True)
         if engine is not None:
             try:
                 engine.inputNode().removeTapOnBus_(0)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.warning("Input tap removal failed", exc_info=True)
             try:
                 engine.stop()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.warning("Input engine stop failed", exc_info=True)
 
     def start(self) -> dict[str, Any]:
@@ -355,7 +355,7 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
                 return
             try:
                 self._on_input_buffer(buffer)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.debug("_tap_block: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 print(f"[avaudio-duplex] input tap error: {exc}", file=sys.stderr)
 
@@ -432,12 +432,12 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
                     try:
                         eng_in.inputNode().removeTapOnBus_(0)
                         eng_in.stop()
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         logger.debug("Suppressed exception", exc_info=True)
                 if eng_out is not None:
                     try:
                         eng_out.stop()
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         logger.debug("Suppressed exception", exc_info=True)
 
         def _build_engine(*, enable_vp: bool) -> tuple[Any, Any, Any, Any, Any, bool]:
@@ -493,9 +493,9 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
                                 cfg = av.AVAudioVoiceProcessingOtherAudioDuckingConfiguration(False, min_lvl)
                                 in_node.setVoiceProcessingOtherAudioDuckingConfiguration_(cfg)
                                 self._other_audio_ducking = "min"
-                        except Exception:  # noqa: BLE001
+                        except Exception:
                             logger.debug("Suppressed exception", exc_info=True)
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     logger.debug("_build_engine: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     self._aec_error = str(exc)
                     print(f"[avaudio-duplex] voice processing unavailable: {exc}", file=sys.stderr)
@@ -538,7 +538,7 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
                         started = True
                         break
                     last_err = err
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     logger.debug("start: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     last_err = exc
                 if try_vp:
@@ -577,7 +577,7 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
         self._vad_state = "off"
         try:
             self.interrupt_playback()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
         if self._play_worker is not None and self._play_worker.is_alive():
             self._play_worker.join(timeout=1.5)

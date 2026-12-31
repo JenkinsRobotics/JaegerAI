@@ -408,7 +408,7 @@ def _register_local_and_provider_parity_routes(
                 from ...store import GatewayStore
 
                 store = GatewayStore(db_path)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Could not open GatewayStore for providers status fallback", exc_info=True)
         disconnected_ids = get_disconnected_providers(store)
         endpoints = list_provider_endpoints(store)
@@ -439,7 +439,7 @@ def _register_local_and_provider_parity_routes(
                     entry.setdefault("available", bool(entry.get("connected", False)))
                     entry["disconnected"] = False
                 providers.append(entry)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("ProviderConfigStore fallback unavailable in /v1/providers/status", exc_info=True)
         if not providers:
             omlx_disc = "omlx" in disconnected_ids or "omlx_local" in disconnected_ids
@@ -506,7 +506,7 @@ def _register_local_and_provider_parity_routes(
                 if isinstance(info, dict):
                     providers = list(info.get("providers") or [])
                     endpoints = list(info.get("endpoints") or [])
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("model_providers_getter failed in /v1/providers/status", exc_info=True)
         if not providers:
             providers, endpoints = await asyncio.to_thread(_fallback_providers_from_state, routing)

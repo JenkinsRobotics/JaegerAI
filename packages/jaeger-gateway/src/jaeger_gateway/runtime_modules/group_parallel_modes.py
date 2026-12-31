@@ -145,7 +145,7 @@ def sync_phone_bridge_group_message(
                 else s
             ),
         )
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("PhoneBridgeState group sync skipped for %s", group_id, exc_info=True)
 
 
@@ -184,7 +184,7 @@ def apply_agent_reaction(
             {"group_id": group_id, "message_id": str(row_id), "reactions": reactions, "actor_id": member.member_id},
             generation=generation,
         )
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Agent reaction attachment skipped", exc_info=True)
 
 

@@ -94,7 +94,7 @@ def can_dispatch_board_work(rt: Any) -> bool:
         avail_gb = float(gov.get("host_available_gb") or 8.0)
         if avail_gb < 1.5:
             return False
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception", exc_info=True)
     return True
 
@@ -107,14 +107,14 @@ def _is_parent_goal_inactive(rt: Any, goal_id: str) -> bool:
         try:
             if rt.task_board.is_plan_paused(gid):
                 return True
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Plan pause lookup failed for %s", gid, exc_info=True)
     if hasattr(rt, "learning") and hasattr(rt.learning, "list_goals"):
         try:
             for g in rt.learning.list_goals(status=None):
                 if str(getattr(g, "goal_id", "") or "").strip() == gid:
                     return str(getattr(g, "status", "") or "").strip().lower() in ("paused", "completed", "abandoned")
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Goal status lookup failed for %s", gid, exc_info=True)
     return False
 
@@ -423,7 +423,7 @@ def launch_board_assignment(
             raw_root = str((proj or {}).get("root_path") or "").strip()
             if raw_root and Path(raw_root).expanduser().is_dir():
                 worker_ws = Path(raw_root).expanduser().resolve()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not resolve project root for board item %s", item.item_id, exc_info=True)
     child_profile = SandboxProfile(
         workspace=worker_ws,
@@ -532,7 +532,7 @@ def launch_board_assignment(
                             checkpoint={**(g.checkpoint or {}), "last_auto_at": time.time(), "steps_used": ev.steps, "ok_tool_calls": ev.ok_tool_calls},
                             notes=summary[:1200],
                         )
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.debug("Suppressed exception", exc_info=True)
 
             if _settle_working_board_item(

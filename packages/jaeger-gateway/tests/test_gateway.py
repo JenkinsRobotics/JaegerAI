@@ -85,11 +85,11 @@ def test_runtime_binds_tools_to_session_workspace(tmp_path: Path) -> None:
     (task_workspace / "marker.txt").write_text("assigned workspace", encoding="utf-8")
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=runtime_root)
     try:
-        rt._set_execution_mode("workspace_sandbox")  # noqa: SLF001
+        rt._set_execution_mode("workspace_sandbox")
         session = rt.store.create_session(title="scoped", workspace=str(task_workspace))
         sid = session["session_id"]
-        assert rt._workspace_for_session(sid) == task_workspace.resolve()  # noqa: SLF001
-        scoped = rt._tools_for_workspace(task_workspace)  # noqa: SLF001
+        assert rt._workspace_for_session(sid) == task_workspace.resolve()
+        scoped = rt._tools_for_workspace(task_workspace)
         assert scoped is not rt.tools
         assert scoped.execute("read_file", {"path": "marker.txt"}).output.endswith("assigned workspace")
         assert scoped.execute("write_file", {"path": "created.txt", "content": "inside"}).ok
@@ -108,10 +108,10 @@ def test_runtime_binds_tools_to_session_workspace(tmp_path: Path) -> None:
             {"content": "Read the assigned workspace."},
         ])
         generation = rt.hub.open_generation(sid, request_id="workspace-test")
-        result = rt._execute_turn(sid, "Read marker.txt", generation, rt.hub)  # noqa: SLF001
+        result = rt._execute_turn(sid, "Read marker.txt", generation, rt.hub)
         tool_messages = [m for m in result["messages"] if m.get("role") == "tool"]
         assert any("assigned workspace" in m.get("content", "") for m in tool_messages)
-        assert str(task_workspace.resolve()) in rt._live_runtime_truth_block(task_workspace)  # noqa: SLF001
+        assert str(task_workspace.resolve()) in rt._live_runtime_truth_block(task_workspace)
     finally:
         rt.close()
 
@@ -133,7 +133,7 @@ def test_reasoning_effort_scales_turn_budget(tmp_path: Path) -> None:
         }
         for effort, profile in expected.items():
             rt.routing.update(reasoning_effort=effort)
-            assert rt._turn_budget_profile() == profile  # noqa: SLF001
+            assert rt._turn_budget_profile() == profile
     finally:
         rt.close()
 
@@ -1145,7 +1145,7 @@ async def test_execution_mode_3way_picker_remote_exec_aliases_and_safe_restart(t
         )
         r1 = rt._remote_exec(host="rack-pc-lan", command="hostname")
         assert r1["ok"] is True
-        tool_spec = rt.tools._tools["remote_exec"]  # noqa: SLF001
+        tool_spec = rt.tools._tools["remote_exec"]
         r2 = tool_spec.handler({"alias": "rack-pc-lan", "command": "uptime"})
         r3 = tool_spec.handler({"target": "rack-pc-overlay", "cmd": "whoami"})
         assert r2.ok is True and r3.ok is True
@@ -1196,7 +1196,7 @@ async def test_execution_mode_3way_picker_remote_exec_aliases_and_safe_restart(t
         assert ok_ask["ok"] is True and ok_ask["autonomy_mode"] == "ask_on_write"
         blocked = core_rt._set_execution_mode("full_access")
         assert blocked["ok"] is False and blocked["elevated"] is False
-        assert "gateway_restart" not in core_rt.tools._tools  # noqa: SLF001
+        assert "gateway_restart" not in core_rt.tools._tools
     finally:
         core_rt.close()
 
@@ -1390,7 +1390,7 @@ def test_single_thread_auto_rollover_live_truth_and_sliding_window(tmp_path: Pat
         rt.store.append_message(sid, "user", "Earlier topic before long break")
         rt.store.append_message(sid, "assistant", "Earlier reply before long break")
         # Backdate the latest message by 5 hours
-        with rt.store._connect() as conn:  # noqa: SLF001
+        with rt.store._connect() as conn:
             conn.execute("UPDATE messages SET created_at = created_at - 18000 WHERE session_id = ?", (sid,))
         idle_sync = rt.store.sync_single_thread_context(
             sid,
@@ -1564,7 +1564,7 @@ async def test_blocking_interactive_approval_wait_executes_tool_on_approve(tmp_p
 
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
     try:
-        rt._set_execution_mode(AutonomyMode.ASK_ON_WRITE.value)  # noqa: SLF001
+        rt._set_execution_mode(AutonomyMode.ASK_ON_WRITE.value)
         sid = rt.store.main_chat_session()["session_id"]
 
         class _WriteOnceModel:
@@ -1716,7 +1716,7 @@ def test_recover_interrupted_runs_sweeps_orphaned_queued_and_telemetry_uses_real
 
     # Stale queued rows are also caught by reconcile_stale_requests
     store.admit_request(sid, "Stale queued prompt", request_id="req_stale_q2")
-    with store._lock, store._connect() as conn:  # noqa: SLF001
+    with store._lock, store._connect() as conn:
         conn.execute("UPDATE requests SET updated_at = 1.0 WHERE request_id = 'req_stale_q2'")
     reconciled = store.reconcile_stale_requests(max_age_s=60.0)
     assert "req_stale_q2" in reconciled

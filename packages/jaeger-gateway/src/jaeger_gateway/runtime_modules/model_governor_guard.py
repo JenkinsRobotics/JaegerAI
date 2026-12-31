@@ -104,21 +104,21 @@ def guard_local_model_port(
     from jaeger_models.preflight import PreflightGuardedModel
     kw = dict(governor=governor, owner_tag=owner_tag, is_autonomous=is_autonomous, fallback_factory=fallback_factory)
     if isinstance(model, PreflightGuardedModel):
-        guarded_inner = guard_local_model_port(model._inner, **kw)  # noqa: SLF001
-        if guarded_inner is model._inner:  # noqa: SLF001
+        guarded_inner = guard_local_model_port(model._inner, **kw)
+        if guarded_inner is model._inner:
             return model
         return PreflightGuardedModel(
-            guarded_inner, gate=model._gate, is_autonomous=model._is_autonomous,  # noqa: SLF001
-            route_id=model._route_id, allow_provider_failover=model._allow_provider_failover,  # noqa: SLF001
-            allow_local_fallback=model._allow_local_fallback,  # noqa: SLF001
-            local_fallback_model=model._local_fallback_model, model_builder=model._model_builder,  # noqa: SLF001
+            guarded_inner, gate=model._gate, is_autonomous=model._is_autonomous,
+            route_id=model._route_id, allow_provider_failover=model._allow_provider_failover,
+            allow_local_fallback=model._allow_local_fallback,
+            local_fallback_model=model._local_fallback_model, model_builder=model._model_builder,
         )
     if isinstance(model, JevRoutedModel):
         return JevRoutedModel(
             local_model=guard_local_model_port(model.local_model, **kw),
             cloud_model=guard_local_model_port(model.cloud_model, **kw),
-            router=model.router, default_target=model._default_target,  # noqa: SLF001
-            resource_policy=model._resource_policy, rests=model.rests,  # noqa: SLF001
+            router=model.router, default_target=model._default_target,
+            resource_policy=model._resource_policy, rests=model.rests,
         )
     if isinstance(model, StickyFallbackModel):
         return replace(

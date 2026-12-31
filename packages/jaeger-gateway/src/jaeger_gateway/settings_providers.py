@@ -75,7 +75,7 @@ def _has_sensitive_key(value: Any) -> bool:
 
 
 def _ensure_tables(store: GatewayStore) -> None:
-    with store._connect() as conn:  # noqa: SLF001
+    with store._connect() as conn:
         conn.executescript(_SCHEMA)
 
 
@@ -126,13 +126,13 @@ def _table_exists(store: Any, table_name: str) -> bool:
     if store is None or not hasattr(store, "_connect"):
         return False
     try:
-        with store._connect() as conn:  # noqa: SLF001
+        with store._connect() as conn:
             row = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
                 (table_name,),
             ).fetchone()
             return row is not None
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Failed checking table %s existence", table_name, exc_info=True)
         return False
 
@@ -142,12 +142,12 @@ def get_disconnected_providers(store: Any) -> set[str]:
     if not _table_exists(store, "nexus_provider_state"):
         return set()
     try:
-        with store._connect() as conn:  # noqa: SLF001
+        with store._connect() as conn:
             rows = conn.execute(
                 "SELECT provider_id FROM nexus_provider_state WHERE disconnected = 1"
             ).fetchall()
         return {str(r[0]) for r in rows if r and r[0]}
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Failed reading nexus_provider_state", exc_info=True)
         return set()
 
@@ -163,7 +163,7 @@ def list_provider_endpoints(store: Any, *, enabled_only: bool = False) -> list[d
             + (" WHERE enabled = 1" if enabled_only else "")
             + " ORDER BY name ASC, id ASC"
         )
-        with store._connect() as conn:  # noqa: SLF001
+        with store._connect() as conn:
             rows = conn.execute(sql).fetchall()
         return [
             {
@@ -176,14 +176,14 @@ def list_provider_endpoints(store: Any, *, enabled_only: bool = False) -> list[d
             }
             for r in rows
         ]
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Failed reading nexus_provider_endpoints", exc_info=True)
         return []
 
 
 def _list_endpoints(store: GatewayStore) -> list[dict[str, Any]]:
     _ensure_tables(store)
-    with store._connect() as conn:  # noqa: SLF001
+    with store._connect() as conn:
         rows = conn.execute(
             "SELECT id, name, base_url, provider, enabled, updated_at FROM nexus_provider_endpoints ORDER BY name ASC, id ASC"
         ).fetchall()
@@ -202,7 +202,7 @@ def _list_endpoints(store: GatewayStore) -> list[dict[str, Any]]:
 
 def _disconnected_providers(store: GatewayStore) -> set[str]:
     _ensure_tables(store)
-    with store._connect() as conn:  # noqa: SLF001
+    with store._connect() as conn:
         rows = conn.execute(
             "SELECT provider_id FROM nexus_provider_state WHERE disconnected = 1"
         ).fetchall()
@@ -212,7 +212,7 @@ def _disconnected_providers(store: GatewayStore) -> set[str]:
 def _set_provider_disconnected(store: GatewayStore, provider_id: str, disconnected: bool) -> None:
     _ensure_tables(store)
     now = time.time()
-    with store._connect() as conn:  # noqa: SLF001
+    with store._connect() as conn:
         conn.execute(
             """
             INSERT INTO nexus_provider_state (provider_id, disconnected, updated_at)
@@ -295,7 +295,7 @@ def _collect_providers(
                         sanitized = _sanitize_provider_row(row, disconnected_ids)
                         if sanitized is not None:
                             by_id[sanitized["id"]] = sanitized
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("model_providers_getter failed during settings read", exc_info=True)
     if not by_id:
         for base in _DEFAULT_PROVIDERS:
@@ -426,7 +426,7 @@ def handle_providers_action(
             raise ValueError("enabled must be a boolean")
         _ensure_tables(store)
         now = time.time()
-        with store._connect() as conn:  # noqa: SLF001
+        with store._connect() as conn:
             if conn.execute("SELECT 1 FROM nexus_provider_endpoints WHERE id = ?", (eid,)).fetchone():
                 raise ValueError(f"Endpoint {eid!r} already exists")
             conn.execute(
@@ -452,7 +452,7 @@ def handle_providers_action(
             raise ValueError("Unexpected fields for edit_endpoint action")
         eid = _sanitize_endpoint_id(data.get("id"), allow_generate=False)
         _ensure_tables(store)
-        with store._connect() as conn:  # noqa: SLF001
+        with store._connect() as conn:
             row = conn.execute(
                 "SELECT id, name, base_url, provider, enabled, updated_at FROM nexus_provider_endpoints WHERE id = ?",
                 (eid,),
@@ -504,7 +504,7 @@ def handle_providers_action(
         raise ValueError("Unexpected fields for delete_endpoint action")
     eid = _sanitize_endpoint_id(data.get("id"), allow_generate=False)
     _ensure_tables(store)
-    with store._connect() as conn:  # noqa: SLF001
+    with store._connect() as conn:
         cur = conn.execute("DELETE FROM nexus_provider_endpoints WHERE id = ?", (eid,))
         if cur.rowcount == 0:
             raise KeyError(eid)

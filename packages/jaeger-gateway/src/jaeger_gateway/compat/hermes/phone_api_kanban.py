@@ -91,7 +91,7 @@ class _KanbanStore:
             from jaeger_orchestration import TaskBoard
 
             return TaskBoard(self._path.parent)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("TaskBoard unavailable in _KanbanStore", exc_info=True)
             return None
 
@@ -126,7 +126,7 @@ class _KanbanStore:
                         for c in KanbanBoard(self._path.parent / "task_board.sqlite3").list_cards(limit=80):
                             if c.card_id not in seen_ids and c.title.strip().lower() not in seen_titles:
                                 tasks.append({"id": c.card_id, "title": c.title, "description": c.notes, "status": "done" if c.column == "done" else "backlog", "priority": {1: "high", 2: "medium"}.get(c.priority, "low"), "assignee": "jaeger", "tags": list(c.tags), "comments": [], "log": [], "home_channels": [], "estimate": None, "created_at": c.created_at, "updated_at": c.updated_at})
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         logger.debug("Legacy KanbanBoard projection skipped", exc_info=True)
             return {
                 "ok": True,
@@ -258,7 +258,7 @@ class _KanbanStore:
             if tb is not None and tb.get(tid) is not None:
                 try:
                     tb.move(tid, "cancel", actor_kind="owner", text="Removed from Kanban")
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.debug("TaskBoard cancel skipped for deleted Kanban task %s", tid, exc_info=True)
                 return True
         with self._lock:
@@ -386,7 +386,7 @@ def _register_kanban_board_and_task_routes(
         if rt is not None and getattr(rt, "board_dispatcher", None) is not None:
             try:
                 rt.board_dispatcher.poke()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("TaskBoardDispatcher poke skipped on Kanban mutation", exc_info=True)
         return rt
 
@@ -433,7 +433,7 @@ def _register_kanban_board_and_task_routes(
         await require_auth(req)
         try:
             t = ks.update_task(req.match_info["task_id"], await _json_body(req))
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("Kanban patch_task rejected for %s: %s", req.match_info["task_id"], exc, exc_info=True)
             code = str(getattr(exc, "code", "board_transition_error") or "board_transition_error")
             status = int(getattr(exc, "status", 409) or 409)

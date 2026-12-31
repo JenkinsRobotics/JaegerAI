@@ -394,7 +394,7 @@ def load_group_room_settings(
             smeta = sess.get("metadata") if isinstance(sess, Mapping) else None
             if isinstance(smeta, Mapping) and isinstance(smeta.get("group_settings"), Mapping):
                 raw_meta.update(dict(smeta["group_settings"]))
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not read session group_settings for %s", session_id, exc_info=True)
     if group_id and core_store is not None and callable(getattr(core_store, "get_group", None)):
         try:
@@ -403,7 +403,7 @@ def load_group_room_settings(
                 gmeta = grp.get("metadata") if isinstance(grp.get("metadata"), Mapping) else {}
                 if isinstance(gmeta.get("settings"), Mapping):
                     raw_meta.update(dict(gmeta["settings"]))
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not read CoreGroupStore settings for %s", group_id, exc_info=True)
     return base.merged(raw_meta) if raw_meta else base
 
@@ -437,7 +437,7 @@ def save_group_room_settings(
                 if "group_name" in patch and str(patch["group_name"] or "").strip():
                     update_payload["name"] = str(patch["group_name"]).strip()[:160]
                 core_store.update_group(group_id, update_payload)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not persist CoreGroupStore settings for %s", group_id, exc_info=True)
 
     if resolved_sid and session_store is not None:
@@ -446,7 +446,7 @@ def save_group_room_settings(
                 session_store.patch_session_metadata(resolved_sid, {"group_settings": updated.to_dict()})
             if "group_name" in patch and str(patch["group_name"] or "").strip() and callable(getattr(session_store, "rename_session", None)):
                 session_store.rename_session(resolved_sid, str(patch["group_name"]).strip()[:160])
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not mirror group_settings onto session %s", resolved_sid, exc_info=True)
 
     return updated
@@ -612,11 +612,9 @@ __all__ = [
     "AGENT_TOOL_PERMISSIONS",
     "BUILTIN_GROUP_PRESETS",
     "CONVERSATION_MODES",
-    "AgentRoomConfig",
-    "ConversationalDirective",
+    "SPEAKER_SELECTIONS",
     "GroupPresetsStore",
     "GroupRoomSettings",
-    "SPEAKER_SELECTIONS",
     "load_group_room_settings",
     "parse_conversational_directive",
     "save_group_room_settings",

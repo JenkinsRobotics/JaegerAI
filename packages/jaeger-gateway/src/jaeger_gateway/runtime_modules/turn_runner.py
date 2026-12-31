@@ -138,7 +138,7 @@ def execute_turn(
         ctx = ACTIVE_RUN_CONTEXT.get() or {}
         request_id = str(ctx.get("request_id") or "") or None
         mode = str(ctx.get("interaction_tier") or "") or None
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("turn telemetry span setup failed; running turn without span", exc_info=True)
         return _execute_turn_inner(rt, session_id, prompt, generation, hub, images)
     with agent_span("jaeger", session_id, request_id, mode) as current:
@@ -147,7 +147,7 @@ def execute_turn(
             if isinstance(result, Mapping):
                 mark(current, **{"jaeger.verdict": str(result.get("verdict") or ""),
                                  "jaeger.tool_calls": len(result.get("tool_calls") or ())})
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
         return result
 
@@ -298,7 +298,7 @@ def _execute_turn_inner(
             session_local_only = bool(
                 sess_meta.get("local_only") is True or sess_meta.get("privacy_scope") == "local_only"
             )
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Handled exception", exc_info=True)
         session_model_override = ""
         session_local_only = False

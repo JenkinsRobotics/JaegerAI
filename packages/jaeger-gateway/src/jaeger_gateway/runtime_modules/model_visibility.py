@@ -6,8 +6,9 @@ import json
 import logging
 import os
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -180,7 +181,7 @@ def sync_subscription_connections(
                 ),
                 preserve_suspension=True,
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not sync subscription bucket %s into ledger", target, exc_info=True)
 
 
@@ -189,11 +190,14 @@ def discover_google_ultra_models(state_dir: Path | None) -> list[dict[str, Any]]
     if state_dir is None:
         return []
     try:
-        from jaeger_models.google_ai_ultra import GOOGLE_AI_ULTRA_MODELS as GOOGLE_ULTRA_MODELS, google_ultra_auth_status
+        from jaeger_models.google_ai_ultra import (
+            GOOGLE_AI_ULTRA_MODELS as GOOGLE_ULTRA_MODELS,
+        )
+        from jaeger_models.google_ai_ultra import google_ultra_auth_status
 
         cred_path = Path(state_dir) / "credentials" / "google_ai_ultra.json"
         st = google_ultra_auth_status(cred_path=cred_path)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Google AI Ultra auth check skipped", exc_info=True)
         return []
     if not st.get("configured"):
@@ -244,7 +248,7 @@ def subscription_provider_rows(
             usage = manager.usage_summary()
             for adv in evaluate_subscription_pools(usage.get("connections") or [], usage.get("by_provider") or []):
                 advisories_by_bucket[str(adv["provider_id"])] = adv
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not compute subscription pool advisories", exc_info=True)
 
     specs: list[tuple[str, str, str, bool, bool]] = [
@@ -276,7 +280,7 @@ def subscription_provider_rows(
         pct = (usage.get("remaining_percent") if isinstance(usage, Mapping) else adv.get("remaining_percent")) if connected else None
         reset_ep = (usage.get("resets_at_epoch") if isinstance(usage, Mapping) else adv.get("resets_at")) if connected else None
         detail = (
-            f"Disconnected by user in Settings -> Providers"
+            "Disconnected by user in Settings -> Providers"
             if is_disc
             else (
                 f"{len(models_for_pid)} model(s) ready"

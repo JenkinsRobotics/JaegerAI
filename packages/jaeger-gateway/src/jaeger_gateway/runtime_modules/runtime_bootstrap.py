@@ -178,7 +178,7 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     )
     try:
         ensure_starter_skills(rt.state_dir / "skills")
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception", exc_info=True)
     rt.live_pages = LivePageStore(rt.state_dir)
     rt._runtime_source_root = runtime_source_root()
@@ -328,7 +328,7 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
     try:
         rt.store.prune_abandoned_sessions()
         rt.store.auto_archive_sessions()
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Session startup housekeeping skipped", exc_info=True)
     rt._drain_state = {
         "draining": False, "requested_by": "", "reason": "",

@@ -153,14 +153,14 @@ def list_slash_commands(
     if callable(skills_provider):
         try:
             raw_skills = list(skills_provider() or [])
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("skills_provider failed in list_slash_commands", exc_info=True)
     elif rt is not None:
         try:
             from .memory_wiki_service import discover_skills
 
             raw_skills = list(discover_skills(rt) or [])
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("discover_skills failed in list_slash_commands", exc_info=True)
     from jaeger_skills import is_skill_disabled
 
@@ -227,7 +227,7 @@ def _discover_skill_index(
             name = str(entry.get("name") or "").strip()
             if name and name.lower() not in index and not is_skill_disabled(name, disabled_ids=eff_disabled):
                 index[name.lower()] = dict(entry)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Skill index discovery skipped during inline slash parsing", exc_info=True)
     return index
 

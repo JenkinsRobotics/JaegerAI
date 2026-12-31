@@ -216,7 +216,7 @@ def _deliver_subagent_handoff(
             hub = getattr(rt, "hub", None)
             if hub is not None and callable(getattr(hub, "publish", None)):
                 hub.publish(origin_session, "text.delta", {"delta": f"\n\n---\n\n{handoff_text}"})
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Group handoff mirror skipped for %s", origin_session, exc_info=True)
 
 
@@ -279,7 +279,7 @@ def _resolve_card_dispatch_target(rt: Any, card_id: str, target_gid: str) -> tup
                         title = f"{title}\nNotes: {notes[:500]}"
                     rt.board.move_card(clean_cid, "in_progress")
                     return title, target_gid or f"card:{clean_cid}"
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Could not resolve board card %s for dispatch", clean_cid, exc_info=True)
     return "", target_gid
 
@@ -305,12 +305,12 @@ def _record_subagent_telemetry_and_dossier(
             result=res,
             elapsed_ms=elapsed_ms,
         )
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Could not record subagent turn telemetry", exc_info=True)
     if goal_id and summary:
         try:
             rt.dossiers.record_run(goal_id, summary=summary[:1200])
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not record subagent dossier run", exc_info=True)
 
 
@@ -478,7 +478,7 @@ def delegate_task(
                 rt, clean_role, "user", f"Delegated from Jaeger: {task_title}\n\n{clean_task[:1200]}",
                 meta={"source": "delegate_task", "agent_id": agent_id, "goal_id": goal_id, "read_only": bool(read_only)},
             )
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Could not log subagent spawn mirror", exc_info=True)
     rt.global_bus.publish(
         "subagent.spawned",
@@ -736,7 +736,7 @@ def delegate_status(
         rec = rt.subagents.get_agent(agent_id)
         if rec is not None:
             return {**rec, "inbox": inbox}
-        fut = rt.subagents._futures.get(agent_id)  # noqa: SLF001
+        fut = rt.subagents._futures.get(agent_id)
         if fut is None:
             raise KeyError(f"Unknown subagent id: {agent_id!r}")
         meta = dict(rt._subagent_meta.get(agent_id, {"agent_id": agent_id}))

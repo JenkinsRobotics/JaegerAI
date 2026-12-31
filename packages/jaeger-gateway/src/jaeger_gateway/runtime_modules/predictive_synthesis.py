@@ -25,11 +25,11 @@ def predictive_synthesis_context(rt: Any) -> dict[str, Any]:
     try:
         snap = rt.sysmon.snapshot_payload(fresh=False) if hasattr(rt, "sysmon") else {}
         pressure = str((snap.get("current") or {}).get("pressure_level") or "unknown")
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception", exc_info=True)
     try:
         unread_peers = rt.store.count_unread_agent_messages("jaeger")
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Handled exception", exc_info=True)
         unread_peers = 0
     return {

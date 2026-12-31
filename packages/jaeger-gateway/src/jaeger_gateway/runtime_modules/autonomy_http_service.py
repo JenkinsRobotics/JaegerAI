@@ -54,7 +54,7 @@ def build_decision_digest(rt: Any) -> dict[str, Any]:
             pending_approvals = list(rt.store.list_pending_approvals() or [])[:20]
         elif hasattr(rt.store, "list_approvals"):
             pending_approvals = list(rt.store.list_approvals(status="pending") or [])[:20]
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Handled exception", exc_info=True)
         pending_approvals = []
     needs_decision_cards: list[dict[str, Any]] = []
@@ -71,7 +71,7 @@ def build_decision_digest(rt: Any) -> dict[str, Any]:
                         "column": c.get("column"),
                         "notes": str(c.get("notes") or "")[:300],
                     })
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception", exc_info=True)
     try:
         for tb_item in rt.task_board.list_items(state="needs_person", limit=20):
@@ -82,7 +82,7 @@ def build_decision_digest(rt: Any) -> dict[str, Any]:
                 "column": "needs_person",
                 "notes": (tb_item.question or tb_item.brief or "")[:300],
             })
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception reading needs_person items", exc_info=True)
     autodream_st = rt.autodream.status()
     raw_proposals = autodream_st.get("pending_proposals")
@@ -99,7 +99,7 @@ def build_decision_digest(rt: Any) -> dict[str, Any]:
             for p in rt.task_board.list_plans(limit=30)
             if str(p.get("state") or "") == "suggested"
         ][:12]
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception", exc_info=True)
     paused_goals: list[dict[str, Any]] = []
     try:
@@ -113,7 +113,7 @@ def build_decision_digest(rt: Any) -> dict[str, Any]:
             }
             for g in rt.learning.list_goals(status="paused")
         ][:12]
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception", exc_info=True)
     return {
         "ok": True,
@@ -200,7 +200,7 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
                     d = rt.dossiers.load(cid, title=str(c.get("title") or ""), domain="work_board")
                     if d.runs_count > 0 or d.verified_facts or d.failed_approaches or d.next_action or d.artifacts:
                         dossiers[cid] = d.to_dict()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
         return {
             "ok": True,
@@ -294,7 +294,7 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
                 }
                 for m in rt.store.list_messages(AGENT_SESSION_ID, limit=30, latest=True)
             ]
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Handled exception", exc_info=True)
             agent_messages = []
         return {

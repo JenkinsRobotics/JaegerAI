@@ -79,7 +79,7 @@ def _routine_profile(rt: Any, folder: str, *, trigger_type: str = "") -> Sandbox
                 rp = str(proj.get("root_path") or "").strip()
                 if rp:
                     allowed_roots.append(Path(rp).expanduser().resolve(strict=True))
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not load project roots for routine profile", exc_info=True)
 
     raw_folder = Path(folder).expanduser()
@@ -95,7 +95,7 @@ def _routine_profile(rt: Any, folder: str, *, trigger_type: str = "") -> Sandbox
     if grants is not None and callable(getattr(grants, "get_settings", None)):
         try:
             owner_autonomy = bool(grants.get_settings().owner_autonomy)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not read authorized_grants in _routine_profile", exc_info=True)
     mode = getattr(rt, "_autonomy_mode", AutonomyMode.WORKSPACE_SANDBOX)
     allow_writes = owner_autonomy and (not is_external_webhook) and mode != AutonomyMode.ASK_ON_WRITE
@@ -173,7 +173,7 @@ def dispatch_routine_run(
                 elapsed_ms=elapsed_ms,
                 session_id=sid,
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
         ok = bool(res.get("ok", True)) and not res.get("error")
         rt.routines.record_outcome(routine.routine_id, "completed" if ok else "failed")
@@ -320,7 +320,7 @@ def dispatch_follow_up(rt: Any, item: FollowUpItem) -> dict[str, Any]:
                 elapsed_ms=elapsed_ms,
                 session_id=sid,
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
         content = str(res.get("content") or "").strip()
         if not content or is_silent_pass(content):
@@ -429,7 +429,7 @@ def trigger_routine_webhook(
     if status == "expired":
         try:
             rt.routines.set_enabled(routine.routine_id, False)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
         raise RoutineError("expired", f"Routine {routine_id} has expired.", status=409)
     if status == "disabled":

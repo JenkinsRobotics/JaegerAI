@@ -138,7 +138,7 @@ def warm_primary_model(rt: Any, *, keep_alive: str = "15m") -> dict[str, Any]:
         headers={"Content-Type": "application/json"},
     )
     try:
-        with urlopen(req, timeout=18.0) as resp:  # noqa: S310
+        with urlopen(req, timeout=18.0) as resp:
             _ = resp.read()
         return {
             "ok": True,

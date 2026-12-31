@@ -349,13 +349,13 @@ def _register_session_group_routes(app: web.Application, *, store: Any) -> None:
             return attr_store
         if hasattr(store, "_connect"):
             try:
-                with store._connect() as conn:  # noqa: SLF001
+                with store._connect() as conn:
                     row = conn.execute(
                         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'core_groups'"
                     ).fetchone()
                 if row is not None:
                     return CoreGroupStore(store)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Could not probe core_groups table on store", exc_info=True)
         return None
 
@@ -411,7 +411,7 @@ def _register_session_group_routes(app: web.Application, *, store: Any) -> None:
                         "session_id": str(meta.get("session_id") or existing_rec.get("session_id") or f"group:{gid}"),
                         "is_cross_gateway": any(m.get("kind") == "peer" for m in cg_members),
                     }
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Failed reading CoreGroupStore in /v1/sessions/groups", exc_info=True)
         groups = sorted(by_id.values(), key=lambda g: g["updated_at"], reverse=True)
         return web.json_response({"ok": True, "groups": groups})
@@ -634,7 +634,7 @@ def _register_footer_workspace_and_approval_routes(
             live_autonomy = str(live_exec.get("autonomy_mode") if isinstance(live_exec, dict) else live_exec or "").strip()
             if live_autonomy and not approval_mode_matches_autonomy(initial_mode, live_autonomy):
                 initial_mode = autonomy_to_approval_mode(live_autonomy)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not reconcile initial approval_mode against execution_mode_getter", exc_info=True)
     app[APPROVAL_MODE_KEY] = {"mode": initial_mode}
 
@@ -702,7 +702,7 @@ def _register_footer_workspace_and_approval_routes(
                 if autonomy_mode:
                     mode = autonomy_to_approval_mode(autonomy_mode)
                     app[APPROVAL_MODE_KEY]["mode"] = mode
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Could not read live execution mode in GET /v1/approvals/mode", exc_info=True)
         if not mode:
             mode = str(app[APPROVAL_MODE_KEY].get("mode") or load_persisted_approval_mode(state_dir))

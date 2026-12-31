@@ -614,7 +614,7 @@ def cookbook_info(
     if isinstance(base, OllamaModel):
         try:
             installed = [str(m.get("id") or "") for m in base.list_models() if m.get("id")]
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Handled exception", exc_info=True)
             installed = []
     return recommend_models(
@@ -669,7 +669,7 @@ def installed_model_entries(rt: Any) -> list[dict[str, Any]]:
     if isinstance(base, OllamaModel):
         try:
             return list(base.list_models())
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
             return []
     mid = str(getattr(base, "model_id", base.name))

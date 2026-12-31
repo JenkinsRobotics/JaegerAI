@@ -67,13 +67,13 @@ def _cloud_first_fallback_ids(rt: Any, primary_id: str, cfg: Any, *, local_ids: 
     if manager is not None:
         try:
             allow_sub_failover = bool(manager.get_policy().get("allow_subscription_failover", True))
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Handled exception", exc_info=True)
             allow_sub_failover = True
     if allow_sub_failover:
         try:
             buckets = list(subscription_bucket_fallbacks(primary_id))
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not discover subscription fallback buckets", exc_info=True)
         xai = getattr(rt, "xai_access", None)
         if xai is not None and not primary_id.startswith(("xai-oauth:", "grok:")):
@@ -82,7 +82,7 @@ def _cloud_first_fallback_ids(rt: Any, primary_id: str, cfg: Any, *, local_ids: 
                     xai_models = xai.list_models()
                     if xai_models:
                         buckets.insert(0, str(xai_models[0]["id"]))
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Could not read xAI models for fallback", exc_info=True)
     return cloud_first_fallback_ids(
         primary_id,
@@ -147,7 +147,7 @@ def resolve_model_reasoning_effort(
             norm_cfg = normalize_reasoning_effort(getattr(cfg, "reasoning_effort", None), default=None)
             if norm_cfg is not None:
                 return norm_cfg
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not read fallback reasoning_effort from routing store", exc_info=True)
     return "medium"
 
@@ -467,7 +467,7 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
         if manager is not None:
             try:
                 allow_sub_failover = bool(manager.get_policy().get("allow_subscription_failover", True))
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logging.getLogger(__name__).debug("Could not read subscription failover policy; defaulting on", exc_info=True)
         if allow_sub_failover:
             fb_ids = subscription_bucket_fallbacks(primary_id)

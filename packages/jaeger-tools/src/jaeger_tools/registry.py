@@ -208,7 +208,7 @@ def _communicate_with_liveness(
                 last_hb = now
                 try:
                     heartbeat(f"tool_running:{name}")
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.debug("Tool liveness heartbeat callback failed", exc_info=True)
             rem = deadline - now
             with suppress(subprocess.TimeoutExpired):

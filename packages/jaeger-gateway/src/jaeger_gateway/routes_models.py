@@ -340,7 +340,7 @@ def register_models_routes(
             return web.json_response(await asyncio.to_thread(model_puller, body))
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
 

@@ -17,18 +17,18 @@ def test_turn_budget_profile_supports_antigravity_grade_multistep_sessions(tmp_p
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
     try:
         rt.routing.update(reasoning_effort="medium")
-        med = rt._turn_budget_profile()  # noqa: SLF001
+        med = rt._turn_budget_profile()
         assert med["max_tool_calls"] >= 120
         assert med["max_steps"] >= 64
         assert med["extra_slices"] >= 3
 
         rt.routing.update(reasoning_effort="high")
-        high = rt._turn_budget_profile()  # noqa: SLF001
+        high = rt._turn_budget_profile()
         assert high["max_tool_calls"] >= 180
         assert high["max_steps"] >= 80
 
         monkeypatch.setenv("JAEGER_MAX_TOOL_CALLS", "300")
-        assert rt._turn_budget_profile()["max_tool_calls"] == 300  # noqa: SLF001
+        assert rt._turn_budget_profile()["max_tool_calls"] == 300
     finally:
         rt.close()
 

@@ -44,7 +44,7 @@ def append_agent_session(
             },
         )
         return msg_id
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception", exc_info=True)
         return None
 
@@ -106,7 +106,7 @@ def ensure_bot_dm_session_for_store(store: Any, bot_id: str, *, bot_roster: Any 
                 session_id=sid,
                 metadata=meta_out,
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             if store.get_session(sid) is None:
                 raise
     return sid
@@ -157,10 +157,10 @@ def append_bot_dm_message(
         rt.global_bus.publish("bot.dm", dm_payload)
         try:
             rt.hub.publish(sid, "bot.dm", dm_payload)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
         return msg_id
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("append_bot_dm_message failed for bot=%s: %s", bot_id, exc, exc_info=True)
         return None
 

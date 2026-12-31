@@ -285,7 +285,7 @@ class ChannelAgentRepository:
             item = dict(r)
             try:
                 item["metadata"] = json.loads(item.pop("metadata_json", "{}") or "{}")
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Handled exception", exc_info=True)
                 item["metadata"] = {}
             out.append(item)
@@ -364,7 +364,7 @@ class ChannelAgentRepository:
             }
             try:
                 updated["metadata"] = json.loads(updated.pop("metadata_json", "{}") or "{}")
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Handled exception", exc_info=True)
                 updated["metadata"] = {}
             return updated

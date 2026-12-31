@@ -64,7 +64,7 @@ def _roots(
                 rp = str(proj.get("root_path") or "").strip()
                 if rp:
                     roots.append(Path(rp).expanduser())
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not load ProjectsRepository roots for workspace routes", exc_info=True)
         if callable(getattr(store, "list_sessions", None)):
             try:
@@ -72,7 +72,7 @@ def _roots(
                     sw = str(sess.get("workspace") or "").strip()
                     if sw:
                         roots.append(Path(sw).expanduser())
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Could not load session workspace roots for workspace routes", exc_info=True)
     home = Path.home().resolve()
     return tuple(

@@ -752,7 +752,7 @@ class TaskBoard(TaskBoardPlansMixin, TaskBoardActivityMixin, TaskBoardReviewsMix
         return updated
 
 
-from .task_board_dispatch import (  # noqa: E402
+from .task_board_dispatch import (
     CheckBackItem,
     CheckBackStore,
     TaskBoardDispatcher,

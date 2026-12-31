@@ -212,7 +212,7 @@ def _probe_http(
 ) -> tuple[bool, dict[str, Any] | None]:
     req = urllib.request.Request(url, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             status = int(resp.status)
             body = resp.read().decode("utf-8", "replace")
             payload: dict[str, Any] | None = None
@@ -383,7 +383,7 @@ def _spawn_detached_gateway() -> int:
     env.setdefault("JAEGER_WORKSPACE", str(default_user_ws))
 
     with log_path.open("ab") as log_handle:
-        proc = subprocess.Popen(  # noqa: S603
+        proc = subprocess.Popen(
             cmd,
             cwd=str(REPO_ROOT),
             env=env,

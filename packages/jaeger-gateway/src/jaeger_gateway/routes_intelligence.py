@@ -136,7 +136,7 @@ def register_intelligence_routes(
         if body == {"provider_id": "grok", "action": "sign_in"}:
             try:
                 info = await xai.begin_device_login()
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("xAI OAuth sign-in start failed: %s", exc, exc_info=True)
                 return web.json_response({"ok": False, "error": str(exc)}, status=502)
             return web.json_response({"ok": True, **info}, headers={"Cache-Control": "no-store"})

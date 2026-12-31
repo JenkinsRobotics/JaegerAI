@@ -77,7 +77,7 @@ def _restore_caller_local_lease(rt: Any, paused: dict[str, Any] | None) -> None:
             estimated_gb=float(paused.get("estimated_gb") or 10.0),
             backend=str(paused.get("backend") or "") or None,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("Failed to restore paused heavy-model lease %s: %s", paused.get("model_id"), exc, exc_info=True)
 
 
@@ -115,7 +115,7 @@ def _settle_bot_exchange(
         )
         handle_peer_exchange_settled(rt, settled=settled)
         return settled
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("Failed to settle bot exchange %s: %s", eid, exc, exc_info=True)
         return None
 
@@ -276,7 +276,7 @@ def send_async_bot_message(
             ctok = ACTIVE_CHAIN_ID.set(effective_chain_id)
             try:
                 res = team.execute_acp_bot_turn(rt, target_bot, sid, prompt, generation=1, hub=rt.hub)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.warning("ACP bot exchange %s failed: %s", eid, exc, exc_info=True)
                 res = {"ok": False, "verdict": "error", "error": str(exc), "content": ""}
             finally:

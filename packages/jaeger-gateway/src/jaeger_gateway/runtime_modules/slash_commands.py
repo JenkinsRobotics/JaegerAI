@@ -30,7 +30,7 @@ def _format_help() -> str:
 def _routing_attr(rt: Any, attr: str, default: str = "") -> str:
     try:
         return str(getattr(rt.routing.load(), attr, "") or default)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Unable to read routing attribute %s", attr, exc_info=True)
         return default
 
@@ -41,7 +41,7 @@ def _handle_status(*, rt: Any = None, store: Any = None, session_id: str = MAIN_
     if active_store is not None and hasattr(active_store, "list_sessions"):
         try:
             sessions_count = len(active_store.list_sessions(limit=100))
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Unable to count sessions for /status", exc_info=True)
             sessions_count = 0
     if rt is None:
@@ -58,7 +58,7 @@ def _handle_status(*, rt: Any = None, store: Any = None, session_id: str = MAIN_
         gov = getattr(rt, "governor", None)
         if gov is not None:
             estop = bool(gov.snapshot().get("estop_active", False))
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Unable to read governor snapshot for /status", exc_info=True)
     info = {
         "pid": os.getpid(), "uptime_s": uptime_s, "session_id": session_id,
@@ -85,7 +85,7 @@ def _handle_model(arg: str, *, rt: Any = None, models_provider: Callable[[], dic
             res = select_model(rt, target)
             active = str(res.get("active") or target)
             return f"Switched active model to `{active}`.", {"model": res, "active": active}
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Slash /model switch failed for %s", target, exc_info=True)
             return f"Could not switch model to `{target}`: {exc}", {"switched": False, "error": str(exc)}
     mdl = getattr(rt, "model", None) if rt is not None else None
@@ -97,7 +97,7 @@ def _handle_model(arg: str, *, rt: Any = None, models_provider: Callable[[], dic
             info = models_provider() or {}
             active = active or str(info.get("active") or "")
             available_ids = [str(m["id"]) for m in (info.get("models") or []) if isinstance(m, Mapping) and m.get("id")][:12]
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("models_provider failed during /model", exc_info=True)
     lines = [f"**Active model:** `{active or 'unconfigured'}`"]
     if fallback:
@@ -123,7 +123,7 @@ def _handle_effort(arg: str, *, rt: Any = None, state: Any = None) -> tuple[str,
         try:
             res = update_routing(rt, {"reasoning_effort": requested})
             return f"Updated reasoning effort to `{requested}`.", {"reasoning_effort": requested, "routing": res}
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Slash /effort update failed for %s", requested, exc_info=True)
             return f"Could not update reasoning effort: {exc}", {"ok": False, "error": str(exc)}
     if state is not None and hasattr(state, "update_section"):
@@ -182,13 +182,13 @@ def _handle_memory(arg: str, *, rt: Any = None) -> tuple[str, dict[str, Any]]:
         raw = res.get("facts") if isinstance(res, Mapping) else res
         if isinstance(raw, list):
             facts = [dict(f) for f in raw if isinstance(f, Mapping)]
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("list_memory_facts failed during /memory; falling back to rt.memory", exc_info=True)
         mem = getattr(rt, "memory", None)
         if mem is not None and hasattr(mem, "list_facts"):
             try:
                 facts = [dict(f) if isinstance(f, Mapping) else {"value": str(f)} for f in mem.list_facts(limit=25)]
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Fallback rt.memory.list_facts failed during /memory", exc_info=True)
                 facts = []
     if query:
@@ -226,7 +226,7 @@ def _handle_skills(arg: str, *, rt: Any = None, session_id: str | None = None) -
                 s for s in skills
                 if not is_skill_disabled(str(s.get("name") or s.get("id") or ""), disabled_ids=disabled)
             ]
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("discover_skills failed during /skills", exc_info=True)
             skills = []
     if query:
@@ -255,14 +255,14 @@ def _handle_tools(
     if callable(tools_provider):
         try:
             raw_tools = tools_provider()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("tools_provider failed during /tools", exc_info=True)
     elif rt is not None and getattr(rt, "tools", None) is not None and hasattr(rt.tools, "list_tools"):
         try:
             raw_tools = list(rt.tools.list_tools(limit=sys.maxsize))
         except TypeError:
             raw_tools = list(rt.tools.list_tools())
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("rt.tools.list_tools failed during /tools", exc_info=True)
     tool_list = (
         raw_tools.get("tools")
@@ -285,7 +285,7 @@ def _handle_mcp(*, rt: Any = None, state: Any = None) -> tuple[str, dict[str, An
     if rt is not None and getattr(rt, "mcp", None) is not None and hasattr(rt.mcp, "list_servers_health"):
         try:
             servers = [dict(s) for s in (rt.mcp.list_servers_health() or []) if isinstance(s, Mapping)]
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("list_servers_health failed during /mcp", exc_info=True)
             servers = []
     elif state is not None and hasattr(state, "get_section"):
@@ -311,12 +311,12 @@ def _handle_cron(*, rt: Any = None, store: Any = None) -> tuple[str, dict[str, A
             snap = list_scheduled_jobs(rt)
             jobs = list(snap.get("jobs") or [])
             routines = list(snap.get("active_routines") or [])
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("list_scheduled_jobs failed during /cron", exc_info=True)
     elif store is not None and hasattr(store, "list_scheduled_jobs"):
         try:
             jobs = list(store.list_scheduled_jobs() or [])
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("store.list_scheduled_jobs failed during /cron", exc_info=True)
             jobs = []
     if not jobs and not routines:

@@ -195,7 +195,7 @@ def _resolve_live_dispatch_session(rt: Any, requested_sid: str | None) -> str:
                 md = row.get("metadata") if isinstance(row.get("metadata"), Mapping) else {}
                 if row.get("status") == "archived" or md.get("archived"):
                     return dispatch_sid
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not inspect session %s for live delivery", sid, exc_info=True)
     return sid
 
@@ -217,7 +217,7 @@ def _deliver_check_back_result(rt: Any, rec: Any, asg: Mapping[str, Any], full_c
         if callable(fn):
             try:
                 fn(*args, **({"metadata": meta} if fn.__name__ == "append_message" else {}))
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Check-back delivery step failed for %s", target_sid, exc_info=True)
     if getattr(rt, "reactive_wake", None) is not None:
         line = f"- **@{rec.assignee} ({st}, {ok_tools} successful tool calls; outcome unverified)** on *{rec.title[:90]}*: {body[:360]}"
@@ -348,7 +348,7 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
             )
             if transcript:
                 extra = f"\n[Recent 1-on-1 DM Context]:\n{transcript}\n" + extra
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
     elif rec.requester and rec.requester != "chief":
         try:
@@ -363,7 +363,7 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
             )
             if transcript:
                 extra = f"\n[Requester Thread Context]:\n{transcript}\n" + extra
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
     if rec.outcome == "continue" and rec.result:
         extra += f"\n[Continuing in place — previous progress]: {rec.result[:2000]}\n"
@@ -457,7 +457,7 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
                 launch_dispatch_ready(rt, rec.assignee, rec.requester)
             elif not rec.parent_id and rec.requester == "chief" and rec.reply == "resume":
                 _maybe_wake_chief_parent(rt, rec)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
 
     def register_worker(agent_id: str) -> None:
@@ -629,7 +629,7 @@ def coordinate_bots_initiated_by(requester: str) -> str:
         from ..coordinator import ACTIVE_RUN_CONTEXT
 
         ctx = ACTIVE_RUN_CONTEXT.get() or {}
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception", exc_info=True)
         return ""
     if ctx.get("reactive_wake") is True:

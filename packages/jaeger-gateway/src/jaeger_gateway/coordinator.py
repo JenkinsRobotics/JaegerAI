@@ -167,7 +167,7 @@ class RunCoordinator:
             gen = self._active_generations.get(session_id, 0)
         try:
             self._hub.publish(session_id, "queue.updated", snap, generation=gen)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
 
     def steer(self, session_id: str, prompt: str, *, existing_only: bool = False, expected_generation: int | None = None) -> dict[str, Any]:
@@ -223,7 +223,7 @@ class RunCoordinator:
                 },
                 generation=active_gen,
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
         return {
             "ok": True,
@@ -765,7 +765,7 @@ class RunCoordinator:
                     **({"verdict": review["verdict"]} if review else {}),
                     "queue_remaining": len(next_q), "queue": next_q,
                 }, generation=gen)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Suppressed exception", exc_info=True)
             if not item.future.done():
                 item.future.set_result(review) if review else item.future.set_exception(exc)

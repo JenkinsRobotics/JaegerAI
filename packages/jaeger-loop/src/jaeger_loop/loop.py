@@ -239,7 +239,7 @@ class AgentLoop:
                     elig = status_filter.tool_eligibility(clean)
                     if not elig.eligible:
                         continue
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.debug("Status filter check failed during promotion of %s", clean, exc_info=True)
             self._active_tool_order.append(clean)
             self._active_tool_set.add(clean)
@@ -262,7 +262,7 @@ class AgentLoop:
             window = int(getattr(profile, "context_window", 0) or 0)
             if window > 0:
                 return window
-        except Exception:  # noqa: BLE001 - profile lookup must never break the loop
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
         env_window = os.environ.get("JAEGER_CTX_WINDOW", "").strip()
         if env_window:
@@ -493,7 +493,7 @@ class AgentLoop:
         if self._reliability is not None and hasattr(self._reliability, "resolve_tool_alias"):
             try:
                 return str(self._reliability.resolve_tool_alias(tool_name))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 logger.debug("_resolve_tool_name: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 return tool_name
         return tool_name
@@ -537,7 +537,7 @@ class AgentLoop:
                 # Records the tool name and ok/error type only, never arguments or results.
                 try:
                     from jaeger_events import mark, tool_span
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     logger.debug("_invoke_tool: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     return chain(tool_name, args)
                 with tool_span(tool_name) as current:

@@ -32,7 +32,7 @@ async def handle_channel_inbound(
     if pairing is not None:
         try:
             auth_check = await asyncio.to_thread(pairing.check_inbound, channel, sender)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("Inbound channel message rejected by pairing check (%s/%s): %s", channel, sender, exc, exc_info=True)
             return
         if not auth_check.get("authorized"):
@@ -100,7 +100,7 @@ def register_configured_channels(rt: Any) -> None:
         token = os.environ.get("JAEGER_CHANNEL_WEBHOOK_TOKEN") or (str(wh_cfg.get("token") or "").strip() or None)
         try:
             rt.channels.register_adapter("webhook", build_webhook_adapter(url, token))
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
 
     try:
@@ -126,7 +126,7 @@ def register_configured_channels(rt: Any) -> None:
                     api_base=api_base,
                 )
                 rt.channel_ingress.register_poller("telegram", poller)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
 
     dc_cfg = cfg.get("discord") if isinstance(cfg.get("discord"), Mapping) else {}
@@ -156,7 +156,7 @@ def register_configured_channels(rt: Any) -> None:
                         skip_initial_backlog=True,
                     ),
                 )
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
 
     sl_cfg = cfg.get("slack") if isinstance(cfg.get("slack"), Mapping) else {}
@@ -184,7 +184,7 @@ def register_configured_channels(rt: Any) -> None:
                         skip_initial_backlog=True,
                     ),
                 )
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
 
     im_cfg = cfg.get("imessage") if isinstance(cfg.get("imessage"), Mapping) else {}
@@ -214,17 +214,17 @@ def register_configured_channels(rt: Any) -> None:
                         skip_initial_backlog=True,
                     ),
                 )
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
 
 
 def active_run_sessions(rt: Any) -> list[str]:
     active: list[str] = []
     try:
-        for sid in list(rt.coordinator._active_requests.keys()):  # noqa: SLF001
+        for sid in list(rt.coordinator._active_requests.keys()):
             if rt.coordinator.queue_state(sid).get("active"):
                 active.append(str(sid))
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception", exc_info=True)
     return active
 
@@ -242,7 +242,7 @@ def agent_bus_prompt_notice(rt: Any) -> str:
         )
     try:
         unread = rt.store.count_unread_agent_messages("jaeger")
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("count_unread_agent_messages failed", exc_info=True)
         unread = 0
     if unread > 0:

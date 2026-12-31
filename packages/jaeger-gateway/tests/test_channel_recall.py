@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 import uuid
+from types import SimpleNamespace
 
 import pytest
-
 from jaeger_gateway.channel_recall import recall
 from jaeger_gateway.client_controls import ClientControls, ClientToolGate
 from jaeger_gateway.core_groups_store import CoreGroupStore
@@ -33,7 +32,7 @@ def room(tmp_path):
             metadata={"source": "nexus_sessions_groups", "session_id": sid},
         )
 
-        def send(text, **meta):
+        def send(text, *, gid=gid, sid=sid, **meta):
             groups.append_message(gid, sender_id="owner", content=text, metadata={"session_id": sid, **meta})
 
         send("before")

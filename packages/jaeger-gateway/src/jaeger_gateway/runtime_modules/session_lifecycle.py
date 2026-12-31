@@ -72,7 +72,7 @@ def session_diff(rt: Any, session_id: str, checkpoint_id: str | None = None) -> 
         target_cp = checkpoint_id or (cps[0].checkpoint_id if cps else None)
         if target_cp:
             shadow_diff = rt.shadow_checkpoints.diff(ws, target_cp)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Unable to persist compaction handoff metadata for %s", session_id, exc_info=True)
     return {
         "ok": True,
@@ -106,7 +106,7 @@ def session_rewind(
     trimmed = 0
     if message_id is not None:
         cutoff = int(message_id)
-        with rt.store._lock, rt.store._connect() as conn:  # noqa: SLF001
+        with rt.store._lock, rt.store._connect() as conn:
             cur = conn.execute(
                 "DELETE FROM messages WHERE session_id = ? AND id > ?",
                 (session_id, cutoff),
@@ -339,7 +339,7 @@ def session_compress(
     try:
         prof = active_model.profile() if hasattr(active_model, "profile") else None
         ctx_win = max(8192, int(getattr(prof, "context_window", 0) or 32_768))
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Handled exception", exc_info=True)
         ctx_win = 32_768
     guard = ContextGuard(ContextBudget(ctx_window=ctx_win, reserve_for_completion=1024, safety_margin=256), summarizer=_llm_sum)
@@ -350,7 +350,7 @@ def session_compress(
         summary_text = _llm_sum(transcript_slice)
         if _is_meta_compaction_stub(summary_text):
             summary_text = _llm_sum(transcript_slice, strict_retry=True)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Handled exception", exc_info=True)
         summary_text = ""
     if _is_meta_compaction_stub(summary_text):
@@ -406,7 +406,7 @@ def session_compress(
         elif hasattr(rt.store, "_connect"):
             import json as _json
 
-            with rt.store._lock, rt.store._connect() as conn:  # noqa: SLF001
+            with rt.store._lock, rt.store._connect() as conn:
                 row = conn.execute("SELECT metadata_json FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
                 cur_meta = _json.loads(row["metadata_json"] or "{}") if row is not None else {}
                 cur_meta.update(
@@ -420,7 +420,7 @@ def session_compress(
                     "UPDATE sessions SET metadata_json = ? WHERE session_id = ?",
                     (_json.dumps(cur_meta), session_id),
                 )
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Unable to persist compaction handoff metadata for %s", session_id, exc_info=True)
 
     after_tokens = guard.estimate_messages_tokens(
