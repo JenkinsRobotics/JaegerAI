@@ -222,6 +222,10 @@
     display: block;
   }
 
+  .jg-avatar-slate-stage > .face > .face-name {
+    display: none;
+  }
+
   .jg-avatar-procedural {
     position: relative;
     display: flex;
@@ -796,40 +800,39 @@
     }
   }
 
-  @media (max-width: 480px) {
+  @media (max-width: 599px), (max-height: 499px) and (max-width: 960px) {
     .jg-avatar-slate-top {
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       gap: 8px;
     }
 
     .jg-avatar-switcher-pill {
       flex: 1 1 auto;
-      min-width: 112px;
-      max-width: calc(100% - 140px);
+      min-width: 0;
+      max-width: none;
       padding: 6px 12px;
       overflow: hidden;
     }
 
-    .jg-avatar-mode-label {
+    .jg-avatar-switcher-role {
       display: none;
     }
 
-    .jg-avatar-mode-btn {
-      padding: 0;
-      width: 40px;
-      height: 40px;
+    .jg-avatar-slate-top-actions {
+      flex: 0 1 auto;
+      max-width: 50%;
+      min-width: 0;
+    }
+
+    .jg-avatar-slate-top-actions .jg-avatar-mode-btn {
+      display: none;
     }
 
     .jg-avatar-slate-status {
-      flex: 1 0 100%;
-      justify-content: center;
-      padding: 6px 12px;
-    }
-  }
-
-  @media (max-width: 420px) {
-    .jg-avatar-switcher-role {
-      display: none;
+      max-width: 100%;
+      min-width: 0;
+      overflow: hidden;
+      padding: 6px 10px;
     }
   }
 

@@ -471,17 +471,21 @@ export function ChatRoster({
               >
                 All
               </button>
-              {roster.projects.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  className={'jg-roster-chip' + (projectFilter === p ? ' jg-roster-chip--active' : '')}
-                  aria-pressed={projectFilter === p}
-                  onClick={() => setProjectFilter(projectFilter === p ? null : p)}
-                >
-                  {p}
-                </button>
-              ))}
+              {roster.projects.map((p) => {
+                const shortLabel = p.replace(/\/+$/, '').split('/').pop() || p;
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    className={'jg-roster-chip' + (projectFilter === p ? ' jg-roster-chip--active' : '')}
+                    aria-pressed={projectFilter === p}
+                    title={p}
+                    onClick={() => setProjectFilter(projectFilter === p ? null : p)}
+                  >
+                    {shortLabel}
+                  </button>
+                );
+              })}
             </div>
           ) : null}
           {attentionOpen ? (
@@ -520,7 +524,7 @@ export function ChatRoster({
             {onNewGroup ? (
               <button
                 type="button"
-                className="jg-roster-icon-btn"
+                className="jg-roster-icon-btn jg-roster-group-add"
                 aria-label="New group chat"
                 title="New group chat"
                 onClick={onNewGroup}
@@ -589,7 +593,7 @@ export function ChatRoster({
                 <RosterRow
                   key={'arch:' + t.sessionId}
                   title={t.title}
-                  subtitle="Archived"
+                  subtitle=""
                   status="idle"
                   statusLabel="Archived"
                   selected={t.sessionId === selectedId}
@@ -611,7 +615,7 @@ export function ChatRoster({
                 <RosterRow
                   key={'ended:' + t.sessionId}
                   title={t.title}
-                  subtitle={t.lifecycle === 'retired' ? 'Retired' : 'Ended'}
+                  subtitle=""
                   status="idle"
                   statusLabel={t.lifecycle === 'retired' ? 'Retired' : 'Ended'}
                   selected={t.sessionId === selectedId}

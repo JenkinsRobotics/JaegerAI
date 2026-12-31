@@ -236,6 +236,7 @@ def list_specialist_agents(rt: Any) -> dict[str, Any]:
     return {
         "ok": True,
         "agents": agents,
+        "templates": [a.to_dict() for a in BUILTIN_SPECIALIST_AGENTS],
         "office_team": business.list_team(include_disabled=True) if business is not None else [],
     }
 

@@ -297,6 +297,21 @@ export function AvatarSlate({
     await setSIProactivity(next);
   }, [proactivity]);
 
+  useEffect(() => {
+    const onCoverAction = (e: Event) => {
+      const action = (e as CustomEvent<{ action?: string }>).detail?.action;
+      if (action === 'home-proactivity') {
+        void handleCycleProactivity();
+      } else if (action === 'home-droid') {
+        setDroidMode((prev) => !prev);
+      } else if (action === 'home-profiles') {
+        setProfilesOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('jaeger:cover-rail-action', onCoverAction);
+    return () => window.removeEventListener('jaeger:cover-rail-action', onCoverAction);
+  }, [handleCycleProactivity]);
+
   const liveWork = useLiveWorkFeed();
   const runningRuns = useMemo(
     () => (liveWork.snapshot?.runs ?? []).filter((r) => r.status === 'running' || r.status === 'queued'),
@@ -624,7 +639,7 @@ export function AvatarSlate({
 
         {renderMode === 'procedural' && !droidMode ? (
           <p className="jg-avatar-vrm-hint">
-            SI Presence · Routed via Ares · Choose a 2D character, Droid Face, or 3D VRM
+            SI Presence · Routed via Ares
           </p>
         ) : null}
       </footer>

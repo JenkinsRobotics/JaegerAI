@@ -19,6 +19,7 @@ import {
   ScrollText,
   Search,
   Settings,
+  SlidersHorizontal,
   SquarePen,
   User,
   Users,
@@ -485,6 +486,57 @@ export function AppShell({
                   <MoreHorizontal size={16} strokeWidth={2} />
                 </button>
               </div>
+            </div>
+            <button
+              type="button"
+              className="jg-cover-circle"
+              aria-label="Open menu"
+              title="Open menu"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen((d) => !d)}
+            >
+              <Menu size={17} strokeWidth={1.8} />
+            </button>
+          </>
+        ) : current === 'home' ? (
+          <>
+            <div className="jg-cover-rail-stack">
+              <button
+                type="button"
+                className="jg-cover-circle"
+                aria-label="Back to Chat"
+                title="Back to Chat"
+                onClick={() => select('chat')}
+              >
+                <ChevronLeft size={17} strokeWidth={1.8} />
+              </button>
+              <button
+                type="button"
+                className="jg-cover-circle"
+                aria-label="Cycle SI Proactivity"
+                title="SI Proactivity"
+                onClick={() => dispatchCoverAction('home-proactivity')}
+              >
+                <Bell size={17} strokeWidth={1.8} />
+              </button>
+              <button
+                type="button"
+                className="jg-cover-circle"
+                aria-label="Toggle Droid Face"
+                title="Toggle Droid Face"
+                onClick={() => dispatchCoverAction('home-droid')}
+              >
+                <Bot size={17} strokeWidth={1.8} />
+              </button>
+              <button
+                type="button"
+                className="jg-cover-circle"
+                aria-label="Personalities and Faces"
+                title="Personalities & Faces"
+                onClick={() => dispatchCoverAction('home-profiles')}
+              >
+                <SlidersHorizontal size={17} strokeWidth={1.8} />
+              </button>
             </div>
             <button
               type="button"

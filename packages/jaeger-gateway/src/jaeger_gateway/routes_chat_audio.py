@@ -15,7 +15,7 @@ from jaeger_realtime.presence import SelfSpeechFilter, is_hallucination
 from .auth import GatewayAuthPolicy
 from .compat.hermes.phone_ws_rpc_dispatch import PHONE_REQUIRE_AUTH_KEY
 from .routes_avatar_loop import register_avatar_loop_routes
-from .routes_helpers import ACTOR_KEY, SCOPES_KEY, optional_json_body
+from .routes_helpers import ACTOR_KEY, SCOPES_KEY, is_authenticated_owner_session, optional_json_body
 from .routes_perception_controls import capture_enabled
 from .routes_voice_session import register_voice_session_routes
 from .voice_bridge import ensure_voice_bridge_registry
@@ -65,6 +65,8 @@ def register_chat_audio_routes(
     )
 
     async def _auth(request: web.Request) -> web.Response | None:
+        if is_authenticated_owner_session(request):
+            return None
         dec = policy.verify_http(request.headers, remote_addr=request.remote or "")
         if dec.allowed:
             request[ACTOR_KEY] = dec.actor

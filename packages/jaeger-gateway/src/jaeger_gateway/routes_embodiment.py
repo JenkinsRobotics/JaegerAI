@@ -371,7 +371,7 @@ def register_embodiment_routes(
             if not audio:
                 return web.json_response({"error": "No voice audio received."}, status=400)
             try:
-                speaker_gate = dictation or request.query.get("speaker_gate", "1") != "0"
+                speaker_gate = False if dictation else (request.query.get("speaker_gate", "1") != "0")
                 result = await asyncio.to_thread(
                     transcribe_clip_fn, bytes(audio), enroll=not dictation and request.query.get("enroll") == "1", require_speaker_gate=speaker_gate,
                 )

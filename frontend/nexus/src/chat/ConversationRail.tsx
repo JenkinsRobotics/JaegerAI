@@ -290,7 +290,7 @@ export function ConversationRail({
       ) : null}
 
       <div className="nx-chat-rail-list nx-rail-list" aria-label="Conversation list">
-        <div className="jg-roster-chips" role="group" aria-label="Create conversation">
+        <div className="jg-roster-chips jg-rail-create-bar" role="group" aria-label="Create conversation">
           <NewChat disabled={busy} onNew={onNew} />
           {onStart ? (
             <button

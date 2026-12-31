@@ -113,6 +113,9 @@ export function useHomeLiveVoice(opts: {
       return;
     }
 
+    // Unlock Web Audio synchronously inside the user tap gesture so iOS WKWebView never mutes TTS playback
+    getSharedSpeaker().unlock();
+
     const ctl = new AbortController();
     ctlRef.current = ctl;
     const { signal } = ctl;
@@ -142,6 +145,12 @@ export function useHomeLiveVoice(opts: {
 
       const rec = await voiceSessionStore.openDoor('composer', targetSid ?? undefined);
       if (rec?.session_id) activeSessionRef.current = rec.session_id;
+      if (signal.aborted) return;
+
+      // Subscribe the gateway WebSocket to the active session so Ares's streaming deltas reach TTS
+      if (activeSessionRef.current) {
+        await gateway.openSession(activeSessionRef.current).catch(() => undefined);
+      }
       if (signal.aborted) return;
 
       const speaker = getSharedSpeaker();

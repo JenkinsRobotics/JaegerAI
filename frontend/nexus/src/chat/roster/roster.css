@@ -216,28 +216,42 @@
 
 .jg-roster-chips {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 6px;
   padding: 2px 8px 4px;
   min-width: 0;
+}
+
+.jg-roster-chips::-webkit-scrollbar {
+  display: none;
 }
 
 .jg-roster-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex: 0 0 auto;
   border: 1px solid var(--jg-border-default, var(--jg-border));
   border-radius: var(--jg-radius-pill, 999px);
   background: var(--jg-surface, var(--jg-bg));
   color: var(--jg-text-secondary, var(--jg-text-2));
   font-size: 11px;
   font-weight: 500;
-  padding: 2px 8px;
+  padding: 3px 10px;
   cursor: pointer;
-  max-width: 100%;
+  max-width: 148px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (max-width: 599px), (max-height: 499px) and (max-width: 960px) {
+  .jg-rail-create-bar,
+  .jg-roster-group-add {
+    display: none;
+  }
 }
 
 .jg-roster-chip--active {

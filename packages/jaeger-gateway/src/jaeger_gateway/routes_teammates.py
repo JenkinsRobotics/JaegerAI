@@ -140,6 +140,7 @@ def register_teammate_routes(
                 store=store,
                 roster=active_roster,
                 include_runners=include_runners,
+                configured_only=not include_retired,
             )
             seen: set[str] = set()
             out: list[dict[str, Any]] = []

@@ -94,6 +94,16 @@ export function voice() {
       };
       return smoothVowels;
     },
+    unlock() {
+      if (!ctx) {
+        ctx = new AudioContext();
+        meter = ctx.createAnalyser();
+        meter.fftSize = 1024;
+        meter.smoothingTimeConstant = 0.45;
+        meter.connect(ctx.destination);
+      }
+      if (ctx.state === 'suspended') void ctx.resume();
+    },
     play(pcm: string, rate: number) {
       if (!ctx) {
         ctx = new AudioContext();

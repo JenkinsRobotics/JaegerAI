@@ -263,6 +263,7 @@ export function buildChatRoster(input: RosterInput): ChatRosterModel {
   }
   const direct = allSessions.filter((s) => !isGroupSession(s));
   for (const s of direct) {
+    if (isInactiveLifecycle(s)) continue;
     const id = sessionAgentId(s);
     if (meta.has(id)) continue;
     meta.set(id, { name: prettyAgentName(id), role: null, source: 'sessions' });
@@ -334,6 +335,7 @@ export function buildChatRoster(input: RosterInput): ChatRosterModel {
   const assignmentById = new Map<string, RosterAssignment>();
   const projectSet = new Set<string>();
   for (const s of direct) {
+    if (isInactiveLifecycle(s)) continue;
     const p = resolveSessionProject(s, input.liveWork);
     if (p) projectSet.add(p);
   }
