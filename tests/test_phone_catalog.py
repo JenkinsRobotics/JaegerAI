@@ -93,7 +93,7 @@ def test_model_visibility_hides_unused_and_keeps_active():
         {"id": "omlx:Qwen3-4B-Instruct-2507-4bit", "provider": "omlx_local", "chat_capable": True},
         {"id": "gguf:gemma-4-E4B-it-Q4_K_M", "provider": "local_gguf", "chat_capable": True},
         {"id": "mlx:Qwen3-TTS", "provider": "local_mlx", "chat_capable": False},
-        {"id": "kimi-k2.7-code:cloud", "provider": "ollama_cloud", "chat_capable": True},
+        {"id": "qwen3.5:397b-cloud", "provider": "ollama_cloud", "chat_capable": True},
     ]
     kept, hidden_count = apply_model_visibility(
         models,
@@ -105,7 +105,7 @@ def test_model_visibility_hides_unused_and_keeps_active():
             "hide_non_chat": True,
         },
     )
-    assert [m["id"] for m in kept] == ["omlx:Qwen3-4B-Instruct-2507-4bit", "kimi-k2.7-code:cloud"]
+    assert [m["id"] for m in kept] == ["omlx:Qwen3-4B-Instruct-2507-4bit", "qwen3.5:397b-cloud"]
     assert hidden_count == 2
 
 
