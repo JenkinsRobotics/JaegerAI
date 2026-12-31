@@ -387,7 +387,13 @@ def register_session_routes(
         content = str(body.get("content") or "").strip()
         if not content:
             return web.json_response({"ok": False, "error": "content required"}, status=400)
+        from .runtime_modules.session_write_fence import check_session_write_fence
+
         meta = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
+        raw_gen = body.get("generation") if "generation" in body else body.get("execution_generation")
+        verdict = check_session_write_fence(store, sid, role=role, metadata=meta, generation=raw_gen, hub=hub)
+        if not verdict.allowed:
+            return web.json_response({"ok": False, "error": verdict.error, "detail": verdict.detail}, status=verdict.status_code)
         if store.get_session(sid) is None:
             store.create_session(session_id=sid)
         msg_id = store.append_message(sid, role, content, metadata=meta)

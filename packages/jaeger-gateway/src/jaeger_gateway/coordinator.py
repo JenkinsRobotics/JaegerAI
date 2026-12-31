@@ -491,6 +491,9 @@ class RunCoordinator:
             self._idle_restart.end_work("turn", request_id)
 
     def _safe_append_message(self, session_id: str, role: str, content: str, *, metadata: Mapping[str, Any] | None = None) -> int:
+        from .runtime_modules.session_write_fence import check_session_write_fence
+        if not check_session_write_fence(self._store, session_id, role=role, metadata=metadata, hub=self._hub).allowed:
+            return 0
         try:
             return self._store.append_message(session_id, role, content, metadata=metadata)
         except sqlite3.IntegrityError:
