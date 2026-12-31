@@ -13,6 +13,7 @@ from aiohttp import WSMsgType, web
 
 from .auth import GatewayAuthPolicy
 from .compat.hermes.phone_ws_rpc_dispatch import PHONE_REQUIRE_AUTH_KEY
+from .routes_avatar_loop import register_avatar_loop_routes
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY, optional_json_body
 from .routes_perception_controls import capture_enabled
 from .routes_voice_session import register_voice_session_routes
@@ -52,6 +53,7 @@ def register_chat_audio_routes(
     voice_hub = ensure_voice_session_hub(app)
     wake_service = ensure_wake_service(app, hub=voice_hub)
     register_voice_session_routes(app, policy=policy)
+    register_avatar_loop_routes(app, policy=policy)
 
     async def _auth(request: web.Request) -> web.Response | None:
         dec = policy.verify_http(request.headers, remote_addr=request.remote or "")

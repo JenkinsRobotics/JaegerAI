@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import threading
 import wave
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -140,13 +140,62 @@ def _get_kokoro_engine() -> Any:
             raise RuntimeError(f"Kokoro MLX TTS unavailable: {exc}") from exc
 
 
+def _build_visemes_frame(res: Any, pcm16: bytes, sample_rate: int, offset_ms: float) -> dict[str, Any]:
+    """Build a visemes frame ahead of a PCM chunk from Kokoro pred_dur/marks or wLipSync fallback."""
+    from jaeger_realtime.avatar_loop.tts_visemes import (
+        visemes_from_pcm16_wlipsync,
+        visemes_from_pred_dur,
+    )
+
+    phonemes = str(getattr(res, "phonemes", "") or "")
+    pred_dur = getattr(res, "pred_dur", None)
+    if phonemes and pred_dur is not None:
+        durs = pred_dur.tolist() if hasattr(pred_dur, "tolist") else list(pred_dur)
+        frames = visemes_from_pred_dur(phonemes, durs, start_offset_ms=offset_ms)
+        source = "pred_dur"
+    else:
+        marks = getattr(res, "marks", None)
+        if marks:
+            frames_data = [
+                {
+                    "t_ms": round(offset_ms + float(a) * 1000.0, 2),
+                    "viseme": "pp" if str(kind) == "p" else ("ff" if str(kind) == "f" else "aa"),
+                    "weight": 0.95,
+                }
+                for a, _b, kind in marks
+            ]
+            return {
+                "type": "visemes",
+                "sample_rate": sample_rate,
+                "provider": "kokoro_mlx",
+                "source": "lip_marks",
+                "visemes": frames_data,
+            }
+        frames = visemes_from_pcm16_wlipsync(pcm16, sample_rate, start_offset_ms=offset_ms)
+        source = "wlipsync"
+    return {
+        "type": "visemes",
+        "sample_rate": sample_rate,
+        "provider": "kokoro_mlx",
+        "source": source,
+        "visemes": [{"t_ms": f.t_ms, "viseme": f.viseme, "weight": f.weight} for f in frames],
+    }
+
+
 def synthesize_pcm_stream(
     text: str,
     *,
     voice: str = "",
     cancel_event: threading.Event | None = None,
-) -> Iterator[tuple[bytes, int, str]]:
-    """Yield incremental 24 kHz mono PCM16 chunks from Kokoro MLX, stopping immediately on cancel."""
+    include_visemes: bool = False,
+    on_visemes: Callable[[dict[str, Any]], None] | None = None,
+) -> Iterator[Any]:
+    """Yield incremental 24 kHz mono PCM16 chunks from Kokoro MLX, stopping immediately on cancel.
+
+    When include_visemes=True, emits a ``{"type": "visemes", ...}`` dict immediately before each
+    ``(pcm16, sample_rate, "kokoro_mlx")`` tuple. When on_visemes is provided, calls it with the
+    visemes frame before yielding each PCM tuple while keeping the yielded tuple shape backward-compatible.
+    """
     import numpy as np
 
     sentences = split_speech_sentences(text)
@@ -155,6 +204,7 @@ def synthesize_pcm_stream(
     eng = _get_kokoro_engine()
     chosen_voice = _resolve_kokoro_voice(voice, eng.voice)
     sr = int(getattr(eng, "sample_rate", KOKORO_SAMPLE_RATE) or KOKORO_SAMPLE_RATE)
+    offset_ms = 0.0
     for sentence in sentences:
         if cancel_event is not None and cancel_event.is_set():
             return
@@ -171,7 +221,14 @@ def synthesize_pcm_stream(
                     continue
                 pcm16 = (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
                 if pcm16:
+                    if include_visemes or on_visemes is not None:
+                        vframe = _build_visemes_frame(res, pcm16, sr, offset_ms)
+                        if on_visemes is not None:
+                            on_visemes(vframe)
+                        if include_visemes:
+                            yield vframe
                     yield pcm16, sr, "kokoro_mlx"
+                    offset_ms += (len(pcm16) / 2.0) / max(1, sr) * 1000.0
         finally:
             _kokoro_lock.release()
 
@@ -363,7 +420,6 @@ __all__ = [
     "active_stt_provider",
     "active_tts_provider",
     "kokoro_mlx_available",
-    "whisper_mlx_available",
     "pcm16_to_mp3",
     "pcm16_to_wav",
     "split_speech_sentences",
@@ -373,4 +429,5 @@ __all__ = [
     "synthesize_mp3_default",
     "synthesize_pcm_stream",
     "transcribe_wav_mlx",
+    "whisper_mlx_available",
 ]

@@ -16,7 +16,7 @@ Zero-dependency pure wire envelopes and local Python SPI protocols for JaegerAI.
 
 ## Public API
 
-Exported from `jaeger_contracts` (`__all__`, 91 names): `ModelPort`, `ToolPort`, `StateMemoryPort`, `EventBusPort`, `PolicyPort`, `SandboxPort`, `EmbodimentPort`, `ModuleStatusPort`.
+Exported from `jaeger_contracts` (`__all__`, 102 names): `ModelPort`, `ToolPort`, `StateMemoryPort`, `EventBusPort`, `PolicyPort`, `SandboxPort`, `EmbodimentPort`, `ModuleStatusPort`.
 
 ## Dependencies and boundaries
 
