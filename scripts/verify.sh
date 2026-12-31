@@ -215,6 +215,9 @@ run_ci() {
 
   echo "=== [CI PREFLIGHT 4/5] Nexus WebUI Clean Build & Test ==="
   JAEGER_UI_CACHE="${ci_tmp}/web" "${VENV_PY}" -B "${REPO_ROOT}/scripts/build-webui.py" --verify
+  if "${VENV_PY}" -B -c "import playwright" >/dev/null 2>&1; then
+    env ${pw_env[@]+"${pw_env[@]}"} "${VENV_PY}" -B "${REPO_ROOT}/frontend/nexus/scripts/check-duo-containment.py" --dist "${REPO_ROOT}/frontend/nexus/dist"
+  fi
 
   echo "=== [CI PREFLIGHT 5/5] Shell Syntax & Zero-Runtime-Junk Check ==="
   for script in install.sh jaeger scripts/*.sh .githooks/pre-push; do
