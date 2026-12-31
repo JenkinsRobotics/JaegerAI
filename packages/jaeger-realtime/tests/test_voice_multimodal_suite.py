@@ -123,7 +123,7 @@ def test_default_voice_registry_probes_all_families() -> None:
     probed = reg.probe_all()
     assert {r.name for r in probed["tts"]} == {"kokoro", "chatterbox_turbo", "qwen3_tts"}
     assert {r.name for r in probed["stt"]} == {"moonshine", "whisper"}
-    assert {r.name for r in probed["s2s"]} == {"moshiko", "lfm3_omni"}
+    assert {r.name for r in probed["s2s"]} == {"lfm3_omni"}
 
 
 def test_duplex_policy_default_on_when_certified_and_fallback_otherwise(tmp_path: Path) -> None:

@@ -473,76 +473,6 @@ class WhisperFallbackSttAdapter:
                     logger.debug("Failed to remove temporary Whisper wav %s", wav_path)
 
 
-class MoshikoS2sAdapter:
-    """Kyutai Moshiko MLX Q4 full-duplex speech-to-speech adapter."""
-
-    def __init__(self, model_id: str = "kyutai/moshiko-mlx-q4") -> None:
-        self.capability = EngineCapability(
-            name="moshiko",
-            kind="s2s",
-            model_id=model_id,
-            streaming=True,
-            local_only=True,
-            sample_rate=24000,
-            notes="Kyutai Moshiko MLX Q4 native full-duplex S2S",
-        )
-        self._lock = threading.Lock()
-        self._model: Any = None
-
-    def probe(self) -> EngineProbeResult:
-        if importlib.util.find_spec("mlx_audio") is None:
-            return EngineProbeResult(
-                name=self.capability.name,
-                kind="s2s",
-                model_id=self.capability.model_id,
-                available=False,
-                reason="mlx_audio_not_installed",
-                streaming=True,
-                sample_rate=24000,
-            )
-        snap, reason = resolve_hf_snapshot(
-            self.capability.model_id,
-            required_files=("config.json", "tokenizer_spm_32k_3.model"),
-        )
-        return EngineProbeResult(
-            name=self.capability.name,
-            kind="s2s",
-            model_id=self.capability.model_id,
-            available=snap is not None,
-            reason=reason,
-            streaming=True,
-            sample_rate=24000,
-        )
-
-    def converse(self, audio_or_path: Any, *, sample_rate: int = 24000) -> S2sTurnResult:
-        probe = self.probe()
-        if not probe.available:
-            raise RuntimeError(f"moshiko_unavailable:{probe.reason}")
-        t0 = time.monotonic()
-        wav_path, cleanup = _write_temp_wav(audio_or_path, sample_rate)
-        try:
-            with self._lock:
-                if self._model is None:
-                    from mlx_audio.sts.utils import load_model
-
-                    self._model = _with_offline_hf(load_model, self.capability.model_id)
-                out = self._model.generate(wav_path)
-            return S2sTurnResult(
-                engine=self.capability.name,
-                model_id=self.capability.model_id,
-                text=str(getattr(out, "text", "") or ""),
-                audio=getattr(out, "audio", None),
-                sample_rate=int(getattr(out, "sample_rate", 24000)),
-                latency_ms=round((time.monotonic() - t0) * 1000.0, 2),
-            )
-        finally:
-            if cleanup:
-                try:
-                    os.unlink(wav_path)
-                except OSError:
-                    logger.debug("Failed to remove temporary Moshiko wav %s", wav_path)
-
-
 class Lfm3OmniS2sAdapter:
     """LiquidAI LFM3-Omni 2B MLX 4-bit speech-to-speech adapter."""
 
@@ -618,14 +548,13 @@ def build_default_voice_registry() -> VoiceEngineRegistry:
     reg = VoiceEngineRegistry(
         tts_preference=("kokoro", "chatterbox_turbo", "qwen3_tts"),
         stt_preference=("whisper", "moonshine"),
-        s2s_preference=("moshiko", "lfm3_omni"),
+        s2s_preference=("lfm3_omni",),
     )
     reg.register_tts(KokoroTtsAdapter())
     reg.register_tts(ChatterboxTurboTtsAdapter())
     reg.register_tts(Qwen3TtsAdapter())
     reg.register_stt(MoonshineSttAdapter())
     reg.register_stt(WhisperFallbackSttAdapter())
-    reg.register_s2s(MoshikoS2sAdapter())
     reg.register_s2s(Lfm3OmniS2sAdapter())
     return reg
 
@@ -635,7 +564,6 @@ __all__ = [
     "KokoroTtsAdapter",
     "Lfm3OmniS2sAdapter",
     "MoonshineSttAdapter",
-    "MoshikoS2sAdapter",
     "Qwen3TtsAdapter",
     "WhisperFallbackSttAdapter",
     "build_default_voice_registry",
