@@ -726,9 +726,17 @@ def execute_turn(
             )
             tool_calls_made += batch_count
             if getattr(loop, "_read_budget_refused_in_batch", False):
-                msg = "Reached the per-file read budget for this turn; summarizing from content already read."
-                ctx.messages.append({"role": "assistant", "content": msg})
-                return state.finish(msg, step, checkpoint=True)
+                refusal_reason = str(getattr(loop, "_read_budget_refusal_reason", "") or "read budget reached").strip()
+                loop._read_budget_refused_in_batch = False
+                loop._emit("turn.read_budget_synthesis", {"step": step, "reason": refusal_reason})
+                content = state.summarize(
+                    f"Read budget reached ({refusal_reason}). Stop calling read_file and answer the user's "
+                    "request now from the evidence already gathered in this turn. Explicitly note any file "
+                    "or line range you could not read if anything remains."
+                )
+                content = state.recover_empty(prompt) if content == "" else content or ""
+                ctx.messages.append({"role": "assistant", "content": content})
+                return state.finish(content, step, checkpoint=True)
             if proof.awaiting_run and proof.rejected >= 3:
                 ctx.messages.append({"role": "assistant", "content": ""})
                 return state.finish("", step)

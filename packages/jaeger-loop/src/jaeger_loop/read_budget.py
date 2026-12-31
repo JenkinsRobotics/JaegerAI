@@ -1,4 +1,9 @@
-"""Per-file and per-turn file-read budget enforced at tool execution."""
+"""Per-file and per-turn file-read budget enforced at tool execution.
+
+Distinguishes forward progress (paging distinct line ranges of a large file, or
+re-reading a file after modifying it) from unproductive repetition (re-reading
+the same unchanged slice repeatedly).
+"""
 
 from __future__ import annotations
 
@@ -14,6 +19,15 @@ FILE_READ_TOOLS: frozenset[str] = frozenset({
     "file_read",
 })
 
+FILE_MUTATION_TOOLS: frozenset[str] = frozenset({
+    "write_file",
+    "edit_file",
+    "patch",
+    "apply_patch",
+    "append_file",
+    "notebook_edit",
+})
+
 DEFAULT_MAX_READS_PER_FILE = 8
 DEFAULT_MAX_READS_PER_TURN = 32
 
@@ -27,12 +41,18 @@ class ReadBudgetVerdict:
     file_count: int = 0
     turn_count: int = 0
     reason: str | None = None
+    distinct_slice: bool = False
+    repeated_slice: bool = False
 
 
 class ReadBudget:
     """Tracks per-file and per-turn read counts and refuses calls beyond the cap.
 
-    A budget of 8 allows exactly 8 reads of the same file and refuses the 9th.
+    - Unchanged/whole-file reads are capped at ``max_reads_per_file`` (default 8).
+    - Paging distinct line slices of a large file is recognized as forward progress
+      and allowed up to ``max_reads_per_file * 2`` (still bounded by ``max_reads_per_turn``).
+    - Editing a file via ``record_file_mutation`` clears prior slices for that path
+      and grants post-edit verification read headroom.
     """
 
     def __init__(
@@ -46,17 +66,25 @@ class ReadBudget:
         self.max_reads_per_turn = max(self.max_reads_per_file, int(max_reads_per_turn))
         self._workspace = workspace.resolve() if workspace is not None else None
         self._per_file: dict[str, int] = {}
+        self._seen_slices: dict[str, set[tuple[int | None, int | None]]] = {}
+        self._repeated_reads: int = 0
         self._total_reads: int = 0
         self._refusals: int = 0
 
     def reset(self) -> None:
         self._per_file.clear()
+        self._seen_slices.clear()
+        self._repeated_reads = 0
         self._total_reads = 0
         self._refusals = 0
 
     @property
     def refusals(self) -> int:
         return self._refusals
+
+    @property
+    def repeated_reads(self) -> int:
+        return self._repeated_reads
 
     def count_for_file(self, raw_path: str) -> int:
         return self._per_file.get(self._normalize_path(raw_path), 0)
@@ -85,6 +113,40 @@ class ReadBudget:
                 return val.strip()
         return ""
 
+    @staticmethod
+    def extract_slice(args: Mapping[str, Any]) -> tuple[int | None, int | None]:
+        """Extract an optional (start, end) line/offset slice from read arguments."""
+        start: int | None = None
+        end: int | None = None
+        for key in ("start_line", "StartLine", "offset", "from_line", "line_start"):
+            val = args.get(key)
+            if isinstance(val, int) and not isinstance(val, bool):
+                start = val
+                break
+        for key in ("end_line", "EndLine", "limit", "to_line", "line_end"):
+            val = args.get(key)
+            if isinstance(val, int) and not isinstance(val, bool):
+                end = val
+                break
+        return (start, end)
+
+    def record_file_mutation(self, tool_name: str, args: Mapping[str, Any]) -> None:
+        """Clear prior slice memory and grant verification read headroom after editing a file."""
+        clean_name = str(tool_name or "").strip().lower()
+        if clean_name not in FILE_MUTATION_TOOLS:
+            return
+        raw_path = self.extract_path(args)
+        if not raw_path:
+            # Multi-file apply_patch without a single path clears slice caches safely.
+            self._seen_slices.clear()
+            return
+        norm_path = self._normalize_path(raw_path)
+        self._seen_slices.pop(norm_path, None)
+        cur = self._per_file.get(norm_path, 0)
+        headroom_floor = max(0, self.max_reads_per_file - 2)
+        if cur > headroom_floor:
+            self._per_file[norm_path] = headroom_floor
+
     def check_and_record(self, tool_name: str, args: Mapping[str, Any]) -> ReadBudgetVerdict:
         """Return whether a tool call is allowed, incrementing counters if allowed."""
         clean_name = str(tool_name or "").strip().lower()
@@ -92,17 +154,30 @@ class ReadBudget:
             return ReadBudgetVerdict(allowed=True, turn_count=self._total_reads)
 
         norm_path = self._normalize_path(self.extract_path(args))
+        slice_key = self.extract_slice(args)
+        has_explicit_slice = slice_key != (None, None)
+        seen = self._seen_slices.setdefault(norm_path, set())
+        is_distinct_paged_slice = has_explicit_slice and slice_key not in seen
+        is_repeated_slice = slice_key in seen
+
         current_file = self._per_file.get(norm_path, 0)
-        if current_file >= self.max_reads_per_file:
+        effective_file_cap = (
+            min(self.max_reads_per_turn, self.max_reads_per_file * 2)
+            if is_distinct_paged_slice
+            else self.max_reads_per_file
+        )
+        if current_file >= effective_file_cap:
             self._refusals += 1
             return ReadBudgetVerdict(
                 allowed=False,
                 path=norm_path,
                 file_count=current_file,
                 turn_count=self._total_reads,
+                distinct_slice=is_distinct_paged_slice,
+                repeated_slice=is_repeated_slice,
                 reason=(
                     f"Read budget exceeded for {norm_path!r}: "
-                    f"{current_file}/{self.max_reads_per_file} reads already used this turn. "
+                    f"{current_file}/{effective_file_cap} reads already used this turn. "
                     "Use the content already read to answer."
                 ),
             )
@@ -113,6 +188,8 @@ class ReadBudget:
                 path=norm_path,
                 file_count=current_file,
                 turn_count=self._total_reads,
+                distinct_slice=is_distinct_paged_slice,
+                repeated_slice=is_repeated_slice,
                 reason=(
                     f"Per-turn read budget exceeded: "
                     f"{self._total_reads}/{self.max_reads_per_turn} file reads already used this turn. "
@@ -120,6 +197,9 @@ class ReadBudget:
                 ),
             )
 
+        seen.add(slice_key)
+        if is_repeated_slice:
+            self._repeated_reads += 1
         self._per_file[norm_path] = current_file + 1
         self._total_reads += 1
         return ReadBudgetVerdict(
@@ -127,12 +207,15 @@ class ReadBudget:
             path=norm_path,
             file_count=self._per_file[norm_path],
             turn_count=self._total_reads,
+            distinct_slice=is_distinct_paged_slice,
+            repeated_slice=is_repeated_slice,
         )
 
 
 __all__ = [
     "DEFAULT_MAX_READS_PER_FILE",
     "DEFAULT_MAX_READS_PER_TURN",
+    "FILE_MUTATION_TOOLS",
     "FILE_READ_TOOLS",
     "ReadBudget",
     "ReadBudgetVerdict",
