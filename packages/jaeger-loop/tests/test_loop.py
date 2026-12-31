@@ -415,7 +415,7 @@ def test_agent_loop_compacts_at_80pct_of_model_context_window(tmp_path: Path) ->
     # The model received a compacted message list containing the digest and the recent turn.
     sent_msgs = model.calls[0]["messages"]
     assert any(DIGEST_TAG in str(m.get("content") or "") for m in sent_msgs)
-    assert sent_msgs[-1]["role"] == "user" and sent_msgs[-1]["content"] == "continue"
+    assert sent_msgs[-1]["role"] == "user" and sent_msgs[-1]["content"].endswith("continue")
     assert len(sent_msgs) < len(history) + 2  # compaction actually shrank the list
 
 

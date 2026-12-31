@@ -384,16 +384,17 @@ def _bound_calls(loop, tool_calls, remaining_tool_calls, mutation_limit):
 
 def _initial_context(loop: AgentLoop, prompt: str, history) -> tuple[TurnContext, set[str]]:
     volatile_tail = loop._volatile_system_suffix.strip()
+    milestone_rule = loop._turn_milestone_rule.strip()
+    if milestone_rule:
+        volatile_tail = f"{volatile_tail}\n{milestone_rule}".strip() if volatile_tail else milestone_rule
     user_content = (
         f"<system-reminder>\n{volatile_tail}\n</system-reminder>\n\n{prompt}"
         if volatile_tail
         else prompt
     )
-    milestone_rule = loop._turn_milestone_rule.strip()
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": loop._effective_system_prompt()},
         *(dict(message) for message in history),
-        *([{"role": "user", "content": milestone_rule, "_synthetic_nudge": True}] if milestone_rule else []),
         {"role": "user", "content": user_content},
     ]
     ctx = TurnContext(session_id=loop._session_id, messages=messages)

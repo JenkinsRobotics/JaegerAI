@@ -70,7 +70,8 @@ def test_task_turn_sends_milestone_rule_without_rewriting_user_prompt(tmp_path) 
     assert sent[0]["role"] == "system"
     assert sent[0]["content"] == "You are Jaeger."
     assert sent[-1]["role"] == "user"
-    assert sent[-1]["content"] == "Inspect the build output and report the ETA"
+    assert sent[-1]["content"].endswith("Inspect the build output and report the ETA")
+    assert "<milestone_update_policy>" in sent[-1]["content"]
     milestone = [m for m in sent if "<milestone_update_policy>" in str(m.get("content") or "")]
     assert len(milestone) == 1
     assert "Include a grounded ETA." in milestone[0]["content"]
