@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 import WebKit
 import JaegerIOSShellCore
@@ -41,6 +42,7 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
 
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = []
         let content = configuration.userContentController
         JaegerBridge.makeUserScripts().forEach(content.addUserScript)
         content.add(WeakScriptMessageHandler(bridge), name: BridgeCodec.handlerName)
@@ -407,6 +409,36 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
         applyChrome()
         forwardScene(force: true)
         forwardCapabilitiesAndNetwork()
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        // Only allow microphone capture for the configured Jaeger Gateway origin; keep camera denied.
+        guard type == .microphone else {
+            decisionHandler(.deny)
+            return
+        }
+        let expectedHost = gateway.host?.lowercased()
+        let actualHost = origin.host.lowercased()
+        guard expectedHost == nil || expectedHost == actualHost else {
+            decisionHandler(.deny)
+            return
+        }
+        AVAudioSession.sharedInstance().requestRecordPermission { granted in
+            DispatchQueue.main.async {
+                if granted {
+                    JaegerAudioSession.configure(mode: "voice")
+                    decisionHandler(.grant)
+                } else {
+                    decisionHandler(.deny)
+                }
+            }
+        }
     }
 }
 
