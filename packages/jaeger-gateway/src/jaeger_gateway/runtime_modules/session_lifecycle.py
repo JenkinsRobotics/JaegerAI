@@ -588,11 +588,10 @@ def _emit_lifecycle_changed(
         "generation": int(generation),
     }
     if hub is not None and hasattr(hub, "publish"):
-        try:
-            cur_gen = int(hub.current_generation(session_id)) if hasattr(hub, "current_generation") else int(generation)
-            hub.publish(session_id, "session.lifecycle.changed", payload, generation=max(cur_gen, int(generation)))
-        except RuntimeError:
-            pass
+        cur_gen = int(hub.current_generation(session_id)) if hasattr(hub, "current_generation") else 0
+        if cur_gen <= 0 and hasattr(hub, "open_generation"):
+            cur_gen = int(hub.open_generation(session_id))
+        hub.publish(session_id, "session.lifecycle.changed", payload, generation=cur_gen)
     if global_bus is not None and hasattr(global_bus, "publish"):
         global_bus.publish("session.lifecycle.changed", payload)
 
