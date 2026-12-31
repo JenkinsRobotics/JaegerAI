@@ -67,6 +67,7 @@ class ReadBudget:
         self._workspace = workspace.resolve() if workspace is not None else None
         self._per_file: dict[str, int] = {}
         self._seen_slices: dict[str, set[tuple[int | None, int | None]]] = {}
+        self._max_paged_end: dict[str, int] = {}
         self._repeated_reads: int = 0
         self._total_reads: int = 0
         self._refusals: int = 0
@@ -74,6 +75,7 @@ class ReadBudget:
     def reset(self) -> None:
         self._per_file.clear()
         self._seen_slices.clear()
+        self._max_paged_end.clear()
         self._repeated_reads = 0
         self._total_reads = 0
         self._refusals = 0
@@ -139,9 +141,11 @@ class ReadBudget:
         if not raw_path:
             # Multi-file apply_patch without a single path clears slice caches safely.
             self._seen_slices.clear()
+            self._max_paged_end.clear()
             return
         norm_path = self._normalize_path(raw_path)
         self._seen_slices.pop(norm_path, None)
+        self._max_paged_end.pop(norm_path, None)
         cur = self._per_file.get(norm_path, 0)
         headroom_floor = max(0, self.max_reads_per_file - 2)
         if cur > headroom_floor:
@@ -157,7 +161,16 @@ class ReadBudget:
         slice_key = self.extract_slice(args)
         has_explicit_slice = slice_key != (None, None)
         seen = self._seen_slices.setdefault(norm_path, set())
-        is_distinct_paged_slice = has_explicit_slice and slice_key not in seen
+        start_val, end_val = slice_key
+        prev_max_end = self._max_paged_end.get(norm_path, 0)
+        is_distinct_paged_slice = (
+            has_explicit_slice
+            and slice_key not in seen
+            and start_val is not None
+            and end_val is not None
+            and (end_val - start_val + 1) >= 20
+            and start_val > prev_max_end
+        )
         is_repeated_slice = slice_key in seen
 
         current_file = self._per_file.get(norm_path, 0)
@@ -198,6 +211,8 @@ class ReadBudget:
             )
 
         seen.add(slice_key)
+        if is_distinct_paged_slice and end_val is not None:
+            self._max_paged_end[norm_path] = end_val
         if is_repeated_slice:
             self._repeated_reads += 1
         self._per_file[norm_path] = current_file + 1
@@ -212,6 +227,38 @@ class ReadBudget:
         )
 
 
+def synthesize_on_read_budget(loop: Any, ctx: Any, state: Any, prompt: str, step: int) -> dict[str, Any]:
+    """Force a tools-disabled synthesis step when the read budget is exhausted."""
+    refusal_reason = str(getattr(loop, "_read_budget_refusal_reason", "") or "read budget reached").strip()
+    loop._read_budget_refused_in_batch = False
+    loop._emit("turn.read_budget_synthesis", {"step": step, "reason": refusal_reason})
+    synth = (
+        f"Read budget reached ({refusal_reason}). Stop calling read_file and answer the user's "
+        "request now from the evidence already gathered in this turn. Explicitly note any file "
+        "or line range you could not read if anything remains."
+    )
+    content = state.summarize(synth)
+    if content == "":
+        content = state.recover_empty(prompt)
+    if not content:
+        # Model ignored tools=[] and still proposed a tool call; build a grounded summary from tool outputs.
+        snippets = [
+            str(m.get("content") or "").strip().splitlines()[0][:160]
+            for m in ctx.messages
+            if m.get("role") == "tool"
+            and m.get("name") in FILE_READ_TOOLS
+            and not str(m.get("content") or "").startswith("ERROR:")
+            and str(m.get("content") or "").strip()
+        ]
+        excerpt = "; ".join(snippets[-3:]) if snippets else "prior read outputs in context"
+        content = (
+            f"Stopped further file reads ({refusal_reason}). "
+            f"Evidence gathered before the cap: {excerpt}"
+        )
+    ctx.messages.append({"role": "assistant", "content": content})
+    return state.finish(content, step, checkpoint=True)
+
+
 __all__ = [
     "DEFAULT_MAX_READS_PER_FILE",
     "DEFAULT_MAX_READS_PER_TURN",
@@ -219,4 +266,5 @@ __all__ = [
     "FILE_READ_TOOLS",
     "ReadBudget",
     "ReadBudgetVerdict",
+    "synthesize_on_read_budget",
 ]

@@ -177,40 +177,7 @@ def session_fork(
     return {"ok": True, "session": new_sess, "copied_messages": len(msgs)}
 
 
-_INVARIANT_HEADER_RE = re.compile(r"\b(X-[A-Za-z0-9-]+:\s*[^\s,;`'\"`]+)")
-_INVARIANT_CODE_RE = re.compile(r"\b([A-Z]{2,}[A-Z0-9]*(?:-[A-Z0-9]{2,}){1,4})\b")
-_INVARIANT_ROUTE_RE = re.compile(r"\b((?:GET|POST|PUT|PATCH|DELETE|HEAD)\s+/[A-Za-z0-9_./{}-]+)")
-
-
-def extract_exact_invariants(messages: list[Mapping[str, Any]], *, max_items: int = 16) -> list[str]:
-    """Deterministically extract exact headers, magic codes, API routes, and MUST/FORBIDDEN rules."""
-    found: list[str] = []
-    seen: set[str] = set()
-
-    def _add(item: str) -> None:
-        cleaned = " ".join(item.split()).strip().rstrip(".,;")
-        if cleaned and cleaned not in seen and len(found) < max_items:
-            seen.add(cleaned)
-            found.append(cleaned)
-
-    for m in messages:
-        text = str(m.get("content") or "")
-        if not text:
-            continue
-        for match in _INVARIANT_HEADER_RE.findall(text):
-            _add(f"Header: {match}")
-        for match in _INVARIANT_CODE_RE.findall(text):
-            if any(ch.isdigit() for ch in match) or match.count("-") >= 2:
-                _add(f"Token/Code: {match}")
-        for match in _INVARIANT_ROUTE_RE.findall(text):
-            _add(f"Endpoint: {match}")
-        for line in text.splitlines():
-            s = line.strip()
-            if 12 <= len(s) <= 220 and any(
-                kw in s for kw in ("MUST", "FORBIDDEN", "INVARIANT", "NEVER", "STRICT", "soft-archive")
-            ):
-                _add(s)
-    return found
+from .invariants import dedupe_invariants, extract_exact_invariants, normalize_invariant
 
 
 _COMPACTION_META_STUB_RE = re.compile(
@@ -284,11 +251,7 @@ def session_compress(
     prior_handoff = str(meta.get("compaction_handoff") or "").strip()
     prior_invariants = list(meta.get("preserved_invariants") or [])
     new_invariants = extract_exact_invariants(convo)
-    merged_invariants: list[str] = []
-    for item in [*prior_invariants, *new_invariants]:
-        s = str(item).strip()
-        if s and s not in merged_invariants and len(merged_invariants) < 20:
-            merged_invariants.append(s)
+    merged_invariants = dedupe_invariants([*prior_invariants, *new_invariants], cap=20)
 
     def _build_transcript_slice() -> str:
         chunks: list[str] = []

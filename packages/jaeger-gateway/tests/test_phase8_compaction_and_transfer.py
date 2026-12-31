@@ -98,3 +98,64 @@ def test_memory_recall_retrieves_cross_session_spec_with_phrase_variations(tmp_p
         assert "sort LAST even in DESC" in r_rec.output
     finally:
         rt.close()
+
+
+def test_repeated_compactions_normalize_and_dedupe_invariants(tmp_path: Path) -> None:
+    """Repeated compactions must normalize bullets and never accumulate nested '- - -' prefixes."""
+    from jaeger_gateway.runtime_modules.session_lifecycle import (
+        dedupe_invariants,
+        normalize_invariant,
+        session_compress,
+    )
+
+    assert normalize_invariant("- - - - In strict modes, unknown routes are FORBIDDEN.") == (
+        "In strict modes, unknown routes are FORBIDDEN"
+    )
+    assert normalize_invariant("## Preserved Exact Invariants") == ""
+    assert dedupe_invariants([
+        "- In strict modes, unknown routes are FORBIDDEN",
+        "- - In strict modes, unknown routes are FORBIDDEN.",
+        "in strict modes, unknown routes are forbidden",
+    ]) == ["In strict modes, unknown routes are FORBIDDEN"]
+
+    summary_reply = "## Goal & Constraints\n- Keep strict route guards.\n\n## Decisions\n- Preserved."
+    model = ReplayModel([{"content": summary_reply, "tool_calls": []}] * 10)
+    rt = ModularGatewayRuntime(workspace=tmp_path / "ws", state_dir=tmp_path / "state")
+    try:
+        # Seed pre-existing corrupted nested-bullet metadata to prove self-healing.
+        sess = rt.store.create_session(
+            title="Compaction Hygiene",
+            metadata={
+                "preserved_invariants": [
+                    "- - - In strict modes, unknown routes are blocked with FORBIDDEN decision",
+                    "- In strict modes, unknown routes are blocked with FORBIDDEN decision.",
+                ]
+            },
+        )
+        sid = sess["session_id"]
+        rt.store.append_message(
+            sid,
+            "user",
+            "RULE: In strict modes, unknown routes are blocked with FORBIDDEN decision.\nHeader X-Jaeger-Mode: strict",
+        )
+        rt.store.append_message(sid, "assistant", "Understood, enforcing strict FORBIDDEN rule.")
+
+        for i in range(5):
+            rt.store.append_message(sid, "user", f"Follow-up turn {i}: keep enforcing FORBIDDEN on unknown routes.")
+            rt.store.append_message(sid, "assistant", f"Ack turn {i}.")
+            comp = session_compress(rt, sid, reason="test_repeat_compaction", model=model)
+            assert comp["ok"] is True
+            assert comp["compacted"] is True
+            assert "- - " not in comp["summary"]
+
+        final_meta = (rt.store.get_session(sid) or {}).get("metadata") or {}
+        final_invs = final_meta.get("preserved_invariants") or []
+        assert final_invs
+        for inv in final_invs:
+            assert not str(inv).startswith("- ")
+            assert "- - " not in str(inv)
+        # No case-insensitive duplicates remain
+        lowers = [str(inv).lower() for inv in final_invs]
+        assert len(lowers) == len(set(lowers))
+    finally:
+        rt.close()

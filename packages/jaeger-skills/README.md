@@ -21,7 +21,7 @@ Standalone skill frontmatter parser, validator, versioned history store, and key
 
 ## Public API
 
-Exported from `jaeger_skills` (`__all__`, 91 names): `WorkspaceSkillStore`, `SkillIndexEntry`, `SkillRetrievalResult`, `UnifiedSkillIndex`, `ProgressiveSkillLoader`, `PluginCatalogGate`, `PluginLifecycleManager`.
+Exported from `jaeger_skills` (`__all__`, 93 names): `WorkspaceSkillStore`, `SkillIndexEntry`, `SkillRetrievalResult`, `UnifiedSkillIndex`, `ProgressiveSkillLoader`, `PluginCatalogGate`, `PluginLifecycleManager`.
 
 ## Dependencies and boundaries
 

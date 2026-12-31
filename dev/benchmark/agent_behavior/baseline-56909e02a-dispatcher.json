@@ -72,7 +72,7 @@
       "metrics": {
         "tool_calls": 8,
         "file_reads": 8,
-        "model_calls": 9,
+        "model_calls": 10,
         "context_tokens": 6069,
         "prompt_leakage": false,
         "cancel_latency_ms": null,

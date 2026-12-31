@@ -126,8 +126,6 @@ def classify_query_intent(query: str) -> str:
         return "engineering"
     if res_hits >= 1 and eng_hits == 0:
         return "research"
-    if len(tokens - _STOPWORDS) <= 2 and eng_hits == 0 and res_hits == 0:
-        return "conversational"
     return "engineering" if eng_hits > 0 else "general"
 
 

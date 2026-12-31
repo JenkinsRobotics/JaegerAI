@@ -86,3 +86,63 @@ def test_loop_executes_double_wrapped_shell_arguments_without_failing(tmp_path: 
     res = loop.run_turn("Run echo", max_steps=5)
     assert res["verdict"] == TurnVerdict.COMPLETE.value
     assert res["tool_calls"][0]["ok"] is True
+
+
+def test_progress_aware_convergence_detects_ab_cycle_and_synthesizes(tmp_path: Path) -> None:
+    """Alternating A->B->A->B->A->B tool cycles must trigger strategy-shift then clean synthesis."""
+    tools = ToolRegistry(workspace=tmp_path)
+    tools.register(
+        ToolSpec(
+            name="read_file",
+            description="Read a file",
+            schema={"type": "object", "properties": {"path": {"type": "string"}}},
+            handler=lambda args: ToolResult("read_file", True, f"contents of {args.get('path')}"),
+            read_only=True,
+        )
+    )
+    cycle_calls = [
+        {"tool_calls": [{"id": f"c{i}", "name": "read_file", "arguments": {"path": "a.py" if i % 2 == 0 else "b.py"}}]}
+        for i in range(7)
+    ]
+    model = ReplayModel(cycle_calls + [{"content": "Synthesized after cycle detection.", "tool_calls": []}])
+    loop = AgentLoop(model=model, tools=tools, workspace=tmp_path, progressive_tools=False)
+    res = loop.run_turn("Inspect a.py and b.py", max_steps=16)
+    assert res["verdict"] == TurnVerdict.COMPLETE.value
+    assert "Synthesized after cycle detection." in res["content"]
+    assert model.calls[-1]["kwargs"]["tools"] == []
+    assert len(res["tool_calls"]) <= 8
+
+
+def test_progress_aware_convergence_allows_distinct_file_slices() -> None:
+    """Paging distinct line slices counts as forward progress (0 repeated reads), unlike repeated slices."""
+    from jaeger_loop.convergence import TaskConvergenceController
+
+    conv = TaskConvergenceController(max_read_stall=4)
+    for page in range(7):
+        conv.record_tool_result(
+            "read_file",
+            {"path": "large.py", "start_line": page * 100 + 1, "end_line": (page + 1) * 100},
+            ok=True,
+            read_only=True,
+        )
+    assert conv.repeated_read_calls == 0
+    assert conv.force_synthesis_reason() is None
+
+    # Repeating an already-read slice twice after the alarm triggers early synthesis before 2x cap.
+    conv_rep = TaskConvergenceController(max_read_stall=4)
+    for page in range(4):
+        conv_rep.record_tool_result(
+            "read_file",
+            {"path": "large.py", "start_line": page * 100 + 1, "end_line": (page + 1) * 100},
+            ok=True,
+            read_only=True,
+        )
+    for _ in range(2):
+        conv_rep.record_tool_result(
+            "read_file",
+            {"path": "large.py", "start_line": 1, "end_line": 100},
+            ok=True,
+            read_only=True,
+        )
+    assert conv_rep.repeated_read_calls == 2
+    assert conv_rep.force_synthesis_reason() is not None
