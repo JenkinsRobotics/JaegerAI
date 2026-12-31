@@ -70,7 +70,7 @@ class AssetFinding:
 def discover_code_referenced_assets(repo_root: Path) -> dict[str, list[str]]:
     """Return mapping of asset_id -> sorted list of referencing repo files."""
     try:
-        tracked = subprocess.check_output(["git", "ls-files"], cwd=repo_root, text=True).splitlines()
+        tracked = subprocess.check_output(["git", "ls-files"], cwd=repo_root, text=True, timeout=30).splitlines()
     except (subprocess.CalledProcessError, FileNotFoundError):
         tracked = [
             p.relative_to(repo_root).as_posix()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import logging
 import os
 import posixpath
 import re
@@ -16,6 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote
 
+logger = logging.getLogger(__name__)
 Issue = tuple[str, str, str, str]  # asset id, license, category, message
 
 _EXT_RE = re.compile(r"\.(?:vroid(?:customitem|template)?|vrm)(?![A-Za-z0-9_])", re.IGNORECASE)
@@ -87,6 +89,7 @@ def _valid_date(value: Any) -> bool:
     try:
         datetime.date.fromisoformat(value)
     except ValueError:
+        logger.debug("Invalid VRoid review date: %r", value)
         return False
     return True
 
@@ -418,7 +421,8 @@ def _read_glb_json(path: Path) -> dict[str, Any] | None:
             return None
         try:
             doc = json.loads(handle.read(size).decode("utf-8"))
-        except (ValueError, UnicodeError):
+        except (ValueError, UnicodeError) as exc:
+            logger.debug("Cannot read GLB metadata from %s: %s", path, exc)
             return None
     return doc if isinstance(doc, dict) else None
 
@@ -450,23 +454,38 @@ def _archive_names(path: Path) -> list[str]:
     return []
 
 
+def _view_hash(view: Any, binary: bytes) -> str | None:
+    if not isinstance(view, dict) or view.get("buffer", 0) != 0:
+        return None
+    start = int(view.get("byteOffset", 0))
+    size = int(view.get("byteLength", 0))
+    if start >= 0 and size > 0 and start + size <= len(binary):
+        return hashlib.sha256(binary[start : start + size]).hexdigest()
+    return None
+
+
 def _embedded_parts(root: Path, allowed: str) -> set[str]:
     if not _safe_file(root, allowed):
         return set()
     try:
         doc, binary = _parse_glb((root / allowed).read_bytes())
-        views = doc.get("bufferViews") or []
-        hashes: set[str] = set()
-        for view in views:
-            if not isinstance(view, dict) or view.get("buffer", 0) != 0:
-                continue
-            start = int(view.get("byteOffset", 0))
-            size = int(view.get("byteLength", 0))
-            if start >= 0 and size > 0 and start + size <= len(binary):
-                hashes.add(hashlib.sha256(binary[start : start + size]).hexdigest())
-        return hashes
-    except (ValueError, UnicodeError, struct.error, TypeError, AttributeError):
-        return set()  # Invalid approved-path files are reported by validate_vroid_entry.
+        hashes = {_view_hash(view, binary) for view in (doc.get("bufferViews") or [])}
+        return {h for h in hashes if h is not None}
+    except (ValueError, UnicodeError, struct.error, TypeError, AttributeError) as exc:
+        # The invalid approved-path file is also reported by validate_vroid_entry.
+        logger.debug("Cannot read embedded VRM content from %s: %s", allowed, exc)
+        return set()
+
+
+def _other_vroid_references(text: str) -> Iterator[tuple[str, str, int]]:
+    if not re.search(r"vroid|booth\.pm|vroidhub|vroidmarket", text, re.IGNORECASE):
+        return
+    for lineno, line in enumerate(text.splitlines(), 1):
+        for candidate in (c for segment in _segments(line) for c in segment.split()):
+            if _extracted_path(candidate):
+                yield candidate, "vroid_extracted_denied", lineno
+            elif re.match(r"https?://", candidate, re.IGNORECASE) and _THIRD_PARTY_RE.search(candidate):
+                yield candidate, "vroid_own_license", lineno
 
 
 def scan_vroid_repo(
@@ -543,8 +562,9 @@ def scan_vroid_repo(
             if low.endswith(".gltf"):
                 try:
                     doc = json.loads(data.decode("utf-8"))
-                except (ValueError, UnicodeError):
-                    doc = None
+                except (ValueError, UnicodeError) as exc:
+                    add(rel, "vroid_file_invalid", f"{rel}: cannot inspect glTF content: {exc}")
+                    continue
                 if _contains_vrm(doc):
                     add(rel, "vrm_not_allowed", f"{rel}: contains a VRM/VRoid model")
                     continue
@@ -559,12 +579,6 @@ def scan_vroid_repo(
         text = path.read_text(encoding="utf-8", errors="ignore")
         for lineno, token in _file_tokens(text):
             check_reference(token, f"{rel}:{lineno}", rel)
-        if re.search(r"vroid|booth\.pm|vroidhub|vroidmarket", text, re.IGNORECASE):
-            for lineno, line in enumerate(text.splitlines(), 1):
-                for segment in _segments(line):
-                    for candidate in segment.split():
-                        if _extracted_path(candidate):
-                            add(candidate, "vroid_extracted_denied", f"{rel}:{lineno}: references extracted VRoid asset {candidate!r}")
-                        elif re.match(r"https?://", candidate, re.IGNORECASE) and _THIRD_PARTY_RE.search(candidate):
-                            add(candidate, "vroid_own_license", f"{rel}:{lineno}: references third-party VRM/VRoid content {candidate!r}")
+        for candidate, category, lineno in _other_vroid_references(text):
+            add(candidate, category, f"{rel}:{lineno}: references disallowed VRoid content {candidate!r}")
     return issues
