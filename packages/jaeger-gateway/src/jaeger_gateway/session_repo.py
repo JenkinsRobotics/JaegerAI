@@ -19,6 +19,52 @@ from .store_db import (
 from .stream import restore_saved_presentation
 
 
+
+VALID_LIFECYCLES: frozenset[str] = frozenset({"active", "ended", "retired", "archived"})
+_UNSET = object()
+
+
+def _normalize_lifecycle(status: str, meta: Mapping[str, Any]) -> str:
+    raw = str(meta.get("lifecycle") or "").strip().lower()
+    if raw in VALID_LIFECYCLES:
+        return raw
+    if bool(meta.get("archived")) or str(status or "").strip().lower() == "archived":
+        return "archived"
+    return "active"
+
+
+def _project_session_row(
+    row: Any,
+    dispatch_sid: str,
+    *,
+    message_count: int | None = None,
+) -> dict[str, Any]:
+    """Project a SQLite session row with lifecycle metadata (reuses JROS + jaeger-chat mapping)."""
+    meta = json.loads(row["metadata_json"] or "{}")
+    lifecycle = _normalize_lifecycle(row["status"], meta)
+    raw_gen = meta.get("generation")
+    generation = raw_gen if (type(raw_gen) is int and raw_gen >= 1) else 1
+    parent_sid = str(meta.get("parent_session_id") or "").strip() or None
+    successor_sid = str(meta.get("successor_session_id") or "").strip() or None
+    out: dict[str, Any] = {
+        "session_id": row["session_id"],
+        "title": row["title"],
+        "workspace": row["workspace"],
+        "status": row["status"],
+        "is_dispatch": row["session_id"] == dispatch_sid,
+        "lifecycle": lifecycle,
+        "parent_session_id": parent_sid,
+        "successor_session_id": successor_sid,
+        "generation": generation,
+        "metadata": meta,
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+    if message_count is not None:
+        out["message_count"] = int(message_count)
+    return out
+
+
 class SessionRepository:
     """SQLite WAL repository for Gateway sessions and transcript messages."""
 
@@ -88,16 +134,7 @@ class SessionRepository:
             row = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
         if row is None:
             return None
-        return {
-            "session_id": row["session_id"],
-            "title": row["title"],
-            "workspace": row["workspace"],
-            "status": row["status"],
-            "is_dispatch": row["session_id"] == dispatch_sid,
-            "metadata": json.loads(row["metadata_json"] or "{}"),
-            "created_at": row["created_at"],
-            "updated_at": row["updated_at"],
-        }
+        return _project_session_row(row, dispatch_sid)
 
     def rename_session(self, session_id: str, title: str) -> dict[str, Any] | None:
         with self._db._lock, self._db.connect() as conn:
@@ -114,19 +151,7 @@ class SessionRepository:
                 f"SELECT s.* FROM sessions s WHERE {visibility.sql('s')} ORDER BY updated_at DESC LIMIT ?",
                 (max(1, int(limit)),),
             ).fetchall()
-        return [
-            {
-                "session_id": r["session_id"],
-                "title": r["title"],
-                "workspace": r["workspace"],
-                "status": r["status"],
-                "is_dispatch": r["session_id"] == dispatch_sid,
-                "metadata": json.loads(r["metadata_json"] or "{}"),
-                "created_at": r["created_at"],
-                "updated_at": r["updated_at"],
-            }
-            for r in rows
-        ]
+        return [_project_session_row(r, dispatch_sid) for r in rows]
 
     def list_sessions_with_counts(
         self, *, limit: int = 200, offset: int = 0, search: str = "",
@@ -152,20 +177,7 @@ class SessionRepository:
                    LIMIT ? OFFSET ?""",
                 (include_archived, include_external, search, search, search, max(1, min(501, int(limit))), offset),
             ).fetchall()
-        return [
-            {
-                "session_id": r["session_id"],
-                "title": r["title"],
-                "workspace": r["workspace"],
-                "status": r["status"],
-                "is_dispatch": r["session_id"] == dispatch_sid,
-                "message_count": int(r["message_count"] or 0),
-                "metadata": json.loads(r["metadata_json"] or "{}"),
-                "created_at": r["created_at"],
-                "updated_at": r["updated_at"],
-            }
-            for r in rows
-        ]
+        return [_project_session_row(r, dispatch_sid, message_count=int(r["message_count"] or 0)) for r in rows]
 
     def history_page(
         self, session_id: str, *, limit: int, offset: int, order: str,
@@ -536,3 +548,219 @@ class SessionRepository:
                         if parts:
                             metadata["presentation"] = parts
             return items
+
+    def update_session_lifecycle(
+        self,
+        session_id: str,
+        *,
+        lifecycle: str | None = None,
+        parent_session_id: Any = _UNSET,
+        successor_session_id: Any = _UNSET,
+        increment_generation: bool = False,
+        clear_context: bool = False,
+        reason: str | None = None,
+        extra_metadata: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Atomically update lifecycle fields and optionally clear prompt context boundary."""
+        if lifecycle is not None and lifecycle not in VALID_LIFECYCLES:
+            raise ValueError(f"invalid lifecycle: {lifecycle}")
+        now = time.time()
+        with self._db._lock, self._db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT * FROM sessions WHERE session_id = ?", (session_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"session not found: {session_id}")
+            meta = json.loads(row["metadata_json"] or "{}")
+            cur_lc = _normalize_lifecycle(row["status"], meta)
+            next_lc = lifecycle or cur_lc
+            raw_gen = meta.get("generation")
+            gen = raw_gen if (type(raw_gen) is int and raw_gen >= 1) else 1
+            if increment_generation:
+                gen += 1
+            meta["lifecycle"] = next_lc
+            meta["generation"] = gen
+            meta["archived"] = next_lc == "archived"
+            if parent_session_id is not _UNSET:
+                if parent_session_id:
+                    meta["parent_session_id"] = str(parent_session_id)
+                else:
+                    meta.pop("parent_session_id", None)
+            if successor_session_id is not _UNSET:
+                if successor_session_id:
+                    meta["successor_session_id"] = str(successor_session_id)
+                else:
+                    meta.pop("successor_session_id", None)
+            if extra_metadata:
+                meta.update(dict(extra_metadata))
+            reset_after_id = int(meta.get("context_reset_after_id") or 0)
+            if clear_context:
+                max_row = conn.execute(
+                    "SELECT COALESCE(MAX(id), 0) AS max_id FROM messages WHERE session_id = ?",
+                    (session_id,),
+                ).fetchone()
+                reset_after_id = int(max_row["max_id"] or 0)
+                meta["context_reset_after_id"] = reset_after_id
+                meta["context_reset_at"] = now
+                meta["context_reset_reason"] = str(reason or "reset_context")[:120]
+                meta["context_reset_count"] = int(meta.get("context_reset_count") or 0) + 1
+                meta["rolling_digest"] = []
+                meta.pop("compaction_handoff", None)
+                meta.pop("preserved_invariants", None)
+                meta.pop("active_task", None)
+            next_status = "archived" if next_lc in ("archived", "retired") else "idle"
+            conn.execute(
+                "UPDATE sessions SET status = ?, metadata_json = ?, updated_at = ? WHERE session_id = ?",
+                (next_status, json.dumps(meta, default=str), now, session_id),
+            )
+            dispatch_sid = current(conn)
+            updated = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+        projected = _project_session_row(updated, dispatch_sid)
+        if clear_context:
+            projected["context_reset_after_id"] = reset_after_id
+        return projected
+
+    def create_successor_session(
+        self,
+        parent_session_id: str,
+        *,
+        title: str | None = None,
+        workspace: str | None = None,
+        agent_id: str | None = None,
+        move_dispatch_home: bool = True,
+    ) -> dict[str, Any]:
+        """Atomically end parent_session_id and create a fresh successor session."""
+        now = time.time()
+        new_sid = f"sess_{uuid.uuid4().hex[:12]}"
+        with self._db._lock, self._db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            parent = conn.execute(
+                "SELECT * FROM sessions WHERE session_id = ?", (parent_session_id,),
+            ).fetchone()
+            if parent is None:
+                raise KeyError(f"session not found: {parent_session_id}")
+            parent_meta = json.loads(parent["metadata_json"] or "{}")
+            parent_gen = parent_meta.get("generation")
+            next_parent_gen = (parent_gen if (type(parent_gen) is int and parent_gen >= 1) else 1) + 1
+            resolved_agent = str(
+                agent_id or parent_meta.get("agent_id") or parent_meta.get("bot_id") or "jaeger"
+            ).strip() or "jaeger"
+            resolved_title = (title or "").strip() or "New Conversation"
+            resolved_ws = parent["workspace"] if workspace is None else workspace
+            new_meta: dict[str, Any] = {
+                "lifecycle": "active",
+                "parent_session_id": parent_session_id,
+                "generation": 1,
+                "agent_id": resolved_agent,
+                "fresh": True,
+                "rolling_digest": [],
+            }
+            if parent_meta.get("bot_id"):
+                new_meta["bot_id"] = parent_meta["bot_id"]
+            conn.execute(
+                """INSERT INTO sessions(session_id, title, workspace, status, metadata_json, created_at, updated_at)
+                   VALUES (?, ?, ?, 'idle', ?, ?, ?)""",
+                (new_sid, resolved_title, resolved_ws, json.dumps(new_meta), now, now),
+            )
+            parent_meta["lifecycle"] = "ended"
+            parent_meta["successor_session_id"] = new_sid
+            parent_meta["generation"] = next_parent_gen
+            conn.execute(
+                "UPDATE sessions SET status = 'idle', metadata_json = ?, updated_at = ? WHERE session_id = ?",
+                (json.dumps(parent_meta, default=str), now, parent_session_id),
+            )
+            dispatch_sid = current(conn)
+            if move_dispatch_home and dispatch_sid == parent_session_id:
+                conn.execute(
+                    "INSERT OR REPLACE INTO dispatch_home(singleton, session_id) VALUES (1, ?)",
+                    (new_sid,),
+                )
+                dispatch_sid = new_sid
+            created_row = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (new_sid,)).fetchone()
+        projected = _project_session_row(created_row, dispatch_sid)
+        projected["agent_id"] = resolved_agent
+        projected["parent_generation"] = next_parent_gen
+        return projected
+
+    def branch_session(
+        self,
+        source_session_id: str,
+        *,
+        message_id: int | None = None,
+        title: str | None = None,
+    ) -> dict[str, Any]:
+        """Branch a session at message_id (or latest) while keeping the source active."""
+        now = time.time()
+        new_sid = f"sess_{uuid.uuid4().hex[:12]}"
+        with self._db._lock, self._db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            src = conn.execute(
+                "SELECT * FROM sessions WHERE session_id = ?", (source_session_id,),
+            ).fetchone()
+            if src is None:
+                raise KeyError(f"session not found: {source_session_id}")
+            if message_id is not None:
+                rows = conn.execute(
+                    "SELECT id, role, content, metadata_json, created_at FROM messages WHERE session_id = ? AND id <= ? ORDER BY id ASC",
+                    (source_session_id, int(message_id)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id, role, content, metadata_json, created_at FROM messages WHERE session_id = ? ORDER BY id ASC",
+                    (source_session_id,),
+                ).fetchall()
+            branch_point = int(rows[-1]["id"]) if rows else 0
+            src_meta = json.loads(src["metadata_json"] or "{}")
+            new_title = (title or "").strip() or f"{src['title']} (Branch)"
+            new_meta: dict[str, Any] = {
+                "lifecycle": "active",
+                "parent_session_id": source_session_id,
+                "branch_point_message_id": branch_point,
+                "generation": 1,
+                "rolling_digest": [],
+            }
+            if src_meta.get("agent_id"):
+                new_meta["agent_id"] = src_meta["agent_id"]
+            conn.execute(
+                """INSERT INTO sessions(session_id, title, workspace, status, metadata_json, created_at, updated_at)
+                   VALUES (?, ?, ?, 'idle', ?, ?, ?)""",
+                (new_sid, new_title, src["workspace"], json.dumps(new_meta), now, now),
+            )
+            for msg in rows:
+                conn.execute(
+                    "INSERT INTO messages(session_id, role, content, metadata_json, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (new_sid, msg["role"], msg["content"], msg["metadata_json"], msg["created_at"]),
+                )
+            dispatch_sid = current(conn)
+            created_row = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (new_sid,)).fetchone()
+        projected = _project_session_row(created_row, dispatch_sid)
+        projected["branch_point_message_id"] = branch_point
+        return projected
+
+    def select_startup_session(self, *, visibility: SessionVisibility = FULL_JOURNAL) -> dict[str, Any]:
+        """Deterministically pick the startup active owner session; never select retired/ended/archived."""
+        with self._db._lock, self._db.connect() as conn:
+            dispatch_sid = current(conn)
+            home = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (dispatch_sid,)).fetchone()
+            if home is not None:
+                projected = _project_session_row(home, dispatch_sid)
+                if projected["lifecycle"] == "active":
+                    return projected
+            rows = conn.execute(
+                f"SELECT s.* FROM sessions s WHERE {visibility.sql('s')} ORDER BY s.updated_at DESC, s.session_id DESC LIMIT 100",
+            ).fetchall()
+            for r in rows:
+                proj = _project_session_row(r, dispatch_sid)
+                md = proj["metadata"]
+                if (
+                    proj["lifecycle"] == "active"
+                    and md.get("kind") not in ("test_log", "agent_internal")
+                    and not md.get("bot_id")
+                    and not md.get("group_id")
+                    and not md.get("room_id")
+                    and not md.get("internal")
+                    and proj["session_id"] not in (AGENT_SESSION_ID, TEST_LOG_SESSION_ID)
+                ):
+                    return proj
+        return self.create_session(title="Jaeger Chat", metadata={"lifecycle": "active", "generation": 1})
