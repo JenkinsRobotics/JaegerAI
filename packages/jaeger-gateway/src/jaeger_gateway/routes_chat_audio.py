@@ -78,7 +78,7 @@ def register_chat_audio_routes(
         stt_engines = [e["name"] for e in reg_status.get("stt", []) if e.get("available")]
         tts_engines = [e["name"] for e in reg_status.get("tts", []) if e.get("available")]
         tts_provider = "custom" if synthesize_fn is not None else (tts_engines[0] if tts_engines else "unavailable")
-        stt_provider = stt_engines[0] if stt_engines else "unavailable"
+        stt_provider = stt_engines[0] if stt_engines else ("local_whisper" if transcribe_clip_fn is not None else "unavailable")
         return web.json_response({
             "ok": True,
             "mode": dec.mode,

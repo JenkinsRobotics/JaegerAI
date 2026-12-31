@@ -9,7 +9,6 @@ from collections.abc import Callable
 from typing import Any
 
 from aiohttp import web
-from jaeger_wake import WakeDetection, WakeWordBackend, build_default_backend
 
 from .voice_session_hub import VoiceSessionHub
 
@@ -18,17 +17,27 @@ logger = logging.getLogger(__name__)
 WAKE_SERVICE_KEY: web.AppKey[WakeWordService] = web.AppKey("wake_word_service", object)  # type: ignore[arg-type]
 
 
+def _load_default_wake_backend() -> Any | None:
+    try:
+        from jaeger_wake import build_default_backend
+
+        return build_default_backend()
+    except ImportError:
+        logger.debug("jaeger_wake optional package not installed", exc_info=True)
+        return None
+
+
 class WakeWordService:
     """Streams 16 kHz PCM16 audio into the local MLX wake backend and emits voice.wake_detected."""
 
     def __init__(
         self,
         *,
-        backend: WakeWordBackend | None = None,
+        backend: Any | None = None,
         hub: VoiceSessionHub | None = None,
         on_wake: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
-        self._backend = backend if backend is not None else build_default_backend()
+        self._backend = backend if backend is not None else _load_default_wake_backend()
         self._hub = hub
         self._on_wake = on_wake
         self._lock = threading.RLock()
@@ -43,7 +52,7 @@ class WakeWordService:
         if not pcm16 or self._backend is None:
             return None
         with self._lock:
-            det: WakeDetection | None = self._backend.feed_pcm16(pcm16, sample_rate=sample_rate)
+            det = self._backend.feed_pcm16(pcm16, sample_rate=sample_rate)
         if det is None or not det.detected:
             return None
         event_payload: dict[str, Any] = {
@@ -87,7 +96,7 @@ class WakeWordService:
 def ensure_wake_service(
     app: web.Application,
     *,
-    backend: WakeWordBackend | None = None,
+    backend: Any | None = None,
     hub: VoiceSessionHub | None = None,
     on_wake: Callable[[dict[str, Any]], None] | None = None,
 ) -> WakeWordService:
