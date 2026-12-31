@@ -43,15 +43,6 @@ def metric_improvements(current: BenchmarkReceipt, baseline: BenchmarkReceipt) -
             found.append(f"{curr.id}: prompt_leakage improved True -> False")
         if bm.late_write_rejected is not True and cm.late_write_rejected is True:
             found.append(f"{curr.id}: late_write_rejected improved to True")
-        if (
-            bm.cancel_latency_ms is not None
-            and cm.cancel_latency_ms is not None
-            and cm.cancel_latency_ms < bm.cancel_latency_ms
-        ):
-            found.append(
-                f"{curr.id}: cancel_latency_ms improved "
-                f"{bm.cancel_latency_ms:.1f} -> {cm.cancel_latency_ms:.1f}"
-            )
     return found
 
 
