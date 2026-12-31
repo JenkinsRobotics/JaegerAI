@@ -319,10 +319,9 @@ def register_workspace_routes(
 
     async def workspace_read(request: web.Request) -> web.Response:
         origin = request.headers.get("Origin")
-        sec_fetch_site = request.headers.get("Sec-Fetch-Site")
         if (
             not is_authenticated_owner_session(request)
-            or (sec_fetch_site is not None and sec_fetch_site != "same-origin")
+            or request.headers.get("Sec-Fetch-Site") != "same-origin"
             or (origin is not None and origin != f"{request.scheme}://{request.host}")
         ):
             return _error("Open the workspace from the owner’s local WebUI.", 403)
