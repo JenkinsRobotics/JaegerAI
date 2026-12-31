@@ -1,0 +1,96 @@
+                {" · " + selectedBot.presence}
+              </span>
+            </div>
+            <div className="subagent-filters">
+              <button type="button" className={tab === "dm" ? "active" : ""} onClick={() => setTab("dm")}>Chat</button>
+              {selectedBot.kind!=='runner' && panels.map(view=><button key={view} type="button" aria-pressed={view===tab} className={view===tab?'active':''} onClick={()=>setTab(view)}>{view}</button>)}
+              <button type="button" className={tab === "exchanges" ? "active" : ""} onClick={() => setTab("exchanges")}>Bot-to-Bot</button>
+              <button type="button" className={tab === "profile" ? "active" : ""} onClick={() => setTab("profile")}>Settings</button>
+            </div>
+          </div>
+
+          {tab!=='dm' && tab!=='profile' && tab!=='exchanges' && selectedBot.kind!=='runner' && <TeamPanel key={selectedId+':'+tab} gateway={gateway} go={go} bot={selectedBot} view={tab}/>}
+          {tab === "dm" && (
+            <div className="bot-team-panel">
+              {dmThread?.session_id && (
+                <div className="bot-team-panel-bar">
+                  <span className="bot-team-meta">Session: {dmThread.session_id}</span>
+                  <button type="button" onClick={() => go("chat", dmThread.session_id)}>Open direct chat</button>
+                </div>
+              )}
+              {selectedBot.pending_questions.length > 0 && (
+                <div className="bot-team-callout" role="status">
+                  Waiting on your reply: {selectedBot.pending_questions[0].question || selectedBot.pending_questions[0].title}
+                </div>
+              )}
+              <AgentHistory key={selectedId} gateway={gateway} id={selectedId} name={selectedBot.name}
+                messages={dmThread?.bot.bot_id === selectedId ? dmThread.messages : []}
+                loading={dmLoading} formatTs={formatTs} />
+              <form className="bot-team-composer" onSubmit={(e) => void handleSendDm(e)}>
+                <select aria-label="DM mode" value={dmMode} disabled={!!busy} onChange={(e) => setDmMode(e.target.value as "work" | "consult")}>
+                  <option value="work">Work</option>
+                  <option value="consult">Consult</option>
+                </select>
+                <input aria-label="Direct message" placeholder={"Message @" + selectedBot.bot_id + "…"} value={dmText} disabled={!!busy} onChange={(e) => setDmText(e.target.value)} />
+                <button type="submit" className="agent-open-chat" disabled={!!busy || !dmText.trim()}>
+                  {busy === "dm" ? "Sending…" : "Send DM"}
+                </button>
+              </form>
+            </div>
+          )}
+
+          {tab === "exchanges" && (
+            <div className="bot-team-panel">
+              <div className="bot-team-panel-bar">
+                <label className="bot-team-meta">
+                  Direct peer:{" "}
+                  <select aria-label="Peer bot" value={peerId} onChange={(e) => setPeerId(e.target.value)}>
+                    {otherBots.map((o) => (
+                      <option key={o.bot_id} value={o.bot_id}>{o.name} (@{o.bot_id})</option>
+                    ))}
+                  </select>
+                </label>
+                <span className="bot-team-meta">Direct 1-to-1 bot exchanges (replaces group rooms)</span>
+              </div>
+              {otherBots.length === 0 ? (
+                <p className="subagent-empty">Add another specialist bot to inspect direct bot-to-bot exchanges.</p>
+              ) : exLoading ? (
+                <p role="status">Loading exchanges…</p>
+              ) : exchanges.length === 0 ? (
+                <p className="subagent-empty">No exchanges between @{selectedBot.bot_id} and @{peerId} yet.</p>
+              ) : (
+                <div className="bot-team-messages">
+                  {exchanges.slice(-20).map((ex) => (
+                    <div key={ex.exchange_id} className="bot-team-msg">
+                      <div className="bot-team-msg-meta">
+                        <strong>@{ex.source_bot_id} -&gt; @{ex.target_bot_id}</strong>
+                        <span>{ex.status + (ex.created_at > 0 ? " · " + formatTs(ex.created_at) : "")}</span>
+                      </div>
+                      <div className="bot-team-msg-body">{ex.text}</div>
+                      {ex.reply_text && <div className="bot-team-msg-body"><strong>@{ex.target_bot_id} replied: </strong>{ex.reply_text}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {otherBots.length > 0 && (
+                <form className="bot-team-composer" onSubmit={(e) => void handleSendExchange(e)}>
+                  <input aria-label="Bot-to-bot message" placeholder={"Send from @" + selectedBot.bot_id + " to @" + peerId + "…"} value={exText} disabled={!!busy} onChange={(e) => setExText(e.target.value)} />
+                  <label className="bot-team-toggle">
+                    <input type="checkbox" checked={exDispatch} disabled={!!busy} onChange={(e) => setExDispatch(e.target.checked)} />
+                    Dispatch
+                  </label>
+                  <button type="submit" className="agent-open-chat" disabled={!!busy || !exText.trim() || !peerId}>
+                    {busy === "exchange" ? "Sending…" : "Send"}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+
+          {tab === "profile" && (
+            <form className="bot-team-form" onSubmit={(e) => void handleSaveBot(e, false)}>
+              <div className="bot-team-form-grid">
+                <input required aria-label="Edit bot name" placeholder="Display name" value={formName} disabled={!!busy} onChange={(e) => setFormName(e.target.value)} />
+                <input aria-label="Edit bot specialty" placeholder="Specialty" value={formSpecialty} disabled={!!busy} onChange={(e) => setFormSpecialty(e.target.value)} />
+                <input aria-label="Edit bot model override" placeholder="Model override" value={formModel} disabled={!!busy} onChange={(e) => setFormModel(e.target.value)} />
+                <select aria-label="Approval level" value={formApproval} disabled={!!busy} onChange={(e) => setFormApproval(e.target.value)}>

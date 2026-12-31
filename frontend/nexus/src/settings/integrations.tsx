@@ -1,6 +1,7 @@
 import type { TabProps } from './shared.ts';
 import { Glyph } from './Glyph.tsx';
 import NavConnections from '../destinations/connections.tsx';
+import { AdaptersSection } from '../destinations/agents-manage/AdaptersSection.tsx';
 
 export default function Integrations({ gateway, open }: TabProps) {
   return (
@@ -44,6 +45,10 @@ export default function Integrations({ gateway, open }: TabProps) {
           }}
           back={() => open('home')}
         />
+      </div>
+
+      <div className="ns-card" style={{ padding: 12, marginTop: 12 }}>
+        <AdaptersSection gateway={gateway} />
       </div>
     </section>
   );

@@ -1,0 +1,55 @@
+    </button>;
+  })}</div>;
+  const prefs=<button className="agent-directory-settings-link" onClick={()=>go('settings:agents')}>Open in Settings</button>;
+  return <div ref={page} className="nd-agents agent-directory-scroll"><div className="frame">
+    <button className="crumb" disabled={busy} onClick={()=>current?open(''):back()}>‹ {current?'Agents':'Back'}</button>
+    {current ? <>
+      <header><h1><select aria-label="Switch agent" value={current.id} disabled={busy} onChange={e=>open(e.target.value)}>
+        {roster?.map(a=><option key={a.id} value={a.id}>{agentOptionLabel(a)}</option>)}
+      </select></h1>{prefs}<button className="agent-open-chat" disabled={busy} onClick={()=>void run('chat')}>{busy?'Opening…':'Open chat'}</button></header>
+      {error && <p role="alert">{error}</p>}
+      {nav?.agentIdentity && <IdentityEditor key={current.id} id={current.id} request={nav.agentIdentity}/>}
+      <Overview key={current.id} gateway={gateway} agent={current}/>
+    </> : <>
+      <header><div><h1>Agents</h1><p>{machineName}</p></div><button type="button" onClick={()=>go('work')}>Work Board →</button>
+        {view==='Administration' && <><button disabled={!api||busy} onClick={()=>promptFor('section')}>Add section</button>
+        <button disabled={!api||busy} onClick={()=>void run('import')}>Import agent from file…</button>
+        <button disabled={!nav||busy} onClick={()=>promptFor('agent')}>Create machine profile</button></> }
+      </header>
+      {error && !dialog.current?.open && <p role="alert">{error}</p>}
+      <nav className="subagent-filters" aria-label="Agents">{views.map(v=><button key={v} aria-pressed={v===view} className={v===view?'active':''} onClick={()=>setView(v)}>{v}</button>)}</nav>
+      {(view==='My Agents'||view==='Administration') && <input type="search" aria-label="Search agents" placeholder="Search agents" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setQuery('')}}/>}
+      <div className="agent-directory-sections">
+      {(view==='My Agents'||view==='Overview') && <BotTeamSection key={view} gateway={gateway} go={go} query={needle} overview={view==='Overview'}/>}
+      
+      
+      {view==='My Agents' && gateway.listSubagents && <SubagentRunsSection gateway={gateway} go={go}/>}
+      {view==='My Agents' && gateway.workProfiles && <WorkProfiles request={gateway.workProfiles}/>}
+      {view==='Group Chats' && <TeamPanel key={view} view={view} gateway={gateway} go={go}/>}
+      {view==='Administration' && <><section><h2>Machine profiles <small>{roster && visible.length}</small></h2>
+        {roster===undefined?<p role="status">Loading agents…</p>:roster===null?<p role="alert">Agent list unavailable. <button onClick={()=>refresh(i=>i+1)}>Retry</button></p>:<>
+          {!visible.length && <p>{needle?'No results':'No agents yet.'}</p>}
+          {needle?<>
+            {visibleTeamAgents.length>0 && grid(visibleTeamAgents)}
+            {visibleRunnerAgents.length>0 && <details open><summary>Execution Runners <small>{visibleRunnerAgents.length}</small></summary>{grid(visibleRunnerAgents)}</details>}
+          </>:<>
+            {grid(visibleTeamAgents.filter(a=>!sections.includes(text(meta.get(a.id)?.section))))}
+            {sections.map(section=><details key={section} open><summary>{section}</summary>{grid(visibleTeamAgents.filter(a=>meta.get(a.id)?.section===section))}</details>)}
+            {visibleRunnerAgents.length>0 && <details open><summary>Execution Runners <small>{visibleRunnerAgents.length}</small></summary>{grid(visibleRunnerAgents)}</details>}
+          </>}
+        </>}
+      </section><PaperclipAdaptersSection gateway={gateway}/><section><h2>All agents</h2><div className="agent-directory-shared-row"><div><div>AI accounts &amp; keys</div><div style={{fontSize:12,opacity:0.65}}>Shared by all your agents. Managed in Settings.</div></div> {prefs}</div></section></>}</div>
+    </>}
+    <dialog ref={dialog} aria-label={`Create ${mode}`} onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>setError('')}>
+      <form onSubmit={e=>{e.preventDefault(); if(name.trim()) void run(mode)}}>
+        <h2>Create {mode}</h2><input required autoFocus aria-label="Name" placeholder="Name" value={name} disabled={busy} onChange={e=>setName(e.target.value)}/>
+        {mode==='agent' && nav?.agentIdentity && <details><summary>Customize identity</summary>
+          <p>Enter an area of expertise to guide the template, or leave fields untouched for automatic defaults.</p>
+          <IdentityFields data={draft} change={setDraft} busy={busy}/>
+        </details>}
+        {error && <p role="alert">{error}</p>}
+        <footer><button type="button" disabled={busy} onClick={()=>dialog.current?.close()}>Cancel</button><button className="agent-open-chat" disabled={busy||!name.trim()}>{busy?'Creating…':'Create'}</button></footer>
+      </form>
+    </dialog>
+  </div></div>;
+}

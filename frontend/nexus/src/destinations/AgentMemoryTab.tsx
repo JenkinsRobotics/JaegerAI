@@ -31,7 +31,7 @@ export function AgentMemoryTab({ agentId, agentName }: AgentMemoryTabProps) {
       const res = await getAgentMemory(agentId, { q: q?.trim() || undefined, limit: 100 });
       setNotes(res.notes);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unable to load specialist memory');
+      setError(err instanceof Error ? err.message : 'Unable to load Teammate memory');
     } finally {
       setLoading(false);
     }
@@ -85,15 +85,15 @@ export function AgentMemoryTab({ agentId, agentName }: AgentMemoryTabProps) {
   }
 
   return (
-    <div className="bot-team-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-        <div>
-          <strong>Specialist Memory</strong>
-          <div style={{ fontSize: 12, opacity: 0.72 }}>
-            Backed by <code>/v1/agent-profiles/{agentId}/memory</code>
+    <div className="jg-agents-form" style={{ minWidth: 0 }}>
+      <div className="jg-agents-toolbar" style={{ minWidth: 0 }}>
+        <div style={{ minWidth: 0 }}>
+          <strong>Teammate Memory</strong>
+          <div className="jg-agents-subtitle">
+            Persistent notes remembered across sessions
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div className="jg-agents-actions" style={{ minWidth: 0, flexWrap: 'wrap' }}>
           <input
             type="search"
             placeholder="Filter notes…"
@@ -105,9 +105,15 @@ export function AgentMemoryTab({ agentId, agentName }: AgentMemoryTabProps) {
                 void load(query);
               }
             }}
-            style={{ padding: '4px 8px', fontSize: 12 }}
+            style={{ minWidth: 0, flex: '1 1 120px', maxWidth: '100%' }}
           />
-          <button type="button" onClick={() => void load(query)} disabled={loading || busy}>
+          <button
+            type="button"
+            className="jg-agents-btn"
+            style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+            onClick={() => void load(query)}
+            disabled={loading || busy}
+          >
             <RefreshCw size={12} /> Refresh
           </button>
         </div>
@@ -116,17 +122,17 @@ export function AgentMemoryTab({ agentId, agentName }: AgentMemoryTabProps) {
       {notice ? <p role="status" style={{ margin: 0, fontSize: 12 }}>{notice}</p> : null}
       {error ? <p role="alert" style={{ margin: 0, fontSize: 12 }}>{error}</p> : null}
 
-      <form onSubmit={(e) => void handleAdd(e)} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <form onSubmit={(e) => void handleAdd(e)} className="jg-agents-form">
         <textarea
           rows={3}
           maxLength={4000}
-          placeholder={'Add a persistent memory note for ' + (agentName || agentId) + '…'}
+          placeholder={'Add a memory note for ' + (agentName || agentId) + '…'}
           value={content}
           onChange={(e) => setContent(e.target.value)}
           disabled={busy}
           required
         />
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div className="jg-agents-actions" style={{ flexWrap: 'wrap' }}>
           <select value={category} onChange={(e) => setCategory(e.target.value)} disabled={busy} aria-label="Note category">
             <option value="note">Note</option>
             <option value="preference">Preference</option>
@@ -135,22 +141,22 @@ export function AgentMemoryTab({ agentId, agentName }: AgentMemoryTabProps) {
           </select>
           <input
             type="text"
-            placeholder="Tags (comma-separated, optional)"
+            placeholder="Tags (comma-separated)"
             value={tagsText}
             onChange={(e) => setTagsText(e.target.value)}
             disabled={busy}
-            style={{ flex: 1, minWidth: 160 }}
+            style={{ flex: '1 1 140px', minWidth: 0 }}
           />
-          <button type="submit" disabled={busy || !content.trim()}>
+          <button type="submit" className="jg-agents-btn jg-agents-btn-primary" disabled={busy || !content.trim()}>
             <Plus size={12} /> Save note
           </button>
         </div>
       </form>
 
       {loading && notes.length === 0 ? (
-        <p style={{ fontSize: 12, opacity: 0.72 }}>Loading specialist memory…</p>
+        <p className="jg-agents-subtitle">Loading Teammate memory…</p>
       ) : notes.length === 0 ? (
-        <p style={{ fontSize: 12, opacity: 0.72 }}>No memory notes recorded for this specialist yet.</p>
+        <p className="jg-agents-subtitle">No memory notes recorded for this Teammate yet.</p>
       ) : (
         <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
           {notes.map((n) => (
@@ -165,11 +171,12 @@ export function AgentMemoryTab({ agentId, agentName }: AgentMemoryTabProps) {
                 justifyContent: 'space-between',
                 gap: 10,
                 alignItems: 'flex-start',
+                minWidth: 0,
               }}
             >
-              <div style={{ minWidth: 0 }}>
+              <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
                 <div style={{ fontSize: 12.5, whiteSpace: 'pre-wrap' }}>{n.content}</div>
-                <div style={{ fontSize: 11, opacity: 0.7, marginTop: 4 }}>
+                <div className="jg-agents-subtitle" style={{ marginTop: 4 }}>
                   {n.category}
                   {n.tags?.length ? ' · ' + n.tags.join(', ') : ''}
                   {n.source ? ' · ' + n.source : ''}
@@ -177,6 +184,7 @@ export function AgentMemoryTab({ agentId, agentName }: AgentMemoryTabProps) {
               </div>
               <button
                 type="button"
+                className="jg-agents-btn"
                 aria-label="Delete memory note"
                 disabled={busy}
                 onClick={() => void handleDelete(n.id)}

@@ -8,7 +8,7 @@ export const panels = ['Activity','Tasks','Memory','Skills','Files','Routines','
 type Panel = typeof panels[number];
 type Row = {label:string; detail:string; open?:()=>void};
 
-export function TeamPanel({gateway:g,go,bot,view}:Props & {bot?:BotProfileRecord;view:Panel|'Group Chats'|'Projects'|'Shared Knowledge'}) {
+export function TeamPanel({gateway:g,go,bot,view}:Props & {bot?:BotProfileRecord;view:Panel}) {
   if (view === 'Memory' && bot) return <AgentMemoryTab agentId={bot.bot_id} agentName={bot.name} />;
   const [rows,setRows]=useState<Row[]>();
   const [space,setSpace]=useState<SpecialistWorkspace>();
@@ -20,9 +20,6 @@ export function TeamPanel({gateway:g,go,bot,view}:Props & {bot?:BotProfileRecord
   useEffect(()=>{
     let active=true;
     async function load():Promise<Row[]> {
-      if(view==='Group Chats' && g.navigation?.listGroups) return (await g.navigation.listGroups()).map(r=>({label:r.title,detail:`${r.memberCount} members`,open:()=>go('chat',r.sessionId)}));
-      if(view==='Projects' && g.footer) return (await g.footer.projects()).map(p=>({label:p.name,detail:p.path,open:()=>void g.footer!.reveal(p.path).catch(()=>setError('Cannot reveal project.'))}));
-      if(view==='Shared Knowledge' && g.listPages) return (await g.listPages()).map(p=>({label:p.title,detail:p.summary||p.botId}));
       if(!id || !bot) throw Error();
       const keys=new Set([id,...(bot.aliases||[])].map(v=>v.toLowerCase()));
       if(view==='Tasks' && g.listTaskBoard) return (await g.listTaskBoard()).filter(t=>keys.has(t.forBot.toLowerCase())||keys.has(t.holder.toLowerCase())).map(t=>({label:t.title,detail:t.humanStatus||t.state}));

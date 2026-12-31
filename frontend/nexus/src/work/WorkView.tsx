@@ -6,6 +6,7 @@ import { TabBar, type TabItem } from '../ui/TabBar.tsx';
 import { ProjectsPlansTab } from './ProjectsPlansTab.tsx';
 import { LiveWorkHost } from './LiveWorkHost.tsx';
 import { WorkReviewBridge } from './WorkReviewBridge.tsx';
+import { WorkProfiles } from './WorkProfiles.tsx';
 import { appendReviewDraft } from './reviewDraft.ts';
 import { composerDraftStore } from '../chat/composer-store.ts';
 import NavRoutines from '../destinations/routines.tsx';
@@ -61,6 +62,7 @@ export function WorkView({
                 onCoachDraft={(text) => { appendReviewDraft(composerDraftStore, sessionId, text); onOpenChat(); }}
                 onJump={() => onOpenChat()}
               />
+              {gateway.workProfiles ? <WorkProfiles request={gateway.workProfiles} /> : null}
             </WorkReviewBridge>
           ) : tab === 'plans' ? (
             <ProjectsPlansTab />
