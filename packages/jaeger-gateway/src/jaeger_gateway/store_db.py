@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 import threading
+import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
 from .awake import SCHEMA as AWAKE_SCHEMA
 from .routine_history import SCHEMA as ROUTINE_HISTORY_SCHEMA
 from .work_review import SCHEMA as WORK_REVIEW_SCHEMA
-import logging
+
 logger = logging.getLogger(__name__)
 
 MAIN_CHAT_SESSION_ID = "sess_jaeger_chat"
@@ -257,6 +259,23 @@ CREATE TABLE IF NOT EXISTS openai_responses (
 );
 CREATE INDEX IF NOT EXISTS idx_openai_responses_session
     ON openai_responses(session_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS objectives (
+    sid TEXT,
+    rid TEXT,
+    agent TEXT,
+    label TEXT,
+    done INTEGER,
+    total INTEGER,
+    state TEXT,
+    updated REAL,
+    PRIMARY KEY(sid, rid)
+);
+CREATE INDEX IF NOT EXISTS idx_objectives_agent_updated
+    ON objectives(agent, updated DESC);
+CREATE TABLE IF NOT EXISTS store_migrations (
+    key TEXT PRIMARY KEY,
+    applied_at REAL NOT NULL
+);
 """
 
 
@@ -270,6 +289,7 @@ class StoreDatabase:
         self._fts_ready = False
         self._files_fts_ready = False
         self.init_db()
+        self.migrate_legacy_objectives()
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -388,3 +408,57 @@ class StoreDatabase:
                 self._files_fts_ready = True
             except sqlite3.OperationalError:
                 self._files_fts_ready = False
+
+    def migrate_legacy_objectives(self, legacy_path: Path | str | None = None) -> int:
+        """One-time, idempotent migration of rows from legacy shared_objectives.sqlite3."""
+        source = (
+            Path(legacy_path).expanduser().resolve()
+            if legacy_path is not None
+            else (self.db_path.parent / "shared_objectives.sqlite3").resolve()
+        )
+        if source == self.db_path or not source.is_file():
+            return 0
+        marker_key = f"legacy_objectives_migrated:{source}"
+        with self._lock, self.connect() as conn:
+            already = conn.execute(
+                "SELECT 1 FROM store_migrations WHERE key = ?",
+                (marker_key,),
+            ).fetchone()
+            if already is not None:
+                return 0
+        rows: list[tuple[Any, ...]] = []
+        try:
+            with closing(sqlite3.connect(f"file:{source}?mode=ro", uri=True, timeout=5.0)) as legacy_conn:
+                has_table = legacy_conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'objectives'"
+                ).fetchone()
+                if has_table is not None:
+                    rows = list(
+                        legacy_conn.execute(
+                            "SELECT sid, rid, agent, label, done, total, state, updated FROM objectives"
+                        ).fetchall()
+                    )
+        except sqlite3.Error:
+            logger.warning("Failed to read legacy shared_objectives database %s", source, exc_info=True)
+            return 0
+        inserted = 0
+        with self._lock, self.connect() as conn:
+            already = conn.execute(
+                "SELECT 1 FROM store_migrations WHERE key = ?",
+                (marker_key,),
+            ).fetchone()
+            if already is not None:
+                return 0
+            for row in rows:
+                cur = conn.execute(
+                    "INSERT OR IGNORE INTO objectives(sid, rid, agent, label, done, total, state, updated) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    row,
+                )
+                if cur.rowcount:
+                    inserted += 1
+            conn.execute(
+                "INSERT OR IGNORE INTO store_migrations(key, applied_at) VALUES (?, ?)",
+                (marker_key, time.time()),
+            )
+        return inserted

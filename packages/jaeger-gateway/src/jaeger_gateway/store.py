@@ -73,6 +73,9 @@ class GatewayStore:
     def _init_db(self) -> None:
         self._db.init_db()
 
+    def migrate_legacy_objectives(self, legacy_path: Path | str | None = None) -> int:
+        return self._db.migrate_legacy_objectives(legacy_path)
+
     def index_directory(self, root: str, *, max_files: int = 2000, max_file_bytes: int = 262144) -> dict[str, Any]:
         return self._workspace_index.index_directory(root, max_files=max_files, max_file_bytes=max_file_bytes)
 

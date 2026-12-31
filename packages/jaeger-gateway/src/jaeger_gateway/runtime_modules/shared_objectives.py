@@ -7,7 +7,7 @@ import logging
 import re
 import sqlite3
 import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 
 from jaeger_authority import evaluate_cloud_egress
@@ -49,18 +49,17 @@ def _allowed(rt, sid):
 
 @contextmanager
 def _db(rt):
-    with (
-        closing(
-            sqlite3.connect(
-                Path(rt.state_dir) / "shared_objectives.sqlite3", timeout=0.15
-            )
-        ) as db,
-        db,
-    ):
-        db.execute("""CREATE TABLE IF NOT EXISTS objectives(
-            sid TEXT, rid TEXT, agent TEXT, label TEXT, done INTEGER, total INTEGER,
-            state TEXT, updated REAL, PRIMARY KEY(sid,rid))""")
-        yield db
+    store = getattr(rt, "store", None)
+    if store is None or not hasattr(store, "_connect") or not hasattr(store, "_lock"):
+        raise RuntimeError("GatewayStore is required for shared objectives")
+    if not getattr(rt, "_objectives_migrated", False):
+        state_dir = getattr(rt, "state_dir", None)
+        migrate = getattr(store, "migrate_legacy_objectives", None)
+        if state_dir and callable(migrate):
+            migrate(Path(state_dir) / "shared_objectives.sqlite3")
+        rt._objectives_migrated = True
+    with store._lock, store._connect() as conn:
+        yield conn
 
 
 # Only emit vocabulary we control. No model call, transcript lookup or free-text capture.
@@ -164,7 +163,7 @@ def brief(rt, ctx, agent, prompt, blocked):
                 )
         peers.sort(key=lambda p: p["status"] not in ("running", "waiting_approval"))
         return _RULE + json.dumps(peers[:6]) + "\n"
-    except Exception:
+    except (sqlite3.Error, OSError, RuntimeError, ValueError, TypeError, KeyError):
         log.debug("Peer status unavailable", exc_info=True)
         return ""
 
@@ -211,14 +210,14 @@ def register(rt, ctx, objective, steps):
                     ),
                 ).rowcount
             )
-    except Exception:
+    except (sqlite3.Error, OSError, RuntimeError, ValueError, TypeError, KeyError):
         log.debug("Objective registration unavailable", exc_info=True)
         return False
 
 
 def current(rt, sid, rid):
     try:
-        if rid and (Path(rt.state_dir) / "shared_objectives.sqlite3").exists():
+        if rid:
             with _db(rt) as db:
                 row = db.execute(
                     "SELECT label FROM objectives WHERE sid=? AND rid=? AND state='running'",
@@ -226,14 +225,14 @@ def current(rt, sid, rid):
                 ).fetchone()
             if row and _allowed(rt, sid):
                 return row[0]
-    except Exception:
+    except (sqlite3.Error, OSError, RuntimeError, ValueError, TypeError, KeyError):
         log.debug("Objective lookup unavailable", exc_info=True)
     return ""
 
 
 def settle(rt, sid, rid, event, verdict):
     try:
-        if not rid or not (Path(rt.state_dir) / "shared_objectives.sqlite3").exists():
+        if not rid:
             return
         status = {"run.failed": "failed", "run.cancelled": "cancelled"}.get(
             event, "turn_finished"
@@ -245,7 +244,7 @@ def settle(rt, sid, rid, event, verdict):
                 "UPDATE objectives SET state=?,updated=? WHERE sid=? AND rid=? AND state='running'",
                 (status, time.time(), sid, rid),
             )
-    except Exception:
+    except (sqlite3.Error, OSError, RuntimeError, ValueError, TypeError, KeyError):
         log.debug("Objective settlement unavailable", exc_info=True)
 
 
@@ -259,7 +258,7 @@ def waiting_for_approval(rt, sid):
         return True
     try:
         return bool(lookup(session_id=sid))
-    except Exception:
+    except (sqlite3.Error, OSError, RuntimeError, ValueError, TypeError, KeyError):
         log.debug("Approval lookup unavailable", exc_info=True)
         return True
 
@@ -309,5 +308,5 @@ def observe_tool(rt, sid, rid, name):
                 "AND objectives.label LIKE 'Activity: %'",
                 (sid, rid, actor, label, now),
             )
-    except Exception:
+    except (sqlite3.Error, OSError, RuntimeError, ValueError, TypeError, KeyError):
         log.debug("Tool activity unavailable", exc_info=True)

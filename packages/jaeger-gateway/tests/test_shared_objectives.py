@@ -1,8 +1,9 @@
+import sqlite3
+import time
 from types import SimpleNamespace
 
 import pytest
-
-from jaeger_gateway import SessionEventHub
+from jaeger_gateway import GatewayStore, SessionEventHub
 from jaeger_gateway.coordinator import ACTIVE_RUN_CONTEXT
 from jaeger_gateway.global_events import GlobalEventBus
 from jaeger_gateway.runtime_modules.live_work_sources import active_runs
@@ -13,10 +14,22 @@ from jaeger_gateway.tools.tools_core_chat import register_core_chat_tools
 
 @pytest.fixture
 def runtime(tmp_path):
+    store = GatewayStore(tmp_path / "gateway.sqlite3")
     meta = {"a": {"bot_id": "alpha"}, "b": {}}
+    store.create_session(session_id="a", title="Alpha", metadata=meta["a"])
+    store.create_session(session_id="b", title="Ares", metadata=meta["b"])
+    orig_get = store.get_session
+
+    def get_session_with_live_meta(sid):
+        row = orig_get(sid)
+        if row is not None and sid in meta:
+            row["metadata"] = meta[sid]
+        return row
+
+    store.get_session = get_session_with_live_meta
     rt = SimpleNamespace(
         state_dir=tmp_path,
-        store=SimpleNamespace(get_session=lambda sid: {"metadata": meta[sid]}),
+        store=store,
         coordinator=SimpleNamespace(
             active_runs=lambda: [{"session_id": "a", "request_id": "r"}]
         ),
@@ -207,3 +220,79 @@ def test_no_tool_needed(runtime):
     runtime.hub.publish("a", "run.completed", {}, generation=gen)
     report = brief(runtime, context("b"), "ares", "status", False)
     assert "Inferred: Test audio" in report and "turn_finished" in report
+
+
+def test_objectives_live_in_gateway_store_without_standalone_db(runtime, tmp_path):
+    rt = runtime
+    ctx = context("a")
+    assert brief(rt, ctx, "alpha", "fix audio", False)
+    assert register(rt, ctx, "Fix audio playback", [{"title": "s1", "status": "done"}])
+    assert current(rt, "a", "r") == "Fix audio playback"
+    assert not (tmp_path / "shared_objectives.sqlite3").exists()
+    with rt.store._lock, rt.store._connect() as conn:
+        row = conn.execute(
+            "SELECT label, done, total, state FROM objectives WHERE sid=? AND rid=?",
+            ("a", "r"),
+        ).fetchone()
+    assert row is not None
+    assert (row["label"], row["done"], row["total"], row["state"]) == (
+        "Fix audio playback",
+        1,
+        1,
+        "running",
+    )
+
+
+def test_legacy_shared_objectives_migration_is_one_time_and_idempotent(tmp_path):
+    legacy = tmp_path / "shared_objectives.sqlite3"
+    now = time.time()
+    with sqlite3.connect(legacy) as conn:
+        conn.execute(
+            """CREATE TABLE objectives(
+                sid TEXT, rid TEXT, agent TEXT, label TEXT, done INTEGER, total INTEGER,
+                state TEXT, updated REAL, PRIMARY KEY(sid, rid))"""
+        )
+        conn.execute(
+            "INSERT INTO objectives VALUES(?,?,?,?,?,?,?,?)",
+            ("a", "r1", "alpha", "Legacy audio fix", 2, 4, "running", now),
+        )
+        conn.execute(
+            "INSERT INTO objectives VALUES(?,?,?,?,?,?,?,?)",
+            ("b", "r2", "ares", "Legacy gateway audit", 1, 1, "turn_finished", now - 60),
+        )
+
+    store = GatewayStore(tmp_path / "gateway.sqlite3")
+    store.create_session(session_id="a", title="Alpha", metadata={"bot_id": "alpha"})
+    store.create_session(session_id="b", title="Ares", metadata={})
+
+    with store._lock, store._connect() as conn:
+        rows = conn.execute(
+            "SELECT sid, rid, label, done, total, state FROM objectives ORDER BY sid"
+        ).fetchall()
+    assert [(r["sid"], r["rid"], r["label"], r["done"], r["total"], r["state"]) for r in rows] == [
+        ("a", "r1", "Legacy audio fix", 2, 4, "running"),
+        ("b", "r2", "Legacy gateway audit", 1, 1, "turn_finished"),
+    ]
+
+    # Mutate row in GatewayStore, then re-run migration: must be a no-op and preserve the update.
+    with store._lock, store._connect() as conn:
+        conn.execute(
+            "UPDATE objectives SET label = ? WHERE sid = ? AND rid = ?",
+            ("Updated in GatewayStore", "a", "r1"),
+        )
+    assert store.migrate_legacy_objectives(legacy) == 0
+    with store._lock, store._connect() as conn:
+        label = conn.execute(
+            "SELECT label FROM objectives WHERE sid = ? AND rid = ?", ("a", "r1")
+        ).fetchone()["label"]
+    assert label == "Updated in GatewayStore"
+
+    # Normal runtime reads work directly from migrated rows.
+    rt = SimpleNamespace(
+        state_dir=tmp_path,
+        store=store,
+        coordinator=SimpleNamespace(active_runs=lambda: [{"session_id": "a", "request_id": "r1"}]),
+        global_bus=GlobalEventBus(),
+        hub=SessionEventHub(),
+    )
+    assert current(rt, "a", "r1") == "Updated in GatewayStore"
