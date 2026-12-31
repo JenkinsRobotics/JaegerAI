@@ -187,19 +187,6 @@ BUILTIN_COOKBOOK: tuple[ModelRecipe, ...] = (
         tags=("image", "fast", "mlx"),
         notes="4-step fast local image generation on Apple Silicon Metal.",
     ),
-    ModelRecipe(
-        recipe_id="mlx/flux-dev-4bit",
-        name="FLUX.1 Dev (MLX 4-bit)",
-        modality="image_gen",
-        runtime="mlx",
-        pull_ref="dhairyashil/FLUX.1-dev-mflux-4bit",
-        quantization="4bit",
-        weights_gb=9.2,
-        kv_per_8k_gb=0.0,
-        default_ctx=0,
-        tags=("image", "quality", "mlx"),
-        notes="Higher-detail local image synthesis; keep LLM unloaded during generation on 32 GB.",
-    ),
     # --- Local Speech-to-Text (STT) ---
     ModelRecipe(
         recipe_id="mlx/whisper-large-v3-turbo",
