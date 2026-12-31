@@ -55,24 +55,11 @@ class ReadBudget:
         self._refusals = 0
 
     @property
-    def total_reads(self) -> int:
-        return self._total_reads
-
-    @property
     def refusals(self) -> int:
         return self._refusals
 
     def count_for_file(self, raw_path: str) -> int:
         return self._per_file.get(self._normalize_path(raw_path), 0)
-
-    def snapshot(self) -> dict[str, Any]:
-        return {
-            "max_reads_per_file": self.max_reads_per_file,
-            "max_reads_per_turn": self.max_reads_per_turn,
-            "total_reads": self._total_reads,
-            "refusals": self._refusals,
-            "per_file": dict(self._per_file),
-        }
 
     def _normalize_path(self, raw_path: str) -> str:
         text = str(raw_path or "").strip()

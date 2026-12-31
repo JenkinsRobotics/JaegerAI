@@ -389,9 +389,11 @@ def _initial_context(loop: AgentLoop, prompt: str, history) -> tuple[TurnContext
         if volatile_tail
         else prompt
     )
+    milestone_rule = loop._turn_milestone_rule.strip()
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": loop._effective_system_prompt()},
         *(dict(message) for message in history),
+        *([{"role": "user", "content": milestone_rule, "_synthetic_nudge": True}] if milestone_rule else []),
         {"role": "user", "content": user_content},
     ]
     ctx = TurnContext(session_id=loop._session_id, messages=messages)

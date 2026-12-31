@@ -41,7 +41,7 @@ from jaeger_models.providers import bind_activity_heartbeat, invoke_model_attemp
 from jaeger_tools.builtins import bind_tool_session
 from jaeger_contracts.context_receipt import ContextReceipt
 from jaeger_tools.registry import bind_tool_execution_controls
-from .prompt_compiler import CompiledPrompt, PromptKind, compile_prompt
+from .prompt_compiler import PromptKind, compile_prompt
 from .read_budget import ReadBudget
 
 from .auto_recovery import (
@@ -133,7 +133,7 @@ class AgentLoop:
         self._active_tool_set: set[str] = set()
         self._deferred_catalog_block: str = ""
         self._turn_tools_disabled: bool = False
-        self._last_compiled_prompt: CompiledPrompt | None = None
+        self._turn_milestone_rule: str = ""
         self._last_context_receipt: ContextReceipt | None = None
         self._read_budget = ReadBudget(workspace=self._workspace)
         self._read_budget_refused_in_batch: bool = False
@@ -717,7 +717,6 @@ class AgentLoop:
         """Compile turn policy/receipt, enforce zero-tool greetings, and pre-promote Domain Toolsets."""
         self._read_budget.reset()
         self._read_budget_refused_in_batch = False
-        self._milestone_policy_block = ""
         all_tools = [t for t in (self._tools.list_tools() or ()) if isinstance(t, Mapping) and t.get("name")]
         all_names = [str(t["name"]) for t in all_tools]
         raw_prompt = user_request if (user_request is not None and user_request.strip()) else prompt
@@ -726,7 +725,8 @@ class AgentLoop:
             kind, prompt=raw_prompt, base_sections=[("system_prompt", self._system_prompt)],
             available_tools=all_names, extra_sections=extra,
         )
-        self._last_compiled_prompt, self._last_context_receipt = compiled, compiled.receipt
+        self._last_context_receipt = compiled.receipt
+        self._turn_milestone_rule = next((s.text for s in compiled.sections if s.name == "milestone_policy"), "")
         if compiled.policy in ("greeting_zero_tools", "smalltalk_zero_tools"):
             self._turn_tools_disabled = True
             self._active_tool_order, self._active_tool_set, self._deferred_catalog_block = [], set(), ""

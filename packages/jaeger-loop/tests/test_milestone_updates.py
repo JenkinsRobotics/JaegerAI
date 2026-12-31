@@ -47,3 +47,42 @@ def test_milestone_policy_compiled_into_direct_task_turns_and_handles_eta() -> N
         available_tools=("shell",),
     )
     assert not any(s.name == "milestone_policy" for s in compiled_greeting.sections)
+
+
+def test_task_turn_sends_milestone_rule_without_rewriting_user_prompt(tmp_path) -> None:
+    from pathlib import Path
+
+    from jaeger_loop.loop import AgentLoop
+    from jaeger_models.router import ReplayModel
+    from jaeger_tools.registry import ToolRegistry
+
+    assert isinstance(tmp_path, Path)
+    model = ReplayModel([{"content": "Done.", "tool_calls": []}])
+    loop = AgentLoop(
+        model=model,
+        tools=ToolRegistry(workspace=tmp_path),
+        system_prompt="You are Jaeger.",
+        workspace=tmp_path,
+        progressive_tools=False,
+    )
+    loop.run_turn("Inspect the build output and report the ETA")
+    sent = model.calls[0]["messages"]
+    assert sent[0]["role"] == "system"
+    assert sent[0]["content"] == "You are Jaeger."
+    assert sent[-1]["role"] == "user"
+    assert sent[-1]["content"] == "Inspect the build output and report the ETA"
+    milestone = [m for m in sent if "<milestone_update_policy>" in str(m.get("content") or "")]
+    assert len(milestone) == 1
+    assert "Include a grounded ETA." in milestone[0]["content"]
+
+    greet = ReplayModel([{"content": "Hi.", "tool_calls": []}])
+    gloop = AgentLoop(
+        model=greet,
+        tools=ToolRegistry(workspace=tmp_path),
+        system_prompt="You are Jaeger.",
+        workspace=tmp_path,
+        progressive_tools=False,
+    )
+    gloop.run_turn("hello")
+    gsent = greet.calls[0]["messages"]
+    assert not any("<milestone_update_policy>" in str(m.get("content") or "") for m in gsent)
