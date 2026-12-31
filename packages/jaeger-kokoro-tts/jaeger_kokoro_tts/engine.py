@@ -50,9 +50,9 @@ from ._engine_helpers import (
     _HF_TRUE_VALUES,
     _env_true,
     ensure_hf_offline_if_cached,
-    _ESPEAK_SAFE_PATH_LEN,
-    _ESPEAK_SHORT_MIRROR_ROOT,
-    ensure_short_espeak_paths,
+    _neutralize_espeak_in_loaded_modules,
+    configure_no_espeak_g2p,
+    skip_unknown_word,
     REFERENCE_SAMPLE_RATE,
     _MlxResult,
     _LIPS,
@@ -249,10 +249,7 @@ class KokoroTTS:
                             warnings.simplefilter("ignore")
                             import mlx_audio  # noqa: F401 — absent off Apple Silicon
                             ensure_hf_offline_if_cached(KOKORO_MLX_REPO, self.voice)
-                            # Same espeak path fix as below, and the same
-                            # ordering: after misaki.espeak is imported.
-                            import misaki.espeak  # noqa: F401
-                            ensure_short_espeak_paths()
+                            _neutralize_espeak_in_loaded_modules()
                             self._pipeline = _MlxPipeline(self.lang)
                         self.compute = "mlx"
                         log("kokoro", "Kokoro on the Apple GPU (MLX).")
@@ -286,19 +283,8 @@ class KokoroTTS:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore", category=UserWarning)
                     warnings.simplefilter("ignore", category=FutureWarning)
-                    # Fresh-venv-only native crash fix: espeak-ng's
-                    # fixed-size C path buffer breaks on long install
-                    # paths. `import kokoro` is what FIRST imports
-                    # misaki.espeak (not our own top-level import), and
-                    # misaki.espeak's own module-level code re-applies
-                    # EspeakWrapper.set_library/set_data_path with the
-                    # raw (possibly-too-long) site-packages path — so our
-                    # override must run AFTER this import, not before, or
-                    # misaki's own call clobbers it. See
-                    # ensure_short_espeak_paths()'s docstring for the
-                    # full root-cause writeup.
                     from kokoro import KPipeline
-                    ensure_short_espeak_paths()
+                    _neutralize_espeak_in_loaded_modules()
                     if self._bundled_assets is not None:
                         from kokoro import KModel
                         model = KModel(

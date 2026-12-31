@@ -112,89 +112,44 @@ def ensure_hf_offline_if_cached(
     log("kokoro", f"{repo_id!r} fully cached — forcing HF_HUB_OFFLINE "
         "(no Hub freshness checks at boot).")
     return True
-# ---------------------------------------------------------------------------
-# espeak-ng data-path length workaround (0.9 from-scratch-install fix).
-#
-# ROOT CAUSE (diagnosed empirically, not guessed): the ``espeakng-loader``
-# wheel's bundled ``libespeak-ng.dylib`` has a FIXED-SIZE internal C path
-# buffer. When ``espeakng_loader.get_data_path()`` (a path inside whatever
-# venv's site-packages the wheel happens to be installed into) is longer
-# than ~150 characters, ``espeak_Initialize()`` silently fails to use it,
-# falls back to the wheel's CI-build-time-baked absolute path (e.g.
-# ``<home>/work/espeakng-loader/.../espeak-ng-data``), can't find
-# ``phontab`` there, and hard-exits(1) from inside the C library — no
-# Python exception, no traceback, just process death. Verified via a
-# binary search sweep: identical dylib + data, byte-for-byte, works at a
-# 150-char data path and fails at 152. This is why it only ever showed up
-# in freshly-built venvs: NOT because the venv is "fresh," but because
-# fresh venvs in this project's flow tend to live under longer paths
-# (sandboxed CI checkouts, session-scoped scratch dirs) than a long-lived
-# hand-built dev venv — a mature venv at a short path never hit it, and a
-# fresh venv at a short path never will either (confirmed both ways).
-#
-# FIX: mirror the loader's dylib + data dir into a short, fixed location
-# under /tmp (always short, always present, OS-guaranteed) the first time
-# the resolved path is too long, and point phonemizer's EspeakWrapper at
-# the mirror instead. Idempotent (checked by mtime), cheap (~20MB copy,
-# once), and applied BEFORE kokoro/misaki ever construct a real espeak
-# backend (misaki's own module-level ``EspeakWrapper.set_library()`` call
-# is harmless — it only sets an override string; the C library isn't
-# touched until a backend is actually constructed, which kokoro defers to
-# ``KPipeline()`` construction, not import time).
-_ESPEAK_SAFE_PATH_LEN = 130  # conservative; empirical break point is ~151
-_ESPEAK_SHORT_MIRROR_ROOT = "/tmp/jaeger-espeak-ng"
 
 
-def ensure_short_espeak_paths() -> None:
-    """If espeakng_loader's data path is long enough to hit espeak-ng's
-    fixed-size C path buffer, mirror it to a short /tmp path and point
-    phonemizer's EspeakWrapper there. No-op (and cheap) otherwise."""
-    try:
-        import espeakng_loader
-    except ImportError:
-        _LOGGER.debug("espeakng_loader is not installed", exc_info=True)
-        return  # not installed — kokoro's own import will fail loudly
+class _DisabledEspeakModule:
+    """Stub module that prevents Kokoro/mlx-audio from loading GPL espeak-ng."""
 
-    lib_path = espeakng_loader.get_library_path()
-    data_path = espeakng_loader.get_data_path()
-    if len(data_path) < _ESPEAK_SAFE_PATH_LEN:
-        target_lib, target_data = lib_path, data_path
-    else:
-        import shutil
+    class EspeakFallback:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("espeak fallback disabled by license policy")
 
-        mirror = os.path.join(
-            _ESPEAK_SHORT_MIRROR_ROOT, f"v{os.path.basename(data_path.rstrip('/'))}"
-        )
-        target_lib = os.path.join(mirror, os.path.basename(lib_path))
-        target_data = os.path.join(mirror, "espeak-ng-data")
-        marker = os.path.join(mirror, ".source")
-        needs_copy = not (
-            os.path.isfile(target_lib)
-            and os.path.isdir(target_data)
-            and os.path.isfile(marker)
-            and open(marker).read().strip() == lib_path
-        )
-        if needs_copy:
-            os.makedirs(mirror, exist_ok=True)
-            shutil.copy2(lib_path, target_lib)
-            data_target_tmp = target_data + ".tmp"
-            if os.path.isdir(data_target_tmp):
-                shutil.rmtree(data_target_tmp)
-            shutil.copytree(data_path, data_target_tmp)
-            if os.path.isdir(target_data):
-                shutil.rmtree(target_data)
-            os.replace(data_target_tmp, target_data)
-            with open(marker, "w") as f:
-                f.write(lib_path)
-            log("kokoro",
-                f"espeak-ng data path too long for the bundled "
-                f"library's internal buffer ({len(data_path)} chars) — "
-                f"mirrored to {mirror!r}.", level="warn"
-            )
+    class EspeakG2P:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("espeak G2P disabled by license policy")
 
-    from phonemizer.backend.espeak.wrapper import EspeakWrapper
-    EspeakWrapper.set_library(target_lib)
-    EspeakWrapper.set_data_path(target_data)
+
+def skip_unknown_word(_token: Any = None) -> tuple[None, None]:
+    """Explicit OOV fallback callable for misaki.en.G2P (skips unknown words without espeak)."""
+    return None, None
+
+
+def _neutralize_espeak_in_loaded_modules() -> None:
+    """Prevent mlx-audio / kokoro from constructing an EspeakFallback."""
+    import sys
+
+    disabled = _DisabledEspeakModule()
+    mlx_kp = sys.modules.get("mlx_audio.tts.models.kokoro.pipeline")
+    if mlx_kp is not None and hasattr(mlx_kp, "_get_misaki_espeak"):
+        mlx_kp._get_misaki_espeak = lambda: disabled
+    kokoro_kp = sys.modules.get("kokoro.pipeline")
+    if kokoro_kp is not None and hasattr(kokoro_kp, "espeak"):
+        kokoro_kp.espeak = disabled
+
+
+def configure_no_espeak_g2p(pipe: Any) -> Any:
+    """Ensure a Kokoro pipeline uses bare misaki with no espeak fallback."""
+    g2p = getattr(pipe, "g2p", None)
+    if g2p is not None and hasattr(g2p, "fallback"):
+        g2p.fallback = skip_unknown_word
+    return pipe
 
 
 # Sample rate the AEC reference buffer is expected to run at. AEC math
@@ -322,7 +277,8 @@ class _MlxPipeline:
         import io
         with contextlib.redirect_stdout(io.StringIO()):   # it print()s on load
             self._model = load_model(KOKORO_MLX_REPO)
-            self._pipe = self._model._get_pipeline(lang)
+            _neutralize_espeak_in_loaded_modules()
+            self._pipe = configure_no_espeak_g2p(self._model._get_pipeline(lang))
         self._lang, self._vocab = lang, self._model.vocab
         # ponytail: one render at a time. Two threads rendering at once
         # worked when tried, but MLX does not promise it; drop the lock
@@ -338,7 +294,8 @@ class _MlxPipeline:
         lang = voice[:1]
         if lang == self._lang or lang not in ("a", "b"):
             return self._pipe
-        return self._model._get_pipeline(lang)
+        _neutralize_espeak_in_loaded_modules()
+        return configure_no_espeak_g2p(self._model._get_pipeline(lang))
 
     def __call__(self, text: str, *, voice: str, speed: float = 1.0):
         with self._lock:

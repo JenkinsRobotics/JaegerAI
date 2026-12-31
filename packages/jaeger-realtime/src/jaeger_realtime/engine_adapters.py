@@ -192,7 +192,34 @@ class _BaseMlxTtsAdapter:
         )
 
 
+def _skip_unknown_word(_token: Any = None) -> tuple[None, None]:
+    return None, None
+
+
+class _DisabledEspeakModule:
+    class EspeakFallback:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("espeak fallback disabled by license policy")
+
+    class EspeakG2P:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("espeak G2P disabled by license policy")
+
+
 class KokoroTtsAdapter(_BaseMlxTtsAdapter):
+    def _ensure_model(self) -> Any:
+        import sys
+
+        model = super()._ensure_model()
+        mlx_kp = sys.modules.get("mlx_audio.tts.models.kokoro.pipeline")
+        if mlx_kp is not None and hasattr(mlx_kp, "_get_misaki_espeak"):
+            mlx_kp._get_misaki_espeak = lambda: _DisabledEspeakModule()
+        for pipe in getattr(model, "_pipelines", {}).values():
+            g2p = getattr(pipe, "g2p", None)
+            if g2p is not None and hasattr(g2p, "fallback"):
+                g2p.fallback = _skip_unknown_word
+        return model
+
     def __init__(self, model_id: str = "mlx-community/Kokoro-82M-bf16", default_voice: str = "af_heart") -> None:
         super().__init__(
             name="kokoro",

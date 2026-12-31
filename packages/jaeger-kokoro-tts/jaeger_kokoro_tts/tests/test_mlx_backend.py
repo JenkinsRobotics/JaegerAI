@@ -20,15 +20,11 @@ def fake_torch_kokoro(monkeypatch):
     mod = types.ModuleType("kokoro")
     mod.KPipeline = lambda **kw: built.append(kw) or "torch-pipeline"
     monkeypatch.setitem(sys.modules, "kokoro", mod)
-    monkeypatch.setattr(eng, "ensure_short_espeak_paths", lambda: None)
     monkeypatch.setattr(eng, "ensure_hf_offline_if_cached", lambda *a, **k: True)
     monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
     monkeypatch.delenv("JAEGER_KOKORO_BACKEND", raising=False)
     monkeypatch.setattr(eng, "_APPLE_SILICON", True)
     monkeypatch.setitem(sys.modules, "mlx_audio", types.ModuleType("mlx_audio"))
-    espeak = types.ModuleType("misaki.espeak")
-    monkeypatch.setitem(sys.modules, "misaki", types.ModuleType("misaki"))
-    monkeypatch.setitem(sys.modules, "misaki.espeak", espeak)
     return built
 
 
@@ -99,3 +95,12 @@ def test_a_british_voice_is_read_with_british_rules():
     pipe._model = types.SimpleNamespace(_get_pipeline=read)
     heard = lambda voice: chr(int(next(iter(pipe("hi", voice=voice))).audio[0]))
     assert [heard("af_heart"), heard("bf_emma"), heard("am_adam"), heard("jf_alpha")] == ["a", "b", "a", "a"]
+
+
+def test_no_espeak_fallback_is_configured_on_pipeline():
+    """Kokoro pipelines must use bare misaki with OOV skip fallback, never espeak."""
+    fake_g2p = types.SimpleNamespace(fallback="espeak-placeholder")
+    fake_pipe = types.SimpleNamespace(g2p=fake_g2p)
+    eng.configure_no_espeak_g2p(fake_pipe)
+    assert fake_g2p.fallback is eng.skip_unknown_word
+    assert fake_g2p.fallback("oovword") == (None, None)

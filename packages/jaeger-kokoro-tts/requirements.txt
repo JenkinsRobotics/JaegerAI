@@ -7,7 +7,12 @@
 # Standalone package: uses in-package `_bus_compat.py` (no external jaeger-os wheel required).
 
 # --- the Kokoro engine itself ---
-kokoro>=0.9.4
+# Bare misaki (Apache-2.0) without [en] extras: avoids GPL espeakng-loader and
+# phonemizer-fork. Unmodified LGPL num2words is permitted by scripts/license_policy.json.
+# Do NOT add kokoro>=0.9.4 or misaki[en] here (they pull espeakng-loader/phonemizer-fork).
+misaki>=0.9.4
+num2words>=0.5.14
+spacy>=3.8
 # Kokoro on the Apple GPU: 3-4x faster than PyTorch on the CPU. Apple
 # Silicon only; anywhere else the engine uses the PyTorch path above.
 # 0.6.4 is the version it was run on.
