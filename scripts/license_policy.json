@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "policy_summary": "Strict commercial-OK permissive SPDX allowlist. CC-BY (all versions, including 4.0/3.0 and NC/ND/SA) denied everywhere. LGPL allowed only when manifest/allowlist entry carries unmodified=true. espeak-ng, espeakng-loader, and phonemizer-fork explicitly denied by name.",
+  "policy_summary": "Strict commercial-OK permissive SPDX allowlist. CC-BY (all versions, including 4.0/3.0 and NC/ND/SA) denied everywhere. LGPL allowed only when manifest/allowlist entry carries unmodified=true. espeak-ng, espeakng-loader, phonemizer, and phonemizer-fork explicitly denied by name.",
   "allowed_code_spdx": [
     "Apache-2.0",
     "MIT",
@@ -30,6 +30,7 @@
   "denied_packages": [
     "espeak-ng",
     "espeakng-loader",
+    "phonemizer",
     "phonemizer-fork"
   ],
   "allowed_with_exceptions": [
@@ -114,7 +115,7 @@
     },
     {
       "id": "restricted_model_license",
-      "pattern": "(?<![a-z0-9])(?:llama[-_ ]?[23]|gemma(?:[-_ ]terms)?|nvidia[-_ ]?(?:open[-_ ]?model|proprietary)|qwen[-_ ]?research|deepseek[-_ ]?model|mistral[-_ ]?non[-_ ]?production)"
+      "pattern": "(?<![a-z0-9])(?:llama[-_ ]?[23]|gemma(?:[-_ ]terms)?|nvidia[-_ ]?(?:open[-_ ]?model|proprietary)|qwen[-_ ]?research|deepseek[-_ ]?model|mistral[-_ ]?(?:non[-_ ]?production|research))"
     },
     {
       "id": "proprietary_or_unknown",

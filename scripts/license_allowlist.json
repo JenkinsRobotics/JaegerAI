@@ -63,6 +63,10 @@
       "license": "LGPL-3.0-only",
       "unmodified": true,
       "reason": "Optional Qt binding runtime multi-licensed LGPL-3.0-only OR GPL; dynamically linked unmodified under LGPL-3.0-only."
+    },
+    "pyaec": {
+      "license": "MIT",
+      "reason": "Python bindings by thewh1teagle to https://github.com/thewh1teagle/aec-rs (verified MIT LICENSE and Cargo.toml license='MIT' on upstream repo); pyaec 1.0.1 wheel METADATA omitted the License header. Unused in JaegerAI code."
     }
   },
   "npm_packages": {}

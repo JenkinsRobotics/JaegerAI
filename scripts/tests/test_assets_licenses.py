@@ -151,17 +151,8 @@ def test_unlisted_code_referenced_asset_fails(tmp_path: Path) -> None:
     assert findings[0].asset_id == "mlx-community/unlisted-model-7b"
 
 
-def test_repo_manifest_covers_all_code_assets_and_flags_known_disallowed() -> None:
+def test_repo_manifest_covers_all_code_assets_and_passes_strict_policy() -> None:
     policy = load_policy()
     count, findings = cal.validate_manifest(cal.DEFAULT_MANIFEST, policy, repo_root=cal.REPO_ROOT, check_code_coverage=True)
-    assert count >= 22
-    unlisted = [f for f in findings if f.scope == "unlisted_asset"]
-    assert unlisted == [], f"Unlisted assets found in repo: {unlisted}"
-    flagged_ids = {f.asset_id for f in findings}
-    assert {
-        "mlx-community/parakeet-tdt-0.6b-v2",
-        "kyutai/moshiko-mlx-q4",
-        "mlx-community/Llama-3.2-3B-Instruct-4bit",
-        "mlx-community/gemma-3-12b-it-qat-4bit",
-        "espeak-ng",
-    }.issubset(flagged_ids)
+    assert count >= 21
+    assert findings == [], f"License gate findings remain in repo: {findings}"
