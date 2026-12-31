@@ -165,6 +165,58 @@ def append_bot_dm_message(
         return None
 
 
+def _resolve_worker_owner(
+    worker: Mapping[str, Any],
+    assignments_by_agent: Mapping[str, Any],
+    subagent_meta: Mapping[str, Any],
+) -> str:
+    """Resolve explicit owner for a running Worker before falling back to role matching."""
+    for key in ("owner_agent", "ownerAgent", "parent_agent_id", "parentAgentId"):
+        val = str(worker.get(key) or "").strip().lower()
+        if val:
+            return val
+    aid = str(worker.get("agent_id") or "").strip()
+    if aid:
+        meta = subagent_meta.get(aid)
+        if isinstance(meta, Mapping):
+            for key in ("owner_agent", "ownerAgent", "parent_agent_id", "parentAgentId"):
+                val = str(meta.get(key) or "").strip().lower()
+                if val:
+                    return val
+        asg = assignments_by_agent.get(aid)
+        if asg is not None:
+            for attr in ("parent_agent_id", "owner_agent", "assignee"):
+                val = str(getattr(asg, attr, "") or "").strip().lower()
+                if val and val != aid.lower():
+                    return val
+            req = str(getattr(asg, "requester", "") or "").strip().lower()
+            if req.startswith("sess_bot_"):
+                return req.removeprefix("sess_bot_")
+    return ""
+
+
+def _match_running_worker(
+    bot_id: str,
+    running_agents: list[dict[str, Any]],
+    assignments_by_agent: Mapping[str, Any],
+    subagent_meta: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    target = str(bot_id or "").strip().lower()
+    # Pass 1: explicit owner attribution (owner_agent / ownerAgent / assignment parent owner).
+    for worker in running_agents:
+        owner = _resolve_worker_owner(worker, assignments_by_agent, subagent_meta)
+        if owner and owner == target:
+            return worker
+    # Pass 2: fallback to role match ONLY when the worker has no explicit owner.
+    for worker in running_agents:
+        owner = _resolve_worker_owner(worker, assignments_by_agent, subagent_meta)
+        if owner:
+            continue
+        if str(worker.get("role") or "").strip().lower() == target:
+            return worker
+    return None
+
+
 def list_bots_status(rt: Any, *, include_disabled: bool = False) -> dict[str, Any]:
     """Return all specialist bots with live presence, routing config, pending questions, and last DM preview."""
     running_agents = [
@@ -172,6 +224,12 @@ def list_bots_status(rt: Any, *, include_disabled: bool = False) -> dict[str, An
         if a.get("status") == "running"
     ]
     all_assignments = rt.assignments.list_assignments(limit=60)
+    assignments_by_agent = {
+        str(getattr(a, "agent_id", "") or ""): a
+        for a in all_assignments
+        if getattr(a, "agent_id", None)
+    }
+    subagent_meta = getattr(rt, "_subagent_meta", None) or {}
     bot_colors = {
         "coder": "#38bdf8",
         "ops": "#f59e0b",
@@ -182,7 +240,7 @@ def list_bots_status(rt: Any, *, include_disabled: bool = False) -> dict[str, An
     }
     bots_out: list[dict[str, Any]] = []
     for bot in rt.bot_roster.list_bots(enabled_only=not include_disabled):
-        live = next((a for a in running_agents if str(a.get("role") or "") == bot.bot_id), None)
+        live = _match_running_worker(bot.bot_id, running_agents, assignments_by_agent, subagent_meta)
         bot_asgs = [a for a in all_assignments if a.assignee == bot.bot_id]
         waiting = [a for a in bot_asgs if a.status == "needs_person"]
         sid = f"sess_bot_{bot.bot_id}"
@@ -196,18 +254,25 @@ def list_bots_status(rt: Any, *, include_disabled: bool = False) -> dict[str, An
         specialty_text = str(getattr(bot, "specialty", "") or "").strip()
         if waiting:
             presence = "waiting"
+            status = "waiting_on_you"
             status_line = f"Waiting on you: {(waiting[0].question or waiting[0].title)[:90]}"
         elif live is not None:
-            meta = rt._subagent_meta.get(str(live.get("agent_id") or "")) or {}
+            meta = subagent_meta.get(str(live.get("agent_id") or "")) or {}
             presence = "working"
+            status = "working"
             status_line = str(meta.get("task") or live.get("title") or "Working…")[:90]
         else:
             presence = "idle"
+            status = "idle"
             status_line = (specialty_text or "Ready")[:90]
+        is_lead = bool(getattr(bot, "is_chief", False)) or bot.bot_id in ("jaeger", "chief")
+        level = "lead" if is_lead else ("worker" if getattr(bot, "kind", "agent") == "worker" else "teammate")
         bots_out.append({
             "bot_id": bot.bot_id,
             "name": bot.name,
             "kind": getattr(bot, "kind", "agent"),
+            "level": level,
+            "status": status,
             "aliases": list(getattr(bot, "aliases", ())),
             "role": specialty_text or bot.name,
             "specialty": specialty_text,

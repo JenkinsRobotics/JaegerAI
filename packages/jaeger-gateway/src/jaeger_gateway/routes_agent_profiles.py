@@ -11,6 +11,7 @@ from jaeger_memory import SpecialistMemoryStore
 
 from . import native_identity
 from .routes_helpers import SCOPES_KEY, is_owner_actor
+from .routes_teammates import _resolve_roster, register_teammate_routes
 from .runtime_modules.specialist_memory_identity import (
     canonical_specialist_id,
     delete_specialist_note,
@@ -72,7 +73,8 @@ def register_agent_profile_routes(app: web.Application, store: GatewayStore) -> 
     async def identity(request):
         body = await owner_body(request)
         key = request.match_info['agent_id']
-        result = await asyncio.to_thread(native_identity.load, store, key)
+        roster = _resolve_roster(app, store)
+        result = await asyncio.to_thread(native_identity.load, store, key, roster=roster)
         if not result:
             raise web.HTTPNotFound()
         agent, data = result
@@ -204,4 +206,5 @@ def register_agent_profile_routes(app: web.Application, store: GatewayStore) -> 
     app.router.add_get(mem_path, specialist_memory, allow_head=False)
     app.router.add_post(mem_path, specialist_memory)
     app.router.add_delete(mem_path + '/{note_id}', delete_specialist_memory)
+    register_teammate_routes(app, store)
 

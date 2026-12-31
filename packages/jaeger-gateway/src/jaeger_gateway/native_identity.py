@@ -51,10 +51,39 @@ def save(db, key, data):
     )
 
 
-def load(store, key):
-    agent = next((a for a in BUILTIN_SPECIALIST_AGENTS if a.agent_id == key), None)
-    if not agent and not key.startswith("profile-"):
+def _load_roster_teammate(store, key, roster=None):
+    """Resolve a known Teammate from BotRoster so it gets an editable default identity."""
+    from jaeger_orchestration.roster import BotRoster
+
+    active_roster = roster
+    if active_roster is None and getattr(store, "db_path", None) is not None:
+        roster_dir = store.db_path.parent
+        if (roster_dir / "bot_roster.json").exists():
+            active_roster = BotRoster(roster_dir)
+    if active_roster is None or not hasattr(active_roster, "get"):
         return None
+    norm = str(key or "").strip().lower()
+    bot = active_roster.get(norm)
+    if bot is None and hasattr(active_roster, "list_bots"):
+        for item in active_roster.list_bots(enabled_only=False):
+            aliases = [str(a).strip().lower() for a in (getattr(item, "aliases", ()) or ())]
+            if str(item.bot_id).strip().lower() == norm or norm in aliases:
+                bot = item
+                break
+    if bot is None:
+        return None
+    return SpecialistAgent(
+        bot.bot_id,
+        bot.name or bot.bot_id,
+        bot.specialty or "Teammate",
+        "",
+        bot.instructions or "Offer practical, evidence-based assistance.",
+        read_only=False,
+    )
+
+
+def load(store, key, *, roster=None):
+    agent = next((a for a in BUILTIN_SPECIALIST_AGENTS if a.agent_id == key), None)
     data = {}
     if hasattr(store, "_connect"):
         with store._connect() as db:
@@ -77,12 +106,16 @@ def load(store, key):
                         "Offer practical, evidence-based assistance.",
                         read_only=False,
                     )
-            if "nexus_identities" in tables:
+            if not agent:
+                agent = _load_roster_teammate(store, key, roster=roster)
+            if agent and "nexus_identities" in tables:
                 row = db.execute(
                     "SELECT data FROM nexus_identities WHERE agent_id=?", (key,)
                 ).fetchone()
                 if row:
                     data = validate(json.loads(row[0]))
+    elif not agent:
+        agent = _load_roster_teammate(store, key, roster=roster)
     return (agent, defaults(agent, data.get("expertise", "")) | data) if agent else None
 
 
