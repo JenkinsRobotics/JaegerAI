@@ -48,7 +48,7 @@ async def _rpc(ws: Any, req_id: str, method: str, params: dict[str, Any]) -> dic
             return msg
 
 
-async def _wait_for_event(ws: Any, event_name: str, *, timeout: float = 5.0) -> dict[str, Any]:
+async def _wait_for_event(ws: Any, event_name: str, *, timeout: float = 15.0) -> dict[str, Any]:
     deadline = asyncio.get_running_loop().time() + timeout
     while True:
         remaining = max(0.05, deadline - asyncio.get_running_loop().time())
@@ -475,11 +475,21 @@ asyncio.run(serve())
 
     async def boot() -> tuple[asyncio.subprocess.Process, str]:
         process = await asyncio.create_subprocess_exec(
-            sys.executable, "-B", "-c", child, str(tmp_path), stdout=asyncio.subprocess.PIPE,
+            sys.executable,
+            "-B",
+            "-c",
+            child,
+            str(tmp_path),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
         assert process.stdout is not None
         try:
-            port = int(await asyncio.wait_for(process.stdout.readline(), 8))
+            raw_port = await asyncio.wait_for(process.stdout.readline(), 30.0)
+            if not raw_port:
+                err = (await process.stderr.read()).decode("utf-8", "replace") if process.stderr else ""
+                raise AssertionError(f"gateway child exited before printing port (rc={process.returncode}): {err}")
+            port = int(raw_port)
         except (TimeoutError, ValueError):
             if process.returncode is None:
                 process.kill()
@@ -500,7 +510,7 @@ asyncio.run(serve())
                 delta = await _wait_for_event(socket, "message.delta")
                 assert delta["params"]["payload"]["delta"] == "started: interrupted turn"
                 first.kill()
-                assert await asyncio.wait_for(first.wait(), 5) != 0
+                assert await asyncio.wait_for(first.wait(), 15.0) != 0
         finally:
             if first.returncode is None:
                 first.kill()

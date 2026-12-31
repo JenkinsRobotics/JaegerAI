@@ -1,7 +1,7 @@
 """Archive tests use synthetic history and an isolated Gateway database."""
 import io
 import json
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -25,11 +25,12 @@ def export_bytes(updated=20, text="hidden blue envelope"):
                 "other": node("root", [], "Look in the piano", "assistant"),
             }}
     data = io.BytesIO()
+    fixed_time = (2026, 1, 1, 0, 0, 0)
     with ZipFile(data, "w") as out:
-        out.writestr("conversations-001.json", json.dumps([chat]))
-        out.writestr("conversations-002.json", json.dumps([chat]))
-        out.writestr("nested/file-abc-map.txt", "keep original")
-        out.writestr("projects/index.json", "{}")
+        out.writestr(ZipInfo("conversations-001.json", date_time=fixed_time), json.dumps([chat]))
+        out.writestr(ZipInfo("conversations-002.json", date_time=fixed_time), json.dumps([chat]))
+        out.writestr(ZipInfo("nested/file-abc-map.txt", date_time=fixed_time), "keep original")
+        out.writestr(ZipInfo("projects/index.json", date_time=fixed_time), "{}")
     return data.getvalue()
 
 
@@ -115,10 +116,11 @@ async def test_archive_http(tmp_path):
         assert (await client.get(f"{base}/search")).status == 403
         assert (await client.get(f"{base}/search", headers={"X-Jaeger-Import": "1", "Origin": "https://example.org"})).status == 403
         headers = {"X-Jaeger-Import": "1", "Content-Type": "application/zip"}
-        preview = await client.post(f"{base}/preview", data=export_bytes(), headers=headers)
+        payload = export_bytes()
+        preview = await client.post(f"{base}/preview", data=payload, headers=headers)
         assert preview.status == 200, await preview.text()
         headers["X-Jaeger-Export-SHA256"] = (await preview.json())["sha256"]
-        receipt = await client.post(f"{base}/import", data=export_bytes(), headers=headers)
+        receipt = await client.post(f"{base}/import", data=payload, headers=headers)
         assert receipt.status == 200, await receipt.text()
         hits = await (await client.get(f"{base}/search?q=envelope", headers=headers)).json()
         thread = await client.get(f"{base}/thread/{hits['results'][0]['revision']}", headers=headers)

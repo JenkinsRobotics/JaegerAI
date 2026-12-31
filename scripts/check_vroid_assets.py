@@ -338,7 +338,7 @@ def validate_class_declaration(data: dict[str, Any], rule: dict[str, Any]) -> li
 def _repo_files(root: Path) -> list[str]:
     files: list[str] = []
     for current, dirs, names in os.walk(root, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d != ".git")
+        dirs[:] = sorted(d for d in dirs if d not in {".git", "node_modules", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache"})
         base = Path(current)
         for d in dirs:
             if (base / d).is_symlink():
