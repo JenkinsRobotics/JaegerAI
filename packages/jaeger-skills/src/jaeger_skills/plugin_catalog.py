@@ -24,29 +24,42 @@ _PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
 _SKIP_HASH_NAMES = frozenset({"__pycache__", ".DS_Store", ".git"})
 
-# Explicitly allowed permissive SPDX identifiers (case-folded lookup).
-ALLOWED_LICENSES: dict[str, str] = {
-    "apache-2.0": "Apache-2.0",
-    "mit": "MIT",
-    "bsd-2-clause": "BSD-2-Clause",
-    "bsd-3-clause": "BSD-3-Clause",
-    "isc": "ISC",
-    "mpl-2.0": "MPL-2.0",
-    "0bsd": "0BSD",
-    "cc0-1.0": "CC0-1.0",
-    "zlib": "Zlib",
-    "psf-2.0": "PSF-2.0",
-    "python-2.0": "Python-2.0",
-    "bsl-1.0": "BSL-1.0",
-}
+def _load_shared_license_policy() -> dict:
+    """Load the shared commercial-OK SPDX policy from scripts/license_policy.json."""
+    for parent in Path(__file__).resolve().parents:
+        candidate = parent / "scripts" / "license_policy.json"
+        if candidate.is_file():
+            return json.loads(candidate.read_text(encoding="utf-8"))
+    # Fallback mirrors scripts/license_policy.json when installed outside a repo checkout.
+    return {
+        "allowed_code_spdx": [
+            "Apache-2.0", "MIT", "MIT-0", "MIT-CMU", "BSD-2-Clause", "BSD-3-Clause",
+            "0BSD", "ISC", "Zlib", "Unicode-DFS-2016", "Unicode-3.0", "PSF-2.0",
+            "Python-2.0", "CC0-1.0", "Unlicense", "BlueOak-1.0.0", "BSL-1.0", "MPL-2.0",
+        ],
+        "allowed_asset_only_spdx": ["CC-BY-4.0", "CC-BY-3.0", "OFL-1.1"],
+        "allowed_with_exceptions": [
+            "LLVM-exception", "Swift-exception", "Universal-FOSS-exception-1.0", "Font-exception-2.0",
+        ],
+        "spdx_aliases": {},
+        "denied_families": [
+            {"id": "agpl", "pattern": r"(?<![a-z0-9])agpl|affero"},
+            {"id": "lgpl", "pattern": r"(?<![a-z0-9])lgpl|lesser general public license"},
+            {"id": "gpl", "pattern": r"(?<![a-z0-9])gpl|gnu general public license"},
+            {"id": "proprietary_or_unknown", "pattern": r"^(?:|unknown|none|unlicensed|noassertion|proprietary)$"},
+        ],
+    }
 
-_UNLICENSED_TOKENS = frozenset(
-    {"", "none", "unlicensed", "noassertion", "unknown", "proprietary", "all-rights-reserved"}
+
+SHARED_LICENSE_POLICY: dict = _load_shared_license_policy()
+ALLOWED_LICENSES: dict[str, str] = {s.lower(): s for s in SHARED_LICENSE_POLICY["allowed_code_spdx"]}
+_ASSET_ONLY_LICENSES: dict[str, str] = {s.lower(): s for s in SHARED_LICENSE_POLICY.get("allowed_asset_only_spdx", [])}
+_ALLOWED_WITH_EXCEPTIONS: dict[str, str] = {s.lower(): s for s in SHARED_LICENSE_POLICY.get("allowed_with_exceptions", [])}
+_SPDX_ALIASES: dict[str, str] = {k.lower(): v for k, v in SHARED_LICENSE_POLICY.get("spdx_aliases", {}).items()}
+_DENIED_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (d["id"], re.compile(d["pattern"], re.IGNORECASE)) for d in SHARED_LICENSE_POLICY.get("denied_families", [])
 )
-_FORBIDDEN_COPYLEFT_RE = re.compile(
-    r"(?:^|[^a-z0-9])(?:a?gpl(?:v?[0-9]+(?:\.[0-9]+)?)?(?:-[0-9]+\.[0-9]+)?(?:-(?:only|or-later))?|gnu\s+(?:affero\s+)?general\s+public\s+license)(?:$|[^a-z0-9])",
-    re.IGNORECASE,
-)
+_SPDX_TOKEN_RE = re.compile(r"\(|\)|\bAND\b|\bOR\b|\bWITH\b|[^\s()]+")
 
 
 class PluginCatalogError(RuntimeError):
@@ -142,48 +155,96 @@ def validate_plugin_id(plugin_id: str) -> str:
 
 
 def _check_single_license_atom(atom: str) -> LicenseCheckResult:
-    cleaned = atom.strip().strip("()")
-    base = re.split(r"\s+WITH\s+", cleaned, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+    base = " ".join(atom.strip().split())
     lowered = base.lower()
-    if lowered in _UNLICENSED_TOKENS:
-        return LicenseCheckResult(False, base, "Unlicensed or missing license declaration")
-    if _FORBIDDEN_COPYLEFT_RE.search(lowered):
-        return LicenseCheckResult(False, base, f"Blocked copyleft license: {base}")
+    if lowered in _SPDX_ALIASES:
+        base = _SPDX_ALIASES[lowered]
+        lowered = base.lower()
     if lowered in ALLOWED_LICENSES:
         return LicenseCheckResult(True, ALLOWED_LICENSES[lowered], "Allowed permissive license")
+    if lowered in _ASSET_ONLY_LICENSES:
+        return LicenseCheckResult(False, _ASSET_ONLY_LICENSES[lowered], f"Asset-only license not allowed for code/plugins: {base}")
+    for fam_id, pat in _DENIED_PATTERNS:
+        if pat.search(base):
+            return LicenseCheckResult(False, base, f"Blocked license family ({fam_id}): {base}")
     return LicenseCheckResult(False, base, f"Unknown or unapproved license: {base}")
 
 
 def check_plugin_license(license_expr: str | None) -> LicenseCheckResult:
-    """Evaluate an SPDX license expression against Jaeger plugin policy.
-
-    Blocks AGPL (any version), GPL (any version), unlicensed/empty, and unknown
-    licenses. Supports compound SPDX expressions using AND / OR.
-    """
+    """Evaluate an SPDX license expression against Jaeger's shared commercial-OK policy."""
     if license_expr is None or not isinstance(license_expr, str):
         return LicenseCheckResult(False, "", "Unlicensed or missing license declaration")
     raw = " ".join(license_expr.strip().split())
-    if not raw or raw.lower() in _UNLICENSED_TOKENS:
+    if not raw:
         return LicenseCheckResult(False, raw, "Unlicensed or missing license declaration")
+    if not re.search(r"[()]|\b(?:AND|OR|WITH)\b", raw):
+        return _check_single_license_atom(raw)
 
-    stripped = raw.strip("()")
-    if re.search(r"\s+AND\s+", stripped, flags=re.IGNORECASE):
-        parts = re.split(r"\s+AND\s+", stripped, flags=re.IGNORECASE)
-        results = [check_plugin_license(p) for p in parts]
-        for res in results:
-            if not res.allowed:
-                return LicenseCheckResult(False, raw, res.reason)
-        return LicenseCheckResult(True, " AND ".join(r.normalized for r in results), "Allowed compound license")
+    tokens = _SPDX_TOKEN_RE.findall(raw)
+    pos = 0
 
-    if re.search(r"\s+OR\s+", stripped, flags=re.IGNORECASE):
-        parts = re.split(r"\s+OR\s+", stripped, flags=re.IGNORECASE)
-        results = [check_plugin_license(p) for p in parts]
-        allowed_parts = [r for r in results if r.allowed]
+    def parse_or() -> LicenseCheckResult:
+        nonlocal pos
+        left = parse_and()
+        branches = [left]
+        while pos < len(tokens) and tokens[pos] == "OR":
+            pos += 1
+            branches.append(parse_and())
+        if len(branches) == 1:
+            return left
+        allowed_parts = [r for r in branches if r.allowed]
         if allowed_parts:
             return LicenseCheckResult(True, allowed_parts[0].normalized, "Allowed via permissive OR branch")
-        return LicenseCheckResult(False, raw, results[0].reason)
+        return LicenseCheckResult(False, raw, branches[0].reason)
 
-    return _check_single_license_atom(stripped)
+    def parse_and() -> LicenseCheckResult:
+        nonlocal pos
+        left = parse_primary()
+        branches = [left]
+        while pos < len(tokens) and tokens[pos] == "AND":
+            pos += 1
+            branches.append(parse_primary())
+        if len(branches) == 1:
+            return left
+        for res in branches:
+            if not res.allowed:
+                return LicenseCheckResult(False, raw, res.reason)
+        return LicenseCheckResult(True, " AND ".join(r.normalized for r in branches), "Allowed compound license")
+
+    def parse_primary() -> LicenseCheckResult:
+        nonlocal pos
+        if pos >= len(tokens):
+            return LicenseCheckResult(False, raw, f"Malformed SPDX expression: {raw}")
+        if tokens[pos] == "(":
+            pos += 1
+            inner = parse_or()
+            if pos < len(tokens) and tokens[pos] == ")":
+                pos += 1
+            else:
+                return LicenseCheckResult(False, raw, f"Unclosed '(' in SPDX expression: {raw}")
+            return inner
+        atom_parts: list[str] = []
+        while pos < len(tokens) and tokens[pos] not in ("(", ")", "AND", "OR", "WITH"):
+            atom_parts.append(tokens[pos])
+            pos += 1
+        base_res = _check_single_license_atom(" ".join(atom_parts))
+        if pos < len(tokens) and tokens[pos] == "WITH":
+            pos += 1
+            if pos >= len(tokens):
+                return LicenseCheckResult(False, raw, f"Missing exception after WITH in: {raw}")
+            exc = tokens[pos]
+            pos += 1
+            if not base_res.allowed:
+                return LicenseCheckResult(False, raw, base_res.reason)
+            if exc.lower() not in _ALLOWED_WITH_EXCEPTIONS:
+                return LicenseCheckResult(False, raw, f"Unapproved SPDX WITH exception: {exc}")
+            return LicenseCheckResult(True, f"{base_res.normalized} WITH {_ALLOWED_WITH_EXCEPTIONS[exc.lower()]}", "Allowed permissive license with exception")
+        return base_res
+
+    result = parse_or()
+    if pos < len(tokens):
+        return LicenseCheckResult(False, raw, f"Trailing tokens in SPDX expression: {raw}")
+    return result
 
 
 def compute_plugin_sha256(plugin_dir: Path) -> str:
