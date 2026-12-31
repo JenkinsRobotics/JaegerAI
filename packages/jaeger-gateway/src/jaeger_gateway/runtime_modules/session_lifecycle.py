@@ -570,3 +570,229 @@ def delete_sessions_safe(
         "deleted": deleted,
         "skipped": skipped,
     }
+
+
+def _emit_lifecycle_changed(
+    hub: Any,
+    global_bus: Any,
+    *,
+    session_id: str,
+    lifecycle: str,
+    successor_session_id: str | None,
+    generation: int,
+) -> None:
+    payload: dict[str, Any] = {
+        "session_id": session_id,
+        "lifecycle": lifecycle,
+        "successor_session_id": successor_session_id,
+        "generation": int(generation),
+    }
+    if hub is not None and hasattr(hub, "publish"):
+        try:
+            cur_gen = int(hub.current_generation(session_id)) if hasattr(hub, "current_generation") else int(generation)
+            hub.publish(session_id, "session.lifecycle.changed", payload, generation=max(cur_gen, int(generation)))
+        except RuntimeError:
+            pass
+    if global_bus is not None and hasattr(global_bus, "publish"):
+        global_bus.publish("session.lifecycle.changed", payload)
+
+
+def new_conversation(
+    store: Any,
+    session_id: str,
+    *,
+    title: str | None = None,
+    agent_id: str | None = None,
+    hub: Any = None,
+    global_bus: Any = None,
+) -> dict[str, Any]:
+    """End session_id, create a clean successor session, and move dispatch home if needed."""
+    created = store._sessions.create_successor_session(  # noqa: SLF001
+        session_id, title=title, agent_id=agent_id, move_dispatch_home=True,
+    )
+    parent_gen = int(created.pop("parent_generation", 2))
+    if hub is not None and hasattr(hub, "open_generation"):
+        hub.open_generation(session_id)
+    _emit_lifecycle_changed(
+        hub,
+        global_bus,
+        session_id=session_id,
+        lifecycle="ended",
+        successor_session_id=created["session_id"],
+        generation=parent_gen,
+    )
+    return {
+        "ok": True,
+        "session_id": created["session_id"],
+        "parent_session_id": session_id,
+        "agent_id": created.get("agent_id") or "jaeger",
+        "title": created["title"],
+        "fresh": True,
+        "lifecycle": created["lifecycle"],
+        "generation": created["generation"],
+    }
+
+
+def reset_context_boundary(
+    store: Any,
+    session_id: str,
+    *,
+    reason: str = "owner_requested",
+    hub: Any = None,
+    global_bus: Any = None,
+) -> dict[str, Any]:
+    """Establish a zero-leakage context boundary on session_id and increment its generation."""
+    updated = store._sessions.update_session_lifecycle(  # noqa: SLF001
+        session_id,
+        increment_generation=True,
+        clear_context=True,
+        reason=reason,
+    )
+    if hasattr(store, "clear_active_task"):
+        store.clear_active_task(session_id)
+    if hub is not None and hasattr(hub, "open_generation"):
+        hub.open_generation(session_id)
+    _emit_lifecycle_changed(
+        hub,
+        global_bus,
+        session_id=session_id,
+        lifecycle=updated["lifecycle"],
+        successor_session_id=updated.get("successor_session_id"),
+        generation=updated["generation"],
+    )
+    return {
+        "ok": True,
+        "session_id": session_id,
+        "lifecycle": updated["lifecycle"],
+        "generation": updated["generation"],
+        "context_reset_after_id": int(updated.get("context_reset_after_id") or 0),
+        "reason": str(reason or "owner_requested"),
+    }
+
+
+def retire_session(
+    store: Any,
+    session_id: str,
+    *,
+    reason: str = "",
+    hub: Any = None,
+    global_bus: Any = None,
+) -> dict[str, Any]:
+    """Permanently retire session_id so it is never resumed and late writes are rejected."""
+    updated = store._sessions.update_session_lifecycle(  # noqa: SLF001
+        session_id,
+        lifecycle="retired",
+        increment_generation=True,
+        reason=reason or "retired",
+        extra_metadata={"retired_reason": str(reason or "")[:120]},
+    )
+    if hub is not None and hasattr(hub, "open_generation"):
+        hub.open_generation(session_id)
+    _emit_lifecycle_changed(
+        hub,
+        global_bus,
+        session_id=session_id,
+        lifecycle="retired",
+        successor_session_id=updated.get("successor_session_id"),
+        generation=updated["generation"],
+    )
+    return {
+        "ok": True,
+        "session_id": session_id,
+        "lifecycle": "retired",
+        "successor_session_id": updated.get("successor_session_id"),
+        "generation": updated["generation"],
+    }
+
+
+def archive_session(
+    store: Any,
+    session_id: str,
+    *,
+    hub: Any = None,
+    global_bus: Any = None,
+) -> dict[str, Any]:
+    """Mark session_id archived without deleting its transcript."""
+    existing = store.get_session(session_id)
+    if existing is None:
+        raise KeyError(f"session not found: {session_id}")
+    if existing.get("lifecycle") == "retired":
+        raise ValueError("retired session cannot be archived")
+    updated = store._sessions.update_session_lifecycle(  # noqa: SLF001
+        session_id, lifecycle="archived",
+    )
+    _emit_lifecycle_changed(
+        hub,
+        global_bus,
+        session_id=session_id,
+        lifecycle="archived",
+        successor_session_id=updated.get("successor_session_id"),
+        generation=updated["generation"],
+    )
+    return {
+        "ok": True,
+        "session_id": session_id,
+        "lifecycle": "archived",
+        "successor_session_id": updated.get("successor_session_id"),
+        "generation": updated["generation"],
+    }
+
+
+def unarchive_session(
+    store: Any,
+    session_id: str,
+    *,
+    hub: Any = None,
+    global_bus: Any = None,
+) -> dict[str, Any]:
+    """Restore an archived session back to active lifecycle (retired sessions stay retired)."""
+    existing = store.get_session(session_id)
+    if existing is None:
+        raise KeyError(f"session not found: {session_id}")
+    if existing.get("lifecycle") == "retired":
+        raise ValueError("retired session cannot be unarchived")
+    updated = store._sessions.update_session_lifecycle(  # noqa: SLF001
+        session_id, lifecycle="active",
+    )
+    _emit_lifecycle_changed(
+        hub,
+        global_bus,
+        session_id=session_id,
+        lifecycle="active",
+        successor_session_id=updated.get("successor_session_id"),
+        generation=updated["generation"],
+    )
+    return {
+        "ok": True,
+        "session_id": session_id,
+        "lifecycle": "active",
+        "successor_session_id": updated.get("successor_session_id"),
+        "generation": updated["generation"],
+    }
+
+
+def branch_conversation(
+    store: Any,
+    session_id: str,
+    *,
+    message_id: int | None = None,
+    title: str | None = None,
+) -> dict[str, Any]:
+    """Create an active branch from session_id while leaving the source session active."""
+    created = store._sessions.branch_session(  # noqa: SLF001
+        session_id, message_id=message_id, title=title,
+    )
+    return {
+        "ok": True,
+        "session_id": created["session_id"],
+        "parent_session_id": session_id,
+        "branch_point_message_id": int(created.get("branch_point_message_id") or 0),
+        "title": created["title"],
+        "lifecycle": created["lifecycle"],
+        "generation": created["generation"],
+    }
+
+
+def select_startup_session(store: Any) -> dict[str, Any]:
+    """Deterministically select the active startup session (never retired/ended/archived)."""
+    return store._sessions.select_startup_session()  # noqa: SLF001

@@ -628,6 +628,8 @@ def register_session_routes(
     app.router.add_post("/v1/sessions", create_session)
     app.router.add_delete("/v1/sessions/{session_id}", delete_session)
     app.router.add_post("/v1/sessions/{session_id}/reset", reset_session)
+    from .routes_session_lifecycle import register_session_lifecycle_routes
+    register_session_lifecycle_routes(app, store=store, hub=hub, coordinator=coordinator)
     app.router.add_patch("/v1/sessions/{session_id}", rename_session)
     app.router.add_get("/v1/sessions/{session_id}/messages", list_messages)
     app.router.add_post("/v1/sessions/{session_id}/messages", record_session_message)
