@@ -51,18 +51,9 @@ class _QueuedRun:
 
 
 class RunCoordinator:
-    """Single-fiber per-session run scheduler with zero-polling doorbell wake (OpenCode pattern).
+    """Single-fiber per-session run scheduler with doorbell wake and generation-fenced publishing."""
 
-    Guarantees at most one active run per session, preserves FIFO queue order,
-    mints a fresh writer generation per run on ``SessionEventHub`` so stale
-    workers can never corrupt a newer turn, and wakes immediately via a
-    Condition doorbell.
-    """
-
-    def __init__(
-        self,
-        *,
-        store: GatewayStore,
+    def __init__(self, *, store: GatewayStore,
         hub: SessionEventHub,
         executor: RunExecutor,
         worker_count: Callable[[], int] | None = None,
