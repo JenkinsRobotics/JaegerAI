@@ -286,3 +286,58 @@ spdx_license = "MIT"
 commercial_use = true
 distribution = "runtime-download"
 evidence = "Hugging Face API /api/models/UsefulSensors/moonshine-tiny cardData.license=mit (sha 390624ed33)"
+
+[[asset]]
+id = "deepseek-v4-pro:0813-cloud"
+name = "DeepSeek V4 Pro 0813"
+kind = "llm-model"
+version = "72e1d3230f"
+source_url = "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro-0813"
+spdx_license = "MIT"
+commercial_use = true
+distribution = "hosted-api"
+evidence = "MIT. Hugging Face model card: \"This repository and the model weights are licensed under the MIT License\" (https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro-0813); weights license permits commercial use and sale: https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro-0813/blob/main/LICENSE. No dedicated DeepSeek-V4 GitHub repository; DeepSeek GitHub supporting code: https://github.com/deepseek-ai/deepseek-recipe/blob/main/LICENSE (MIT)."
+
+[[asset]]
+id = "deepseek-v4-flash:0731-cloud"
+name = "DeepSeek V4 Flash 0731"
+kind = "llm-model"
+version = "7872f01b1d"
+source_url = "https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731"
+spdx_license = "MIT"
+commercial_use = true
+distribution = "hosted-api"
+evidence = "MIT. Hugging Face model card: \"This repository and the model weights are licensed under the MIT License\" (https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731); weights license permits commercial use and sale: https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-0731/blob/main/LICENSE. No dedicated DeepSeek-V4 GitHub repository; DeepSeek GitHub supporting code: https://github.com/deepseek-ai/deepseek-recipe/blob/main/LICENSE (MIT)."
+
+[[asset]]
+id = "qwen3.5:397b-cloud"
+name = "Qwen 3.5 397B A17B"
+kind = "llm-model"
+version = "8472618112"
+source_url = "https://huggingface.co/Qwen/Qwen3.5-397B-A17B"
+spdx_license = "Apache-2.0"
+commercial_use = true
+distribution = "hosted-api"
+evidence = "Apache-2.0. Hugging Face model card: https://huggingface.co/Qwen/Qwen3.5-397B-A17B; weights license: https://huggingface.co/Qwen/Qwen3.5-397B-A17B/blob/main/LICENSE; GitHub: https://github.com/QwenLM/Qwen3.8/blob/main/LICENSE (Apache-2.0; QwenLM/Qwen3.5 redirects here)."
+
+[[asset]]
+id = "local/mlx-qwen3-coder"
+name = "Qwen3-Coder (local MLX profile)"
+kind = "llm-model"
+version = "b2cff646eb"
+source_url = "https://huggingface.co/Qwen/Qwen3-Coder-30B-A3B-Instruct"
+spdx_license = "Apache-2.0"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "Apache-2.0. Generic local Qwen3-Coder profile; recorded against Qwen3-Coder-30B-A3B-Instruct previously used by Jaeger. Hugging Face weights license: https://huggingface.co/Qwen/Qwen3-Coder-30B-A3B-Instruct/blob/main/LICENSE; MLX conversion: https://huggingface.co/mlx-community/Qwen3-Coder-30B-A3B-Instruct-4bit (Apache-2.0). GitHub: https://github.com/QwenLM/Qwen3-Coder has no repository license file and points to the released checkpoints; parent Qwen3 repository states open-weight models are Apache 2.0: https://github.com/QwenLM/Qwen3/blob/main/README.md#license-agreement."
+
+[[asset]]
+id = "local/llama-cpp"
+name = "llama.cpp inference runtime"
+kind = "runtime"
+version = "43f93ee8f1"
+source_url = "https://github.com/ggml-org/llama.cpp"
+spdx_license = "MIT"
+commercial_use = true
+distribution = "runtime-dependency"
+evidence = "MIT. Runtime software only, not model weights; any weights used with this runtime need their own allowed manifest row. GitHub license: https://github.com/ggml-org/llama.cpp/blob/master/LICENSE; Python bindings: https://github.com/abetlen/llama-cpp-python (MIT)."

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
 from scripts import check_assets_licenses as cal
@@ -166,3 +167,24 @@ def test_liquidai_lfm3_omni_models_and_packages_are_flagged(tmp_path: Path) -> N
     expected.update({"requirements.txt:1", "pyproject.toml:2"})
     assert locations == expected
     assert all("(liquidai-lfm)" in f.message for f in findings)
+
+
+def test_repo_verified_catalog_entries_and_runtime_are_manifested() -> None:
+    manifest = tomllib.loads(cal.DEFAULT_MANIFEST.read_text(encoding="utf-8"))
+    rows = {row["id"]: row for row in manifest["asset"]}
+    expected = {
+        "deepseek-v4-pro:0813-cloud": "MIT",
+        "deepseek-v4-flash:0731-cloud": "MIT",
+        "qwen3.5:397b-cloud": "Apache-2.0",
+        "local/mlx-qwen3-coder": "Apache-2.0",
+        "local/llama-cpp": "MIT",
+    }
+    for asset_id, license_id in expected.items():
+        assert rows[asset_id]["spdx_license"] == license_id
+        assert rows[asset_id]["commercial_use"] is True
+        assert rows[asset_id]["source_url"].startswith("https://")
+        assert license_id in rows[asset_id]["evidence"]
+    assert rows["local/llama-cpp"]["kind"] == "runtime"
+
+    _, findings = cal.validate_manifest(cal.DEFAULT_MANIFEST, load_policy(), repo_root=cal.REPO_ROOT)
+    assert not [f for f in findings if f.asset_id in expected]
