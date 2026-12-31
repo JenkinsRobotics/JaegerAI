@@ -1,0 +1,31 @@
+{
+  "schema": "jaeger.avatar_home.manifest.v1",
+  "characters": [
+    {
+      "id": "ares",
+      "name": "Ares",
+      "role": "Default Presence",
+      "default": true,
+      "renderMode": "procedural",
+      "licenseBasis": "Apache-2.0 (Jenkins Robotics original procedural presence)",
+      "creator": "Jenkins Robotics",
+      "vrmPath": null,
+      "sourceVroidPath": null,
+      "specialTermsParts": [],
+      "sha256": null
+    },
+    {
+      "id": "jaeger",
+      "name": "Jaeger",
+      "role": "Lead",
+      "default": false,
+      "renderMode": "procedural",
+      "licenseBasis": "Apache-2.0 (Jenkins Robotics original procedural presence)",
+      "creator": "Jenkins Robotics",
+      "vrmPath": null,
+      "sourceVroidPath": null,
+      "specialTermsParts": [],
+      "sha256": null
+    }
+  ]
+}
