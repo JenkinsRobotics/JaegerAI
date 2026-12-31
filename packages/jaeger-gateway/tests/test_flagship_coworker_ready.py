@@ -35,12 +35,12 @@ def test_starter_skills_seeded_and_non_overwriting(tmp_path: Path) -> None:
 def test_hybrid_routing_store_persistence(tmp_path: Path) -> None:
     store = HybridRoutingStore(tmp_path)
     updated = store.update(
-        primary="mistral-large-4:cloud",
+        primary="deepseek-v4-pro:0813-cloud",
         background="qwen3:8b",
         vision="qwen3-vl:8b-instruct",
         fallback="gemma4:12b",
     )
-    assert updated.primary == "mistral-large-4:cloud"
+    assert updated.primary == "deepseek-v4-pro:0813-cloud"
     assert updated.background == "qwen3:8b"
     assert updated.fallback == "gemma4:12b"
 
@@ -124,7 +124,7 @@ async def test_gateway_hybrid_routing_onboarding_and_briefing(tmp_path: Path) ->
             r_put = await client.put(
                 "/v1/models/routing",
                 json={
-                    "primary": "mistral-large-4:cloud",
+                    "primary": "deepseek-v4-pro:0813-cloud",
                     "background": "qwen3:8b",
                     "vision": "qwen3-vl:8b-instruct",
                     "fallback": "gemma4:12b",
@@ -132,7 +132,7 @@ async def test_gateway_hybrid_routing_onboarding_and_briefing(tmp_path: Path) ->
             )
             assert r_put.status == 200
             r_data = await r_put.json()
-            assert r_data["routing"]["primary"] == "mistral-large-4:cloud"
+            assert r_data["routing"]["primary"] == "deepseek-v4-pro:0813-cloud"
             assert r_data["routing"]["background"] == "qwen3:8b"
             assert r_data["routing"]["fallback"] == "gemma4:12b"
             assert isinstance(rt.model, StickyFallbackModel)
@@ -303,11 +303,11 @@ async def test_gateway_jev_routing_providers_and_pull(tmp_path: Path, monkeypatc
                 "/v1/models/routing",
                 json={
                     "routing_mode": "jev",
-                    "primary": "mistral-large-4:cloud",
+                    "primary": "deepseek-v4-pro:0813-cloud",
                     "fallback": "qwen3.5:9b",
                     "jev_decider_model": "qwen2.5-coder:7b",
                     "jev_local_model": "qwen3.5:9b",
-                    "jev_cloud_model": "mistral-large-4:cloud",
+                    "jev_cloud_model": "deepseek-v4-pro:0813-cloud",
                     "jev_min_confidence": 0.5,
                 },
             )

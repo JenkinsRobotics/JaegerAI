@@ -173,9 +173,9 @@ def test_subagent_message_bot_inherits_server_hop_chain_and_blocks_cycle(tmp_pat
                 },
                 {"content": "Cycle was blocked cleanly."},
             ],
-            model_id="mistral-large-4:cloud",
+            model_id="deepseek-v4-pro:0813-cloud",
         )
-        rt.model.model_id = "mistral-large-4:cloud"  # type: ignore[attr-defined]
+        rt.model.model_id = "deepseek-v4-pro:0813-cloud"  # type: ignore[attr-defined]
 
         res = send_async_bot_message(
             rt,

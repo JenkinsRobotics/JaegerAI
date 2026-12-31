@@ -151,7 +151,7 @@ def test_ollama_profile_falls_back_to_show_and_cloud_default(monkeypatch) -> Non
         else {},
     )
     assert providers.OllamaModel("qwen3:8b").profile("qwen3:8b").context_window == 65536
-    assert providers.OllamaModel("mistral-large-4:cloud").profile("mistral-large-4:cloud").context_window == 131_072
+    assert providers.OllamaModel("deepseek-v4-pro:0813-cloud").profile("deepseek-v4-pro:0813-cloud").context_window == 131_072
 
 
 def test_hwfit_cookbook_multi_modality_and_what_if() -> None:
@@ -275,7 +275,7 @@ def test_provider_telemetry_headers_fetchers_and_sqlite_ledger(tmp_path: Path) -
     # Embedded SQLite WAL ledger tracks spend, tokens, latency, and rate-limit hits
     ledger = ModelUsageLedger(tmp_path / "model_telemetry.sqlite3")
     ledger.record_call(
-        model_id="mistral-large-4:cloud",
+        model_id="deepseek-v4-pro:0813-cloud",
         provider="ollama_cloud",
         prompt_tokens=100_000,
         completion_tokens=20_000,
@@ -293,7 +293,7 @@ def test_provider_telemetry_headers_fetchers_and_sqlite_ledger(tmp_path: Path) -
     )
     summary = ledger.summarize(window_days=7.0)
     assert summary["total_calls"] == 2
-    assert summary["models"][0]["model_id"] == "mistral-large-4:cloud"
+    assert summary["models"][0]["model_id"] == "deepseek-v4-pro:0813-cloud"
     assert summary["models"][0]["total_cost_usd"] > 0.0
     assert summary["models"][0]["rate_limit_hits"] == 1
     assert summary["models"][1]["total_cost_usd"] == 0.0
@@ -317,7 +317,7 @@ def test_model_risk_cards_and_defensive_cloud_vs_local_eval_suite(tmp_path: Path
         usable_ram_gb=22.0,
         unified_memory=True,
     )
-    cloud_card = build_static_risk_card("mistral-large-4:cloud", provider="ollama_cloud", size_bytes=316, hw=hw32)
+    cloud_card = build_static_risk_card("claude-opus-4", provider="ollama_cloud", size_bytes=316, hw=hw32)
     assert "DATA_RESIDENCY_CLOUD_EGRESS" in cloud_card.flag_codes()
     assert "HIGH_COST_PER_MTOK" in cloud_card.flag_codes()
     assert "TIGHT_RATE_LIMIT_HEADROOM" in cloud_card.flag_codes()

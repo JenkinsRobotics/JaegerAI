@@ -1,7 +1,7 @@
 """Usage telemetry must label and price a call from what the client object knows.
 
 Regression for the 2026-12-14 defect: with a saved Ollama Cloud key,
-``build_default_model('mistral-large-4:cloud')`` returns an ``OpenAICompatModel``
+``build_default_model('deepseek-v4-pro:0813-cloud')`` returns an ``OpenAICompatModel``
 whose model name has the ``:cloud`` marker stripped (``cloud_request_name``) and whose
 base URL is ``https://ollama.com/v1``. Pricing that only inspects the model-id string
 then records the hosted call as provider ``ollama_local`` at $0, so the daily cloud
@@ -30,12 +30,12 @@ LOCAL_URL = "http://127.0.0.1:11434"
 
 def test_cloud_request_name_strips_the_marker_the_label_depends_on() -> None:
     # The defect's precondition: the hosted request name carries no `:cloud` marker.
-    assert cloud_request_name("mistral-large-4:cloud") == "mistral-large-4"
+    assert cloud_request_name("deepseek-v4-pro:0813-cloud") == "deepseek-v4-pro:0813"
 
 
 def test_hosted_openai_compat_client_prices_as_ollama_cloud() -> None:
     client = OpenAICompatModel(
-        cloud_request_name("mistral-large-4:cloud"),
+        cloud_request_name("deepseek-v4-pro:0813-cloud"),
         api_key="test-key-not-real",
         base_url=CLOUD_URL,
         require_api_key=True,
@@ -50,12 +50,12 @@ def test_hosted_openai_compat_client_prices_as_ollama_cloud() -> None:
     assert pricing.input_per_mtok_usd > 0.0
     assert pricing.output_per_mtok_usd > 0.0
     assert pricing.estimate_turn_cost_usd(prompt_tokens=5_225, completion_tokens=58) > 0.0
-    # The reference table entry for mistral-large is reused unchanged.
-    assert (pricing.input_per_mtok_usd, pricing.output_per_mtok_usd) == (2.00, 6.00)
+    # The reference table entry for deepseek is reused unchanged.
+    assert (pricing.input_per_mtok_usd, pricing.output_per_mtok_usd) == (0.55, 2.19)
 
 
 def test_local_ollama_client_stays_local_and_free() -> None:
-    local = OpenAICompatModel("mistral-large-4", api_key="", base_url=LOCAL_URL)
+    local = OpenAICompatModel("deepseek-v4-pro:0813", api_key="", base_url=LOCAL_URL)
     pricing = estimate_model_pricing(local.model_id, client=local)
 
     assert pricing.provider == "ollama_local"
@@ -80,9 +80,9 @@ def test_loopback_openai_compat_client_without_key_stays_local_and_free() -> Non
 
 def test_string_only_caller_keeps_legacy_behaviour() -> None:
     # Existing callers that pass only a model id and a provider string are unchanged.
-    assert estimate_model_pricing("mistral-large-4:cloud").provider == "ollama_cloud"
-    assert estimate_model_pricing("mistral-large-4").provider == "ollama_local"
-    assert estimate_model_pricing("mistral-large-4", provider="ollama_cloud").provider == "ollama_cloud"
+    assert estimate_model_pricing("deepseek-v4-pro:0813-cloud").provider == "ollama_cloud"
+    assert estimate_model_pricing("deepseek-v4-pro:0813").provider == "ollama_local"
+    assert estimate_model_pricing("deepseek-v4-pro:0813", provider="ollama_cloud").provider == "ollama_cloud"
     assert estimate_model_pricing("qwen3:14b").provider == "ollama_local"
     # Local engines keep their own provider names and stay free.
     for mid, prov in (
@@ -111,10 +111,10 @@ def test_build_default_model_with_saved_cloud_key_prices_as_ollama_cloud(monkeyp
     monkeypatch.delenv("OLLAMA_CLOUD_BASE_URL", raising=False)
     assert ollama_cloud_base_url() == CLOUD_URL
 
-    client = build_default_model(model="mistral-large-4:cloud")
+    client = build_default_model(model="deepseek-v4-pro:0813-cloud")
     assert isinstance(client, OpenAICompatModel)
     # The exact shape the defect describes: marker gone, hosted URL, key in use.
-    assert client.model_id == "mistral-large-4"
+    assert client.model_id == "deepseek-v4-pro:0813"
     assert ":cloud" not in client.model_id
 
     pricing = estimate_model_pricing(client.model_id, client=client)
@@ -126,7 +126,7 @@ def test_build_default_model_with_saved_cloud_key_prices_as_ollama_cloud(monkeyp
 def test_ledger_records_hosted_call_as_cloud_spend(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OLLAMA_API_KEY", "test-key-not-real")
     monkeypatch.delenv("OLLAMA_CLOUD_BASE_URL", raising=False)
-    client = build_default_model(model="mistral-large-4:cloud")
+    client = build_default_model(model="deepseek-v4-pro:0813-cloud")
     assert isinstance(client, OpenAICompatModel)
 
     ledger = ModelUsageLedger(tmp_path / "model_telemetry.sqlite3")
@@ -150,15 +150,15 @@ def test_ledger_records_hosted_call_as_cloud_spend(tmp_path, monkeypatch: pytest
 
 def test_ledger_without_client_facts_keeps_legacy_behaviour(tmp_path) -> None:
     ledger = ModelUsageLedger(tmp_path / "model_telemetry.sqlite3")
-    local = ledger.record_call(model_id="mistral-large-4", provider="ollama_local", prompt_tokens=100, completion_tokens=10)
+    local = ledger.record_call(model_id="deepseek-v4-pro:0813", provider="ollama_local", prompt_tokens=100, completion_tokens=10)
     assert local["provider"] == "ollama_local"
     assert local["estimated_cost_usd"] == 0.0
-    legacy = ledger.record_call(model_id="mistral-large-4:cloud", provider="ollama_cloud", prompt_tokens=100_000, completion_tokens=10_000)
+    legacy = ledger.record_call(model_id="deepseek-v4-pro:0813-cloud", provider="ollama_cloud", prompt_tokens=100_000, completion_tokens=10_000)
     assert legacy["provider"] == "ollama_cloud"
     assert legacy["estimated_cost_usd"] > 0.0
 
 
-@pytest.mark.parametrize("route", ["mistral-large-4:cloud", "qwen:32b-cloud", "ollama_cloud:glm-5.4"])
+@pytest.mark.parametrize("route", ["deepseek-v4-pro:0813-cloud", "qwen:32b-cloud", "ollama_cloud:glm-5.4"])
 def test_cloud_through_local_daemon(route, monkeypatch, tmp_path):
     monkeypatch.setenv("OLLAMA_API_KEY", "")
     client = build_default_model(model=route, ollama_url=LOCAL_URL)

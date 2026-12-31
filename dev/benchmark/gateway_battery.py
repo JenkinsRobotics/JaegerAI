@@ -6,8 +6,8 @@ Each task seeds a scratch project, sends ONE prompt through the same
 an independent verifier that this script runs itself. A model saying "done" counts
 for nothing; only the verifier's exit status does.
 
-    gateway_battery.py --gateway http://127.0.0.1:18810 --models kimi-k2.7-code:cloud
-    gateway_battery.py --models kimi-k2.7-code:cloud,glm-5.3:cloud --tasks bugfix_slug,interactive_pty
+    gateway_battery.py --gateway http://127.0.0.1:18810 --models qwen3.5:397b-cloud
+    gateway_battery.py --models qwen3.5:397b-cloud,deepseek-v4-pro:0813-cloud --tasks bugfix_slug,interactive_pty
 
 Point it at a scratch Gateway with ``--auto-approve`` (see ``dev/scripts/gateway_turn.py``);
 never at the operator's live Gateway. Results go to ``~/.jaeger/verification/``,

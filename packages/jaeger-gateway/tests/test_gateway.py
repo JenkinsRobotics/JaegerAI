@@ -1729,7 +1729,7 @@ def test_recover_interrupted_runs_sweeps_orphaned_queued_and_telemetry_uses_real
     rt = ModularGatewayRuntime(workspace=tmp_path, state_dir=tmp_path / "rt_state")
     try:
         rt._record_turn_telemetry(
-            model_id="glm-5.3:cloud",
+            model_id="deepseek-v4-pro:0813-cloud",
             prompt="hi",
             result={
                 "verdict": "complete",
@@ -1740,9 +1740,9 @@ def test_recover_interrupted_runs_sweeps_orphaned_queued_and_telemetry_uses_real
         )
         summary = rt.model_ledger.summarize(window_days=1)
         by_model = {row["model_id"]: row for row in summary["models"]}
-        assert by_model["glm-5.3:cloud"]["prompt_tokens"] == 4200
-        assert by_model["glm-5.3:cloud"]["cached_tokens"] == 3000
-        assert by_model["glm-5.3:cloud"]["completion_tokens"] == 110
+        assert by_model["deepseek-v4-pro:0813-cloud"]["prompt_tokens"] == 4200
+        assert by_model["deepseek-v4-pro:0813-cloud"]["cached_tokens"] == 3000
+        assert by_model["deepseek-v4-pro:0813-cloud"]["completion_tokens"] == 110
     finally:
         rt.close()
 

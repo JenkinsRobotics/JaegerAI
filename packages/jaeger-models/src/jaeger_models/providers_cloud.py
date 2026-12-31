@@ -46,7 +46,7 @@ OLLAMA_CLOUD_HOSTED_MODELS_URL = "https://ollama.com/v1/models"
 
 
 def cloud_tag_name(hosted_name: str) -> str:
-    """Catalog id in the proxy-marker convention the runtime and UI already recognise (`glm-5.4:cloud`, `gpt-oss:120b-cloud`)."""
+    """Catalog id in the proxy-marker convention the runtime and UI already recognise (`deepseek-v4-pro:0813-cloud`, `gpt-oss:120b-cloud`)."""
     name = (hosted_name or "").strip()
     if not name or name.endswith((":cloud", "-cloud")):
         return name
@@ -148,7 +148,7 @@ def _build_default_model_inner(
 ) -> Any:
     from .overlay import resolve_overlaid_model
 
-    chosen_raw = (model or os.environ.get("JAEGER_GATEWAY_OLLAMA_MODEL") or "mistral-large-4:cloud").strip()
+    chosen_raw = (model or os.environ.get("JAEGER_GATEWAY_OLLAMA_MODEL") or "deepseek-v4-pro:0813-cloud").strip()
     if chosen_raw.startswith(("chatgpt:", "xai-oauth:")):
         raise ValueError("Use Gateway plan access for subscription models.")
     overlaid = resolve_overlaid_model(chosen_raw)

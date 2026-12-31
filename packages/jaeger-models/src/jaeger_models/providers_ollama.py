@@ -33,7 +33,7 @@ class OllamaModel:
 
     def __init__(
         self,
-        model: str = "mistral-large-4:cloud",
+        model: str = "deepseek-v4-pro:0813-cloud",
         *,
         base_url: str = "http://127.0.0.1:11434",
         timeout_s: float | None = None,
@@ -186,11 +186,9 @@ class OllamaModel:
 
     _HYBRID_THINK_PREFIXES: tuple[str, ...] = (
         "qwen3",
-        "glm-5",
         "deepseek",
         "gemma-4",
         "gemma4",
-        "mistral-large-4",
     )
     _supports_think_kwarg: bool = True
 

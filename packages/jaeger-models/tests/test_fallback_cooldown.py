@@ -53,7 +53,7 @@ def test_sticky_fallback_cools_down_on_402_and_skips_resting_provider():
         local_calls += 1
         return {"content": "local ok", "tool_calls": []}
 
-    cloud = CallableModel("ollama_cloud:glm-5.3:cloud", cloud_fn)
+    cloud = CallableModel("ollama_cloud:deepseek-v4-pro:0813-cloud", cloud_fn)
     local = CallableModel("mimo-v2.6:9b", local_fn)
     router = StickyFallbackModel(primary=cloud, fallbacks=(local,), sticky=False, rests=rests)
 

@@ -10,7 +10,7 @@ from jaeger_models.providers import OpenAICompatModel, cloud_request_name
 
 from jaeger_gateway.runtime_modules.turn_model_router import record_turn_telemetry
 
-MODEL = cloud_request_name("mistral-large-4:cloud")
+MODEL = cloud_request_name("deepseek-v4-pro:0813-cloud")
 HOSTED = "https://ollama.com/v1"
 LOCAL = "http://127.0.0.1:11434"
 

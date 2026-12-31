@@ -69,7 +69,7 @@ def test_is_chat_capable_model_id_filters_tts_stt_and_embeddings() -> None:
     assert is_chat_capable_model_id("qwen3.5:9b-omb-64k") is True
     assert is_chat_capable_model_id("gguf:gemma-4-E4B-it-Q4_K_M") is True
     assert is_chat_capable_model_id("omlx:mlx-community/Qwen4-35B-A3B-oQ3e-mtp") is True
-    assert is_chat_capable_model_id("mistral-large-4:cloud") is True
+    assert is_chat_capable_model_id("deepseek-v4-pro:0813-cloud") is True
     assert is_chat_capable_model_id("gemini:gemini-2.5-flash") is True
 
 
@@ -77,7 +77,7 @@ def test_models_info_adds_provider_label_residency_and_chat_capable(monkeypatch,
     for key in ("OMLX_HOST", "OMLX_BASE_URL", "OLLAMA_HOST"):
         monkeypatch.delenv(key, raising=False)
     routing = HybridRoutingStore(tmp_path)
-    routing.update(primary="mistral-large-4:cloud")
+    routing.update(primary="deepseek-v4-pro:0813-cloud")
     rt = _FakeRuntime(
         state_dir=tmp_path,
         routing=routing,
@@ -93,7 +93,7 @@ def test_models_info_adds_provider_label_residency_and_chat_capable(monkeypatch,
                 },
             ]
         ),
-        model=_FakeModel("mistral-large-4:cloud"),
+        model=_FakeModel("deepseek-v4-pro:0813-cloud"),
         rebuilt_ids=[],
     )
 
@@ -119,7 +119,7 @@ def test_models_info_adds_provider_label_residency_and_chat_capable(monkeypatch,
             [
                 {"id": "qwen3.5:9b-omb-64k", "size": 6_200_000_000},
                 {"id": "nomic-embed-text:latest", "size": 274_000_000},
-                {"id": "mistral-large-4:cloud", "size": 0},
+                {"id": "deepseek-v4-pro:0813-cloud", "size": 0},
             ]
         ),
     )
@@ -148,9 +148,9 @@ def test_models_info_adds_provider_label_residency_and_chat_capable(monkeypatch,
     assert by_id["qwen3.5:9b-omb-64k"]["provider_label"] == "Ollama (Local)"
     assert by_id["qwen3.5:9b-omb-64k"]["chat_capable"] is True
 
-    assert by_id["mistral-large-4:cloud"]["residency"] == "cloud"
-    assert by_id["mistral-large-4:cloud"]["provider_label"] == "Ollama Cloud"
-    assert by_id["mistral-large-4:cloud"]["chat_capable"] is True
+    assert by_id["deepseek-v4-pro:0813-cloud"]["residency"] == "cloud"
+    assert by_id["deepseek-v4-pro:0813-cloud"]["provider_label"] == "Ollama Cloud"
+    assert by_id["deepseek-v4-pro:0813-cloud"]["chat_capable"] is True
 
     assert by_id["gemini:gemini-2.5-flash"]["residency"] == "cloud"
     assert by_id["gemini:gemini-2.5-flash"]["provider_label"] == "Google Gemini"
@@ -235,17 +235,17 @@ def test_pinned_remote_model_is_not_a_local_setup_candidate(monkeypatch, tmp_pat
 def test_select_model_updates_active_model_jev_slot_and_aligned_coding_model(tmp_path: Path) -> None:
     routing = HybridRoutingStore(tmp_path)
     routing.update(
-        primary="mistral-large-4:cloud",
-        coding_model="mistral-large-4:cloud",
+        primary="deepseek-v4-pro:0813-cloud",
+        coding_model="deepseek-v4-pro:0813-cloud",
         routing_mode="jev",
         jev_local_model="qwen2.5-coder:7b",
-        jev_cloud_model="mistral-large-4:cloud",
+        jev_cloud_model="deepseek-v4-pro:0813-cloud",
     )
     rt = _FakeRuntime(
         state_dir=tmp_path,
         routing=routing,
         provider_config=_FakeProviderConfig([]),
-        model=_FakeModel("mistral-large-4:cloud"),
+        model=_FakeModel("deepseek-v4-pro:0813-cloud"),
         rebuilt_ids=[],
     )
 
@@ -255,7 +255,7 @@ def test_select_model_updates_active_model_jev_slot_and_aligned_coding_model(tmp
     assert res_local["routing"]["primary"] == "qwen3.5:9b-omb-64k"
     assert res_local["routing"]["coding_model"] == "qwen3.5:9b-omb-64k"
     assert res_local["routing"]["jev_local_model"] == "qwen3.5:9b-omb-64k"
-    assert res_local["routing"]["jev_cloud_model"] == "mistral-large-4:cloud"
+    assert res_local["routing"]["jev_cloud_model"] == "deepseek-v4-pro:0813-cloud"
     assert rt.rebuilt_ids[-1] == "qwen3.5:9b-omb-64k"
 
     # 2. Selecting a cloud model updates primary, aligned coding_model, and jev_cloud_model immediately.
@@ -267,10 +267,10 @@ def test_select_model_updates_active_model_jev_slot_and_aligned_coding_model(tmp
     assert res_cloud["routing"]["jev_local_model"] == "qwen3.5:9b-omb-64k"
 
     # 3. Distinct custom coding_model is preserved when switching chat primary.
-    routing.update(coding_model="kimi-k2.7-code:cloud")
+    routing.update(coding_model="qwen3.5:397b-cloud")
     res_keep = select_model(rt, "gguf:gemma-4-E4B-it-Q4_K_M")
     assert res_keep["active"] == "gguf:gemma-4-E4B-it-Q4_K_M"
-    assert res_keep["routing"]["coding_model"] == "kimi-k2.7-code:cloud"
+    assert res_keep["routing"]["coding_model"] == "qwen3.5:397b-cloud"
     assert res_keep["routing"]["jev_local_model"] == "gguf:gemma-4-E4B-it-Q4_K_M"
 
 
@@ -327,12 +327,12 @@ def test_models_info_keeps_cloud_models_when_the_ollama_app_is_closed(monkeypatc
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("OLLAMA_API_KEY", "fixture-key")
     routing = HybridRoutingStore(tmp_path)
-    routing.update(primary="mistral-large-4:cloud")
+    routing.update(primary="deepseek-v4-pro:0813-cloud")
     rt = _FakeRuntime(
         state_dir=tmp_path,
         routing=routing,
         provider_config=_FakeProviderConfig([]),
-        model=_FakeModel("mistral-large-4:cloud"),
+        model=_FakeModel("deepseek-v4-pro:0813-cloud"),
         rebuilt_ids=[],
     )
     monkeypatch.setattr(model_catalog_service, "discover_local_models", lambda _sd: [])
@@ -341,14 +341,14 @@ def test_models_info_keeps_cloud_models_when_the_ollama_app_is_closed(monkeypatc
     monkeypatch.setattr(model_catalog_service, "list_resident_local_models", list)
     # The Ollama app is closed: the app-backed server returns nothing.
     monkeypatch.setattr(model_catalog_service, "ollama_client", lambda _rt: _FakeOllama([]))
-    hosted = [{"id": "glm-5.4:cloud", "provider": "ollama_cloud", "size": None, "hosted_name": "glm-5.4"}]
+    hosted = [{"id": "qwen3.5:397b-cloud", "provider": "ollama_cloud", "size": None, "hosted_name": "qwen3.5:397b"}]
     monkeypatch.setattr(model_catalog_service, "list_hosted_ollama_cloud_models", lambda: hosted)
 
     info = models_info(rt)
     by_id = {row["id"]: row for row in info["models"]}
-    assert by_id["glm-5.4:cloud"]["residency"] == "cloud"
+    assert by_id["qwen3.5:397b-cloud"]["residency"] == "cloud"
 
     # Without a key the local app is the only cloud route, so hosted-only entries are not advertised.
     monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
     info = models_info(rt)
-    assert "glm-5.4:cloud" not in {row["id"] for row in info["models"]}
+    assert "qwen3.5:397b-cloud" not in {row["id"] for row in info["models"]}

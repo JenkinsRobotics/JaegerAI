@@ -212,16 +212,16 @@ def test_per_task_model_routing_persistence_and_selection(tmp_path: Path) -> Non
     rt = ModularGatewayRuntime(workspace=tmp_path, state_dir=tmp_path / "state")
     try:
         res = rt._update_routing({  # noqa: SLF001
-            "primary": "glm-5.3:cloud",
-            "coding_model": "kimi-k2.7-code:cloud",
+            "primary": "deepseek-v4-pro:0813-cloud",
+            "coding_model": "qwen3.5:397b-cloud",
             "research_model": "qwen3.5:397b-cloud",
         })
-        assert res["routing"]["coding_model"] == "kimi-k2.7-code:cloud"
+        assert res["routing"]["coding_model"] == "qwen3.5:397b-cloud"
         assert res["routing"]["research_model"] == "qwen3.5:397b-cloud"
 
         # Seed cache with deterministic doubles so test stays offline
-        rt._task_model_cache[("kimi-k2.7-code:cloud", "medium")] = ReplayModel(  # noqa: SLF001
-            [{"content": "code fix"}], model_id="kimi-k2.7-code:cloud"
+        rt._task_model_cache[("qwen3.5:397b-cloud", "medium")] = ReplayModel(  # noqa: SLF001
+            [{"content": "code fix"}], model_id="qwen3.5:397b-cloud"
         )
         rt._task_model_cache[("qwen3.5:397b-cloud", "medium")] = ReplayModel(  # noqa: SLF001
             [{"content": "research report"}], model_id="qwen3.5:397b-cloud"
@@ -229,7 +229,7 @@ def test_per_task_model_routing_persistence_and_selection(tmp_path: Path) -> Non
 
         m_code, kind_code = rt._resolve_turn_model("Debug this Python traceback and fix the pytest failure")  # noqa: SLF001
         assert kind_code == "coding"
-        assert getattr(m_code, "_model_id", "") == "kimi-k2.7-code:cloud"
+        assert getattr(m_code, "_model_id", "") == "qwen3.5:397b-cloud"
 
         m_res, kind_res = rt._resolve_turn_model("Do a deep dive research comparison of video architectures")  # noqa: SLF001
         assert kind_res == "research"

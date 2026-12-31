@@ -333,7 +333,7 @@ def test_jev_routed_model_routing_failover_and_fail_closed(tmp_path) -> None:
     assert len(cloud.calls) == 1  # never leaked to cloud
 
     # Live multi-turn / tool-active owner chat stays on cloud (no mid-conversation downgrade to local)
-    cloud_multi = ReplayModel([{"content": "cloud-continuous"}, {"content": "cloud-deep"}], model_id="glm-5.3:cloud")
+    cloud_multi = ReplayModel([{"content": "cloud-continuous"}, {"content": "cloud-deep"}], model_id="deepseek-v4-pro:0813-cloud")
     local_multi = ReplayModel([{"content": "local-auto"}], model_id="qwen3.5:9b")
     always_local_router = DecisionRouter(ReplayScorer([0.99, 0.01, 0.99, 0.01, 0.99, 0.01]), min_confidence=0.5)
     routed_multi = JevRoutedModel(
@@ -359,7 +359,7 @@ def test_jev_routed_model_routing_failover_and_fail_closed(tmp_path) -> None:
     # Tool-bearing turns: local model NEVER decides tool calls — action/autonomous turns go strictly
     # to cloud, while quick casual greetings may use local with `tools` stripped from kwargs.
     dummy_tools = [{"type": "function", "function": {"name": "shell_exec", "parameters": {}}}]
-    cloud_tools = ReplayModel([{"content": "cloud-tool-action"}, {"content": "cloud-auto-tools"}], model_id="glm-5.3:cloud")
+    cloud_tools = ReplayModel([{"content": "cloud-tool-action"}, {"content": "cloud-auto-tools"}], model_id="deepseek-v4-pro:0813-cloud")
     local_tools = ReplayModel([{"content": "hey there!"}], model_id="qwen3.5:9b")
     always_local_router2 = DecisionRouter(ReplayScorer([0.99, 0.01, 0.99, 0.01]), min_confidence=0.5)
     routed_tools = JevRoutedModel(

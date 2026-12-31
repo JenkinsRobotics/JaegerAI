@@ -256,7 +256,7 @@ def test_model_provider_and_local_backend_classification(monkeypatch) -> None:
 
     # Cloud models never claim a local heavy-model slot
     for cloud in (
-        "mistral-large-4:cloud",
+        "deepseek-v4-pro:0813-cloud",
         "gpt-oss:120b-cloud",
         "anthropic:claude-sonnet-4-5",
         "openai:gpt-5",
@@ -345,8 +345,8 @@ def test_real_http_cross_engine_ollama_and_omlx_single_residency_invariant(tmp_p
         assert tracker.omlx_loaded == {qwen4_bare}
 
         # 5) Cloud Main Chat turn must NOT grab a heavy-model slot or evict warm oMLX!
-        cloud_model = ReplayModel([{"content": "cloud-ok", "tool_calls": []}], model_id="mistral-large-4:cloud")
-        cloud_model.model_id = "mistral-large-4:cloud"  # type: ignore[attr-defined]
+        cloud_model = ReplayModel([{"content": "cloud-ok", "tool_calls": []}], model_id="deepseek-v4-pro:0813-cloud")
+        cloud_model.model_id = "deepseek-v4-pro:0813-cloud"  # type: ignore[attr-defined]
         rt.model = cloud_model
         rt.store.create_session(session_id="sess_cloud_main", title="Main Chat")
         _rid5, fut5 = rt.coordinator.submit("sess_cloud_main", "Hello cloud")
@@ -514,8 +514,8 @@ def test_cloud_primary_with_local_fallback_guards_local_leg() -> None:
     gov.release_heavy_model = _spy_rel  # type: ignore[method-assign]
 
     class _FailingCloud:
-        name = "ollama:mistral-large-4:cloud"
-        model_id = "mistral-large-4:cloud"
+        name = "ollama:deepseek-v4-pro:0813-cloud"
+        model_id = "deepseek-v4-pro:0813-cloud"
 
         def complete(self, _messages: Any, **_kw: Any) -> Any:
             raise RuntimeError("HTTP 503 cloud overloaded")

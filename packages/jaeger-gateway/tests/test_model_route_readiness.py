@@ -8,7 +8,7 @@ from jaeger_gateway import GatewayStore, RunCoordinator, SessionEventHub, create
 from jaeger_gateway.runtime_modules.model_catalog_service import check_routing
 
 
-@pytest.mark.parametrize('mid', ['glm-5.4:cloud', 'glm-5.3-flash:cloud'])
+@pytest.mark.parametrize('mid', ['deepseek-v4-pro:0813-cloud', 'qwen3.5:397b-cloud'])
 def test_hosted_glm_probe_budget(mid, monkeypatch):
     from jaeger_gateway.runtime_modules import model_catalog_service as catalog
     calls = []

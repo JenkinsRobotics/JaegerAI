@@ -25,7 +25,7 @@ from jaeger_models import infer_local_model_backend, is_cloud_model_id, is_local
         "google-ai-ultra:gemini-4-neon",
         "openai:gpt-6.3-astra",
         "anthropic:claude-opus-5-5",
-        "mistral-large-4:cloud",
+        "deepseek-v4-pro:0813-cloud",
         "openrouter:anthropic/claude-3.7-sonnet",
     ],
 )

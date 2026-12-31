@@ -213,12 +213,10 @@ _SPEC_BY_ID: dict[str, ProviderSpec] = {s.id: s for s in PROVIDER_SPECS}
 
 BUILTIN_CLOUD_MODELS: tuple[dict[str, Any], ...] = (
     # Ollama Cloud
-    {"id": "mistral-large-4:cloud", "provider": "ollama_cloud", "label": "Mistral Large 4 (Ollama Cloud)", "pullable": True, "notes": "Strong general & tool calling via Ollama Cloud."},
+    # mistral-large-4:cloud disabled pending commercial license verification.
     {"id": "deepseek-v4-pro:0813-cloud", "provider": "ollama_cloud", "label": "DeepSeek V4 Pro (Ollama Cloud)", "pullable": True, "notes": "High reasoning depth at low cost per MTok."},
     {"id": "deepseek-v4-flash:0731-cloud", "provider": "ollama_cloud", "label": "DeepSeek V4 Flash (Ollama Cloud)", "pullable": True, "notes": "Fast, inexpensive cloud coding & reasoning."},
     {"id": "qwen3.5:397b-cloud", "provider": "ollama_cloud", "label": "Qwen 3.5 397B (Ollama Cloud)", "pullable": True, "notes": "Frontier MoE reasoning & coding via Ollama Cloud."},
-    {"id": "kimi-k2.7-code:cloud", "provider": "ollama_cloud", "label": "Kimi K2.7 Code (Ollama Cloud)", "pullable": True, "notes": "Agentic coding specialist via Ollama Cloud."},
-    {"id": "glm-5.3:cloud", "provider": "ollama_cloud", "label": "GLM 5.3 (Ollama Cloud)", "pullable": True, "notes": "Strong multilingual & engineering assistant."},
     # Anthropic
     {"id": "anthropic:claude-sonnet-4-5", "provider": "anthropic", "label": "Claude Sonnet 4.5", "pullable": False, "notes": "Top-tier coding, tool use, and careful repo hygiene."},
     {"id": "anthropic:claude-opus-4-1", "provider": "anthropic", "label": "Claude Opus 4.1", "pullable": False, "notes": "Maximum frontier reasoning depth for hard architecture."},

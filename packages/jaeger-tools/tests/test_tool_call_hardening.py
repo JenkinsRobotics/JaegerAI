@@ -56,7 +56,7 @@ def _make_registry(tmp_path: Path) -> ToolRegistry:
 
 def test_tool_call_unwraps_double_nested_arguments(tmp_path: Path) -> None:
     reg = _make_registry(tmp_path)
-    # Exact glm-5.3:cloud drift observed in production:
+    # Exact cloud-model drift observed in production:
     res = reg.execute(
         "tool_call",
         {"arguments": {"name": "mcp__monarch__GetAccounts", "arguments": {"intent": "budgeting"}}},

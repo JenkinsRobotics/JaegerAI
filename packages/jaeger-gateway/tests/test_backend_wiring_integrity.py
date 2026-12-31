@@ -24,7 +24,7 @@ from jaeger_models.router import ReplayModel, StickyFallbackModel
 def test_2_sticky_fallback_honors_shared_provider_rests() -> None:
     """Fix #2: StickyFallbackModel shares provider cooldowns via SharedProviderRestRegistry."""
     rests = SharedProviderRestRegistry()
-    m1 = ReplayModel([RuntimeError("429 Too Many Requests: rate limit exceeded")], model_id="mistral-large-4:cloud")
+    m1 = ReplayModel([RuntimeError("429 Too Many Requests: rate limit exceeded")], model_id="deepseek-v4-pro:0813-cloud")
     m2 = ReplayModel([{"content": "Fallback ok"}, {"content": "Second call skips resting"}], model_id="qwen3.5:9b")
 
     fb_a = StickyFallbackModel(primary=m1, fallbacks=(m2,), rests=rests)
@@ -33,7 +33,7 @@ def test_2_sticky_fallback_honors_shared_provider_rests() -> None:
     assert rests.is_resting("ollama_cloud") is not None
 
     # A DIFFERENT bot sharing the same rests registry skips the resting cloud model immediately!
-    m1_bot2 = ReplayModel([AssertionError("Should NOT call resting provider!")], model_id="mistral-large-4:cloud")
+    m1_bot2 = ReplayModel([AssertionError("Should NOT call resting provider!")], model_id="deepseek-v4-pro:0813-cloud")
     fb_b = StickyFallbackModel(primary=m1_bot2, fallbacks=(m2,), rests=rests)
     res2 = fb_b.complete([{"role": "user", "content": "hi from bot 2"}])
     assert res2["content"] == "Second call skips resting"
@@ -105,7 +105,7 @@ def test_6_provider_inference_and_routine_telemetry(tmp_path: Path) -> None:
     assert infer_model_provider("anthropic:claude-opus-4") == "anthropic"
     assert infer_model_provider("gpt-5") == "openai"
     assert infer_model_provider("openai:gpt-4.1") == "openai"
-    assert infer_model_provider("mistral-large-4:cloud") == "ollama_cloud"
+    assert infer_model_provider("deepseek-v4-pro:0813-cloud") == "ollama_cloud"
     assert infer_model_provider("gpt-oss:120b-cloud") == "ollama_cloud"
     assert infer_model_provider("qwen3.5:9b") == "ollama_local"
     assert infer_model_provider("anthropic/claude-3.7-sonnet") == "openrouter"

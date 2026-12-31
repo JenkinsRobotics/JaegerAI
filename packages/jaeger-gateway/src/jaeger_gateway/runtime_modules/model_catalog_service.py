@@ -304,7 +304,7 @@ def models_info(rt: Any) -> dict[str, Any]:
     if not models:
         # Fresh CI and first-run machines can have no discovered local or Ollama models.
         # Keep the built-in default visible so /v1/models is never an empty catalog.
-        fallback_id = (os.getenv("JAEGER_GATEWAY_OLLAMA_MODEL") or "mistral-large-4:cloud").strip()
+        fallback_id = (os.getenv("JAEGER_GATEWAY_OLLAMA_MODEL") or "deepseek-v4-pro:0813-cloud").strip()
         if fallback_id:
             _append({"id": fallback_id, "provider": "default", "available": False})
 
@@ -405,7 +405,7 @@ def check_routing(rt: Any, *, live: bool, candidate: str | None = None) -> dict[
         options = {"think": False} if isinstance(selected, OllamaModel) else {}
         model = guard_local_model_port(selected, governor=rt.governor, owner_tag="model-readiness")
         # Hosted GLMs can spend the entire short probe on reasoning before visible output.
-        limit = 1024 if model_id in {"glm-5.4:cloud", "glm-5.3-flash:cloud"} else 32
+        limit = 1024 if model_id in {"deepseek-v4-pro:0813-cloud", "qwen3.5:397b-cloud"} else 32
         response = model.complete([{"role": "user", "content": "Reply with OK."}], tools=[], max_tokens=limit, **options)
         if candidate is not None and isinstance(response.get("content"), str):
             reply = response["content"].strip()[:256]

@@ -90,8 +90,8 @@ backend = "inproc"
 # ── Brain assignment (operator doctrine; live values in instance config) ──
 # Persistent state lives outside the repo: ~/.jaeger/ (or $JAEGER_STATE_DIR).
 # Live instance: ~/.jaeger/instances/jaeger/config.yaml
-#   Dispatcher/brain primary : glm-5.3-flash:cloud  (via local Ollama daemon)
-#   Deep-think coder         : kimi-k2.7-code:cloud
+#   Dispatcher/brain primary : deepseek-v4-pro:0813-cloud  (via local Ollama daemon)
+#   Deep-think coder         : qwen3.5:397b-cloud
 #   Local fallback           : gemma-4-26b:latest   (when cloud unreachable /
 #                                                    sensitivity_gate → private)
 # Cloud tags ride the operator's Ollama subscription — no API keys in repo.
