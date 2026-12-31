@@ -23,6 +23,7 @@ from .metrics import (
     ScenarioThresholds,
     evaluate_thresholds,
 )
+from .scenarios_dispatcher import DISPATCHER_SCENARIOS
 from .scenarios_lifecycle import LIFECYCLE_SCENARIOS, ScenarioSpec
 
 
@@ -722,6 +723,7 @@ SCENARIOS: list[ScenarioSpec] = [
         "leakage",
         run_17_disabled_skill_no_leakage,
     ),
+    *DISPATCHER_SCENARIOS,
 ]
 
 

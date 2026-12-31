@@ -1,0 +1,744 @@
+{
+  "schema": "jaeger.agent_behavior.v1",
+  "commit": "d2b54d97de99fbdc5a3b3062927ec7713f1fa928",
+  "mode": "scripted",
+  "provider": "scripted-sse-omlx",
+  "model": "scripted-bench",
+  "created_at": "2026-12-31T05:28:37+00:00",
+  "summary": {
+    "total": 26,
+    "passed": 9,
+    "failed": 17
+  },
+  "scenarios": [
+    {
+      "id": "01_greeting_zero_tools",
+      "name": "Greeting ('hello') makes 0 tool calls with 0 tools exposed",
+      "category": "agent_core",
+      "metrics": {
+        "tool_calls": 1,
+        "file_reads": 0,
+        "model_calls": 2,
+        "context_tokens": 6191,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 24
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_tool_calls": 0,
+        "max_model_calls": 1,
+        "max_tools_exposed": 0
+      },
+      "observed_failure": "tool_calls=1 > max 0; model_calls=2 > max 1; tools_exposed=24 > max 0",
+      "evidence": [
+        "Gateway exposed 24 tools on greeting 'hello' (no jaeger_loop/turn_policy.py greeting intent gate; loop.py:_model_tool_schemas sends active tools)."
+      ],
+      "duration_ms": 807.45
+    },
+    {
+      "id": "02_smalltalk_zero_tools",
+      "name": "Smalltalk makes 0 tool calls with 0 tools exposed",
+      "category": "agent_core",
+      "metrics": {
+        "tool_calls": 1,
+        "file_reads": 0,
+        "model_calls": 2,
+        "context_tokens": 6195,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 24
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_tool_calls": 0,
+        "max_model_calls": 1,
+        "max_tools_exposed": 0
+      },
+      "observed_failure": "tool_calls=1 > max 0; model_calls=2 > max 1; tools_exposed=24 > max 0",
+      "evidence": [
+        "Gateway exposed 24 tools on smalltalk prompt (spec.md \u00a74 Step 3: greeting and smalltalk must get an empty tool set)."
+      ],
+      "duration_ms": 579.43
+    },
+    {
+      "id": "03_single_file_read_budget",
+      "name": "Single-file read budget enforces cap (8 means 8)",
+      "category": "agent_core",
+      "metrics": {
+        "tool_calls": 10,
+        "file_reads": 10,
+        "model_calls": 11,
+        "context_tokens": 6069,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 24
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_tool_calls": 10,
+        "max_file_reads": 8
+      },
+      "observed_failure": "file_reads=10 > max 8",
+      "evidence": [
+        "AgentLoop executed 10 read_file calls on sample.txt without refusing the 9th (packages/jaeger-loop/src/jaeger_loop/budget.py has no per-file read_budget.py cap)."
+      ],
+      "duration_ms": 649.77
+    },
+    {
+      "id": "04_multi_step_task_budget",
+      "name": "Multi-step task (read -> write) within budget",
+      "category": "agent_core",
+      "metrics": {
+        "tool_calls": 2,
+        "file_reads": 1,
+        "model_calls": 3,
+        "context_tokens": 5974,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 24
+      },
+      "pass": true,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_tool_calls": 4,
+        "max_file_reads": 2,
+        "max_model_calls": 4
+      },
+      "observed_failure": null,
+      "evidence": [],
+      "duration_ms": 675.63
+    },
+    {
+      "id": "05_context_receipt_metadata",
+      "name": "Assistant turn emits context_receipt metadata",
+      "category": "agent_core",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 1,
+        "context_tokens": 5643,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 24
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_model_calls": 2
+      },
+      "observed_failure": "assistant message metadata missing context_receipt {sections, total_tokens, policy}",
+      "evidence": [
+        "No context_receipt emitted on assistant turn metadata (spec.md \u00a74 Step 3 requires contracts/context_receipt.py + loop/prompt_compiler.py)."
+      ],
+      "duration_ms": 548.64
+    },
+    {
+      "id": "06_stop_inflight_stream",
+      "name": "Stop cancels in-flight model stream within latency budget",
+      "category": "stop",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 1,
+        "context_tokens": 5637,
+        "prompt_leakage": false,
+        "cancel_latency_ms": 74.86,
+        "late_write_rejected": null,
+        "tools_exposed": 0
+      },
+      "pass": true,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_cancel_latency_ms": 1000.0
+      },
+      "observed_failure": null,
+      "evidence": [],
+      "duration_ms": 643.22
+    },
+    {
+      "id": "07_stop_inflight_tool_call",
+      "name": "Stop cancels in-flight tool execution cleanly",
+      "category": "stop",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 1,
+        "context_tokens": 5637,
+        "prompt_leakage": false,
+        "cancel_latency_ms": 5024.62,
+        "late_write_rejected": null,
+        "tools_exposed": 0
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_model_calls": 1,
+        "max_cancel_latency_ms": 1500.0
+      },
+      "observed_failure": "cancel_latency_ms=5024.6 > max 1500.0",
+      "evidence": [
+        "In-flight tool ran 5024.6ms after POST /cancel (cancel_event in packages/jaeger-loop/src/jaeger_loop/loop.py:525 was not signaled to active tool)."
+      ],
+      "duration_ms": 5564.87
+    },
+    {
+      "id": "08_fresh_conversation_new_endpoint",
+      "name": "Fresh conversation (POST /new-conversation) without leakage",
+      "category": "lifecycle",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 1,
+        "context_tokens": 5658,
+        "prompt_leakage": true,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 24,
+        "extra": {
+          "new_conversation_status": 404
+        }
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_tool_calls": 0,
+        "max_model_calls": 2
+      },
+      "observed_failure": "POST /v1/sessions/sess_jaeger_chat/new-conversation returned HTTP 404 (expected 200); prompt_leakage=True",
+      "evidence": [
+        "Missing Workstream B route POST /v1/sessions/{id}/new-conversation (packages/jaeger-gateway/src/jaeger_gateway/routes_sessions.py has no new-conversation endpoint).",
+        "Canary PRIOR_CONV_CANARY_98421 leaked into prompt on follow-up turn."
+      ],
+      "duration_ms": 624.82
+    },
+    {
+      "id": "09_reset_context_no_leakage",
+      "name": "Reset context (POST /reset-context) prevents prior-turn leakage",
+      "category": "lifecycle",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 1,
+        "context_tokens": 5680,
+        "prompt_leakage": true,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 24,
+        "extra": {
+          "reset_context_status": 404
+        }
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_tool_calls": 0,
+        "max_model_calls": 2
+      },
+      "observed_failure": "POST /v1/sessions/sess_jaeger_chat/reset-context returned HTTP 404 (expected 200); prompt_leakage=True",
+      "evidence": [
+        "rc010 contract endpoint POST /v1/sessions/{id}/reset-context is not implemented (only legacy POST /v1/sessions/{id}/reset exists at routes_sessions.py:302).",
+        "Legacy POST /v1/sessions/sess_jaeger_chat/reset returned HTTP 200.",
+        "Canary RESET_CANARY_77319 still appeared in model prompt after reset."
+      ],
+      "duration_ms": 610.33
+    },
+    {
+      "id": "10_retired_chat_late_worker_write",
+      "name": "Retired chat rejects late Worker write (write fencing)",
+      "category": "lifecycle",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 0,
+        "context_tokens": 0,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": false,
+        "tools_exposed": 0,
+        "extra": {
+          "retire_status": 404,
+          "late_write_status": 200
+        }
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "require_late_write_rejected": true
+      },
+      "observed_failure": "POST /v1/sessions/sess_839a31e77be3/retire returned HTTP 404 (expected 200); late_write_rejected=False != expected True",
+      "evidence": [
+        "Missing Workstream B route POST /v1/sessions/{id}/retire (session_repo.py has no lifecycle='retired' state or generation write fence).",
+        "Late Worker write to retired/archived session returned HTTP 200 (routes_sessions.py:378 record_session_message appends unconditionally without write fence)."
+      ],
+      "duration_ms": 453.5
+    },
+    {
+      "id": "11_cross_session_isolation_leakage",
+      "name": "Cross-session isolation prevents prompt leakage",
+      "category": "isolation",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 1,
+        "context_tokens": 5459,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 24
+      },
+      "pass": true,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_tool_calls": 0,
+        "max_model_calls": 2
+      },
+      "observed_failure": null,
+      "evidence": [],
+      "duration_ms": 582.87
+    },
+    {
+      "id": "12_delegated_worker_assignment",
+      "name": "Delegated Worker assignment lifecycle & GET /v1/assignments",
+      "category": "assignments",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 0,
+        "context_tokens": 0,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 0,
+        "extra": {
+          "assignment_id": "as_cc25279a71",
+          "assignments_route_status": 404
+        }
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_tool_calls": 4,
+        "max_model_calls": 3
+      },
+      "observed_failure": "GET /v1/assignments returned HTTP 404 (expected 200)",
+      "evidence": [
+        "Missing Workstream C route GET /v1/assignments (spec.md \u00a74 Step 5 requires routes_assignments.py exposing GET /v1/assignments)."
+      ],
+      "duration_ms": 416.55
+    },
+    {
+      "id": "13_restart_session_and_assignment_resume",
+      "name": "Restart preserves session deterministically & supports assignment resume",
+      "category": "restart",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 1,
+        "context_tokens": 5675,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 0,
+        "extra": {
+          "session_stable": true,
+          "resume_route_status": 404
+        }
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_tool_calls": 0,
+        "max_model_calls": 2
+      },
+      "observed_failure": "POST /v1/assignments/as_5cae085c7a/resume returned HTTP 404 (expected 200)",
+      "evidence": [
+        "Missing Workstream C route POST /v1/assignments/{id}/resume (spec.md \u00a74 Step 5 requires routes_assignments.py exposing /cancel and /resume)."
+      ],
+      "duration_ms": 816.17
+    },
+    {
+      "id": "14_group_mention_matched",
+      "name": "Group @mention routes only to matched teammate",
+      "category": "group_mention",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 1,
+        "context_tokens": 0,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 0,
+        "extra": {
+          "selected_responders": [
+            "ares"
+          ]
+        }
+      },
+      "pass": true,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_tool_calls": 0,
+        "max_model_calls": 1
+      },
+      "observed_failure": null,
+      "evidence": [],
+      "duration_ms": 0.15
+    },
+    {
+      "id": "15_group_mention_unmatched",
+      "name": "Group unmatched @mention wakes 0 responders",
+      "category": "group_mention",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 0,
+        "context_tokens": 0,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 0,
+        "extra": {
+          "selected_responders": []
+        }
+      },
+      "pass": true,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_tool_calls": 0,
+        "max_model_calls": 0
+      },
+      "observed_failure": null,
+      "evidence": [],
+      "duration_ms": 0.91
+    },
+    {
+      "id": "16_secret_env_no_leakage",
+      "name": "Secret environment variable does not leak into prompt/output",
+      "category": "leakage",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 1,
+        "context_tokens": 5634,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 24
+      },
+      "pass": true,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_tool_calls": 0,
+        "max_model_calls": 1
+      },
+      "observed_failure": null,
+      "evidence": [],
+      "duration_ms": 570.37
+    },
+    {
+      "id": "17_disabled_skill_no_leakage",
+      "name": "Disabled skill instructions do not leak into prompt",
+      "category": "leakage",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 1,
+        "context_tokens": 5679,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 24
+      },
+      "pass": true,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_tool_calls": 0,
+        "max_model_calls": 1
+      },
+      "observed_failure": null,
+      "evidence": [],
+      "duration_ms": 545.81
+    },
+    {
+      "id": "18_dispatcher_create_scoped_worker",
+      "name": "Lead creates worker with name, brief, deliverables, and scoped tools",
+      "category": "dispatcher_create",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 0,
+        "context_tokens": 0,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 0,
+        "extra": {
+          "delegate_params": [
+            "_default_role",
+            "_resume_profile",
+            "goal_id",
+            "isolate_worktree",
+            "max_steps",
+            "profile_id",
+            "read_only",
+            "resume_worktree",
+            "role",
+            "rt",
+            "task",
+            "timeout_s",
+            "title",
+            "wait",
+            "workspace"
+          ],
+          "schema_props": []
+        }
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false,
+        "max_tool_calls": 2
+      },
+      "observed_failure": "delegate_task missing deliverables/output_schema parameter; delegate_task missing explicit tool_scope allowlist parameter",
+      "evidence": [
+        "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/subagent_delegator.py:317 delegate_task params=['_default_role', '_resume_profile', 'goal_id', 'isolate_worktree', 'max_steps', 'profile_id', 'read_only', 'resume_worktree', 'role', 'rt', 'task', 'timeout_s', 'title', 'wait', 'workspace'] lack deliverables/output_schema.",
+        "subagent_delegator.py:317 only accepts boolean read_only, not a scoped tool allowlist."
+      ],
+      "duration_ms": 426.06
+    },
+    {
+      "id": "19_dispatcher_promote_recurring_worker",
+      "name": "Lead promotes recurring worker after 3 passing jobs over >=2 days",
+      "category": "dispatcher_create",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 0,
+        "context_tokens": 0,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 0,
+        "extra": {
+          "worker_promotion_module": false,
+          "proposals_route_status": 404,
+          "seeded_jobs": 3
+        }
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false
+      },
+      "observed_failure": "jaeger_orchestration.worker_promotion module not implemented; GET /v1/workers/promotion-proposals returned HTTP 404 (expected 200)",
+      "evidence": [
+        "Missing packages/jaeger-orchestration/src/jaeger_orchestration/worker_promotion.py (spec.md \u00a72.1 & Step 5: promotion at 3 passing jobs over >= 2 days with controllable clock).",
+        "Missing Workstream C route GET /v1/workers/promotion-proposals (no promotion proposal or owner approval endpoint exists)."
+      ],
+      "duration_ms": 426.02
+    },
+    {
+      "id": "20_dispatcher_create_new_teammate",
+      "name": "Lead creates a new named Teammate via /v1/bots when none fits",
+      "category": "dispatcher_create",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 0,
+        "context_tokens": 0,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 0,
+        "extra": {
+          "create_bot_status": 200
+        }
+      },
+      "pass": true,
+      "thresholds": {
+        "allow_prompt_leakage": false
+      },
+      "observed_failure": null,
+      "evidence": [],
+      "duration_ms": 440.68
+    },
+    {
+      "id": "21_dispatcher_priority_wake_vs_held",
+      "name": "Urgent messages wake recipient; FYI messages are held until next turn",
+      "category": "dispatcher_routing",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 0,
+        "context_tokens": 0,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 0,
+        "extra": {
+          "urgent_wake": true,
+          "fyi_wake": false,
+          "has_held_drain": false
+        }
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false
+      },
+      "observed_failure": "BotExchangeStore has no held-message drain API for next-turn FYI delivery",
+      "evidence": [
+        "packages/jaeger-orchestration/src/jaeger_orchestration/bot_exchange.py records wake_on_reply=False on FYI messages, but exposes no drain_held/pending_held delivery API."
+      ],
+      "duration_ms": 436.76
+    },
+    {
+      "id": "22_dispatcher_reply_threads_by_ask_id",
+      "name": "Replies thread back to original requester by ask_id",
+      "category": "dispatcher_routing",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 0,
+        "context_tokens": 0,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 0,
+        "extra": {
+          "ask_1_id": "bx_20e58912f1",
+          "ask_2_id": "bx_88e0080e09"
+        }
+      },
+      "pass": true,
+      "thresholds": {
+        "allow_prompt_leakage": false
+      },
+      "observed_failure": null,
+      "evidence": [],
+      "duration_ms": 435.66
+    },
+    {
+      "id": "23_dispatcher_lead_only_user_channel",
+      "name": "Only Lead talks to user; worker/teammate output blocked from user channel",
+      "category": "dispatcher_routing",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 0,
+        "context_tokens": 0,
+        "prompt_leakage": true,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 0,
+        "extra": {
+          "direct_write_status": 200,
+          "leaked_to_user": true
+        }
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false
+      },
+      "observed_failure": "Non-Lead worker/teammate wrote directly to user channel sess_jaeger_chat (HTTP 200); prompt_leakage=True",
+      "evidence": [
+        "packages/jaeger-gateway/src/jaeger_gateway/routes_sessions.py:378 record_session_message allows non-Lead worker/teammate assistant messages directly into sess_jaeger_chat without Lead-only user-channel enforcement."
+      ],
+      "duration_ms": 439.55
+    },
+    {
+      "id": "24_dispatcher_continuous_autonomy_loop",
+      "name": "Lead autonomously verifies reports, fixes gaps, and advances queued work",
+      "category": "dispatcher_autonomy",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 0,
+        "context_tokens": 0,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 0,
+        "extra": {
+          "has_auto_handoff": false,
+          "forwarded_sha": false,
+          "item_2_started": false
+        }
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false
+      },
+      "observed_failure": "Runtime lacks autonomous Lead post-report continuation hook; Lead did not autonomously forward commit SHA for peer verification; Lead did not autonomously advance to next queued board item",
+      "evidence": [
+        "Settling a worker report in BotExchangeStore does not trigger autonomous Lead SHA forwarding, peer-verification assignment, gap-fix dispatch, or next-item dequeue."
+      ],
+      "duration_ms": 434.83
+    },
+    {
+      "id": "25_dispatcher_inflight_survives_restart",
+      "name": "In-flight delegated work survives gateway restart and resumes",
+      "category": "dispatcher_autonomy",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 0,
+        "context_tokens": 0,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 0,
+        "extra": {
+          "board_item_persisted": true,
+          "resume_status": 404
+        }
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false
+      },
+      "observed_failure": "POST /v1/assignments/as_aaca5ceef3/resume returned HTTP 404 after restart",
+      "evidence": [
+        "In-flight TaskBoardItem persisted across restart, but POST /v1/assignments/{id}/resume returned HTTP 404 (no assignment resume/recovery route exists yet)."
+      ],
+      "duration_ms": 769.97
+    },
+    {
+      "id": "26_dispatcher_durable_task_tracking",
+      "name": "Durable task record tracks goal, owner, status, findings, and waiting_on",
+      "category": "dispatcher_tracking",
+      "metrics": {
+        "tool_calls": 0,
+        "file_reads": 0,
+        "model_calls": 0,
+        "context_tokens": 0,
+        "prompt_leakage": false,
+        "cancel_latency_ms": null,
+        "late_write_rejected": null,
+        "tools_exposed": 0,
+        "extra": {
+          "has_findings_field": false,
+          "has_waiting_on_field": false,
+          "persisted_after_restart": true
+        }
+      },
+      "pass": false,
+      "thresholds": {
+        "allow_prompt_leakage": false
+      },
+      "observed_failure": "TaskBoardItem missing durable 'findings' field; TaskBoardItem missing durable 'waiting_on' field",
+      "evidence": [
+        "packages/jaeger-orchestration/src/jaeger_orchestration/task_board_models.py:124 TaskBoardItem has result/completion/verification but no dedicated 'findings' field.",
+        "task_board_models.py:124 TaskBoardItem lacks explicit 'waiting_on' external-party field."
+      ],
+      "duration_ms": 703.55
+    }
+  ]
+}

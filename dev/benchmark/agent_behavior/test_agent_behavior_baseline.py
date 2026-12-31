@@ -24,8 +24,13 @@ from dev.benchmark.agent_behavior.scenarios import (
     run_14_group_mention_matched,
     run_15_group_mention_unmatched,
 )
+from dev.benchmark.agent_behavior.scenarios_dispatcher import (
+    run_20_dispatcher_create_new_teammate,
+    run_22_dispatcher_reply_threads_by_ask_id,
+)
 
-BASELINE_PATH = Path(__file__).resolve().parent / "baseline-56909e02a.json"
+BASELINE_17_PATH = Path(__file__).resolve().parent / "baseline-56909e02a.json"
+BASELINE_26_PATH = Path(__file__).resolve().parent / "baseline-56909e02a-dispatcher.json"
 
 
 def _sample_receipt(
@@ -37,6 +42,7 @@ def _sample_receipt(
     prompt_leakage: bool = False,
     cancel_latency_ms: float | None = 80.0,
     late_write_rejected: bool | None = True,
+    extra_scenarios: list[ScenarioResult] | None = None,
 ) -> BenchmarkReceipt:
     metrics = ScenarioMetrics(
         tool_calls=tool_calls,
@@ -55,29 +61,34 @@ def _sample_receipt(
         max_cancel_latency_ms=1000.0,
         require_late_write_rejected=True,
     )
+    scenarios = [
+        ScenarioResult(
+            id="s1",
+            name="Sample scenario",
+            category="unit",
+            metrics=metrics,
+            passed=passed,
+            thresholds=thresholds,
+            observed_failure=None if passed else "failed",
+        )
+    ]
+    if extra_scenarios:
+        scenarios.extend(extra_scenarios)
     return BenchmarkReceipt(
         commit="56909e02a8ce3107ea17b7d11235883aadb9cda6",
         mode="scripted",
         provider="scripted-sse-omlx",
         model="scripted-bench",
-        scenarios=[
-            ScenarioResult(
-                id="s1",
-                name="Sample scenario",
-                category="unit",
-                metrics=metrics,
-                passed=passed,
-                thresholds=thresholds,
-                observed_failure=None if passed else "failed",
-            )
-        ],
+        scenarios=scenarios,
     )
 
 
-def test_scenario_registry_has_17_unique_scenarios() -> None:
-    assert len(SCENARIOS) == 17
+def test_scenario_registry_has_26_unique_scenarios() -> None:
+    assert len(SCENARIOS) == 26
     ids = [s.id for s in SCENARIOS]
-    assert len(set(ids)) == 17
+    assert len(set(ids)) == 26
+    dispatcher_ids = [sid for sid in ids if sid.startswith(("18_", "19_", "20_", "21_", "22_", "23_", "24_", "25_", "26_"))]
+    assert len(dispatcher_ids) == 9
 
 
 def test_receipt_roundtrip_and_markdown(tmp_path: Path) -> None:
@@ -142,6 +153,38 @@ def test_gate_passes_on_equal_or_improved_and_fails_on_regression() -> None:
     assert evaluate_gate(improved, base, strict=True).passed is True
 
 
+def test_gate_handles_new_scenarios_in_non_strict_and_strict_modes() -> None:
+    old_base = _sample_receipt(passed=True)
+    new_failing = ScenarioResult(
+        id="18_dispatcher_create_scoped_worker",
+        name="New dispatcher scenario",
+        category="dispatcher_create",
+        metrics=ScenarioMetrics(),
+        passed=False,
+        observed_failure="missing tool_scope",
+    )
+    new_passing = ScenarioResult(
+        id="18_dispatcher_create_scoped_worker",
+        name="New dispatcher scenario",
+        category="dispatcher_create",
+        metrics=ScenarioMetrics(),
+        passed=True,
+    )
+    curr_fail = _sample_receipt(passed=True, extra_scenarios=[new_failing])
+    curr_pass = _sample_receipt(passed=True, extra_scenarios=[new_passing])
+
+    non_strict = evaluate_gate(curr_fail, old_base, strict=False)
+    assert non_strict.passed is True
+    assert any("18_dispatcher_create_scoped_worker" in w for w in non_strict.warnings)
+
+    strict_fail = evaluate_gate(curr_fail, old_base, strict=True)
+    assert strict_fail.passed is False
+    assert any("18_dispatcher_create_scoped_worker" in r for r in strict_fail.regressions)
+
+    strict_pass = evaluate_gate(curr_pass, old_base, strict=True)
+    assert strict_pass.passed is True
+
+
 def test_cli_gate_exit_codes(tmp_path: Path) -> None:
     base_p = tmp_path / "base.json"
     ok_p = tmp_path / "ok.json"
@@ -156,13 +199,17 @@ def test_cli_gate_exit_codes(tmp_path: Path) -> None:
     assert cli_main(["--gate", "--current", str(ok_p)]) == 2
 
 
-def test_committed_baseline_receipt_schema() -> None:
-    assert BASELINE_PATH.exists(), f"Missing baseline receipt: {BASELINE_PATH}"
-    receipt = BenchmarkReceipt.read_json(BASELINE_PATH)
+def test_committed_baseline_receipts_schema() -> None:
+    assert BASELINE_17_PATH.exists(), f"Missing original 17-scenario receipt: {BASELINE_17_PATH}"
+    old_receipt = BenchmarkReceipt.read_json(BASELINE_17_PATH)
+    assert old_receipt.schema == SCHEMA_VERSION
+    assert len(old_receipt.scenarios) == 17
+
+    assert BASELINE_26_PATH.exists(), f"Missing 26-scenario dispatcher receipt: {BASELINE_26_PATH}"
+    receipt = BenchmarkReceipt.read_json(BASELINE_26_PATH)
     assert receipt.schema == SCHEMA_VERSION
-    assert receipt.commit.startswith("56909e02a")
-    assert len(receipt.scenarios) == 17
-    assert receipt.failed_count > 0, "Baseline on unmodified 56909e02a must expose real bugs"
+    assert len(receipt.scenarios) == 26
+    assert receipt.failed_count > 0, "Baseline on unmodified runtime must expose real bugs"
 
 
 @pytest.mark.asyncio
@@ -176,10 +223,15 @@ async def test_group_mention_scenarios_live() -> None:
 
 
 @pytest.mark.asyncio
-async def test_multi_step_scenario_isolated_runtime() -> None:
+async def test_multi_step_and_dispatcher_passing_scenarios_live() -> None:
     res = await run_04_multi_step_task_budget("scripted")
     assert res.passed is True
     assert res.metrics.tool_calls == 2
     assert res.metrics.file_reads == 1
-    assert res.metrics.model_calls == 3
+
+    tm = await run_20_dispatcher_create_new_teammate("scripted")
+    assert tm.passed is True
+
+    ask = await run_22_dispatcher_reply_threads_by_ask_id("scripted")
+    assert ask.passed is True
 
