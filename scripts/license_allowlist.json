@@ -13,6 +13,56 @@
     "hidapi": {
       "license": "BSD-3-Clause",
       "reason": "Upstream trezor/cython-hidapi is disjunctively multi-licensed (BSD-3-Clause / GPL-3.0 / original HIDAPI); JaegerAI uses it under BSD-3-Clause, but its legacy wheel classifiers omit SPDX OR."
+    },
+    "autocommand": {
+      "license": "LGPL-3.0-only",
+      "unmodified": true,
+      "reason": "Transitive setuptools/jaraco runtime dependency; dynamically imported unmodified Python package."
+    },
+    "num2words": {
+      "license": "LGPL-2.1-only",
+      "unmodified": true,
+      "reason": "Optional local TTS text-normalization dependency; dynamically imported unmodified Python package."
+    },
+    "paramiko": {
+      "license": "LGPL-2.1-or-later",
+      "unmodified": true,
+      "reason": "Optional SSH transport dependency; dynamically imported unmodified Python package."
+    },
+    "python-telegram-bot": {
+      "license": "LGPL-3.0-only",
+      "unmodified": true,
+      "reason": "Optional Telegram channel adapter; dynamically imported unmodified Python package."
+    },
+    "pyside6": {
+      "license": "LGPL-3.0-only",
+      "unmodified": true,
+      "reason": "Optional Qt desktop binding multi-licensed LGPL-3.0-only OR GPL; dynamically linked unmodified under LGPL-3.0-only."
+    },
+    "pyside6-addons": {
+      "license": "LGPL-3.0-only",
+      "unmodified": true,
+      "reason": "Optional Qt desktop binding multi-licensed LGPL-3.0-only OR GPL; dynamically linked unmodified under LGPL-3.0-only."
+    },
+    "pyside6-essentials": {
+      "license": "LGPL-3.0-only",
+      "unmodified": true,
+      "reason": "Optional Qt desktop binding multi-licensed LGPL-3.0-only OR GPL; dynamically linked unmodified under LGPL-3.0-only."
+    },
+    "pyside6-pdf": {
+      "license": "LGPL-3.0-only",
+      "unmodified": true,
+      "reason": "Optional Qt desktop binding multi-licensed LGPL-3.0-only OR GPL; dynamically linked unmodified under LGPL-3.0-only."
+    },
+    "pyside6-webengine": {
+      "license": "LGPL-3.0-only",
+      "unmodified": true,
+      "reason": "Optional Qt desktop binding multi-licensed LGPL-3.0-only OR GPL; dynamically linked unmodified under LGPL-3.0-only."
+    },
+    "shiboken6": {
+      "license": "LGPL-3.0-only",
+      "unmodified": true,
+      "reason": "Optional Qt binding runtime multi-licensed LGPL-3.0-only OR GPL; dynamically linked unmodified under LGPL-3.0-only."
     }
   },
   "npm_packages": {}

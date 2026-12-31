@@ -6,18 +6,17 @@ Loads the single-source-of-truth SPDX policy from scripts/license_policy.json
 scripts/check_assets_licenses.py).
 
 Enforces:
-1. Strict SPDX allowlist of permissive, commercial-OK licenses for code/deps
-   (MIT, MIT-0, MIT-CMU, Apache-2.0, BSD-2-Clause, BSD-3-Clause, 0BSD, ISC,
-   Zlib, Unicode-DFS-2016, Unicode-3.0, PSF-2.0, Python-2.0, CC0-1.0,
-   Unlicense, BlueOak-1.0.0, BSL-1.0, and MPL-2.0 for unmodified deps).
-2. Asset-only licenses (CC-BY-4.0, CC-BY-3.0, OFL-1.1) are denied for code and
-   allowed for non-code assets only; CC-BY-4.0 and CC-BY-3.0 require complete
-   attribution (name, license, source_url, version).
-3. Fails on GPL, AGPL, LGPL (all versions), CC BY-NC/ND/SA, SSPL, BUSL,
-   Elastic, Commons Clause, RAIL/OpenRAIL, Llama/Gemma/NVIDIA-style restricted
-   model licenses, proprietary, custom/unlisted, UNKNOWN, and missing licenses.
-4. Full SPDX expression evaluation: parentheses, OR (any allowed branch),
-   AND (all branches allowed), and WITH exceptions.
+1. Strict SPDX allowlist of permissive, commercial-OK licenses for code/deps.
+2. CC-BY-4.0, CC-BY-3.0, and all CC-BY-NC/ND/SA variants are DENIED everywhere
+   (code, plugins, model weights, and assets). OFL-1.1 is allowed for non-code
+   font assets only.
+3. LGPL (any version) is DENIED by default and allowed ONLY when the allowlist
+   or manifest entry explicitly sets unmodified=true with a non-empty reason.
+4. Explicitly denies espeak-ng, espeakng-loader, and phonemizer-fork by name.
+5. Fails on GPL/AGPL, SSPL, BUSL, Elastic, Commons Clause, RAIL/OpenRAIL,
+   Llama/Gemma/NVIDIA-style restricted model licenses, proprietary, custom,
+   UNKNOWN, and missing licenses.
+6. Full SPDX expression evaluation: parentheses, OR, AND, and WITH exceptions.
 """
 
 from __future__ import annotations
@@ -46,7 +45,6 @@ class LicenseDecision:
     normalized: str
     category: str
     reason: str
-    requires_attribution: bool = False
 
 
 @dataclass(frozen=True)
@@ -65,23 +63,29 @@ def normalize_pkg_name(name: str) -> str:
 def load_policy(path: Path = DEFAULT_POLICY) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
     code_map = {s.lower(): s for s in data["allowed_code_spdx"]}
-    asset_map = {s.lower(): s for s in data["allowed_asset_only_spdx"]}
-    attr_req = {s.lower() for s in data["attribution_required_spdx"]}
-    exc_map = {s.lower(): s for s in data["allowed_with_exceptions"]}
+    asset_map = {s.lower(): s for s in data.get("allowed_asset_only_spdx", [])}
+    exc_map = {s.lower(): s for s in data.get("allowed_with_exceptions", [])}
     aliases = {k.lower(): v for k, v in data.get("spdx_aliases", {}).items()}
     denied = [(d["id"], re.compile(d["pattern"], re.IGNORECASE)) for d in data["denied_families"]]
+    denied_pkgs = {normalize_pkg_name(n) for n in data.get("denied_packages", [])}
     return {
         "raw": data,
         "code_map": code_map,
         "asset_map": asset_map,
-        "attr_req": attr_req,
         "exc_map": exc_map,
         "aliases": aliases,
         "denied": denied,
+        "denied_packages": denied_pkgs,
     }
 
 
-def _classify_atom(atom: str, policy: dict[str, Any], *, allow_asset_licenses: bool) -> LicenseDecision:
+def _classify_atom(
+    atom: str,
+    policy: dict[str, Any],
+    *,
+    allow_asset_licenses: bool,
+    allow_unmodified_lgpl: bool = False,
+) -> LicenseDecision:
     cleaned = " ".join(atom.strip().split())
     low = cleaned.lower()
     if low in policy["aliases"]:
@@ -95,13 +99,7 @@ def _classify_atom(atom: str, policy: dict[str, Any], *, allow_asset_licenses: b
     if low in policy["asset_map"]:
         canon = policy["asset_map"][low]
         if allow_asset_licenses:
-            return LicenseDecision(
-                True,
-                canon,
-                "ok_asset",
-                f"Allowed non-code asset license ({canon})",
-                requires_attribution=low in policy["attr_req"],
-            )
+            return LicenseDecision(True, canon, "ok_asset", f"Allowed non-code asset license ({canon})")
         return LicenseDecision(
             False,
             canon,
@@ -111,35 +109,41 @@ def _classify_atom(atom: str, policy: dict[str, Any], *, allow_asset_licenses: b
 
     for fam_id, pat in policy["denied"]:
         if pat.search(cleaned):
+            if fam_id == "lgpl" and allow_unmodified_lgpl:
+                return LicenseDecision(True, cleaned, "ok_lgpl_unmodified", f"Allowed unmodified LGPL dependency ({cleaned})")
             return LicenseDecision(False, cleaned or "UNKNOWN", fam_id, f"Denied license family ({fam_id}): {cleaned or 'UNKNOWN'!r}")
 
     return LicenseDecision(False, cleaned or "UNKNOWN", "unapproved", f"License not in commercial-OK allowlist: {cleaned or 'UNKNOWN'!r}")
 
 
-def _parse_and_eval_spdx(expr: str, policy: dict[str, Any], *, allow_asset_licenses: bool) -> LicenseDecision:
-    # Fast-path legacy classifier strings separated by ' ; ' (all classifiers must not be denied; at least one allowed)
+def _parse_and_eval_spdx(
+    expr: str,
+    policy: dict[str, Any],
+    *,
+    allow_asset_licenses: bool,
+    allow_unmodified_lgpl: bool = False,
+) -> LicenseDecision:
     if " ; " in expr and not re.search(r"\b(?:AND|OR|WITH)\b", expr):
         parts = [p.strip() for p in expr.split(" ; ") if p.strip()]
-        decisions = [_classify_atom(p, policy, allow_asset_licenses=allow_asset_licenses) for p in parts]
+        decisions = [
+            _classify_atom(p, policy, allow_asset_licenses=allow_asset_licenses, allow_unmodified_lgpl=allow_unmodified_lgpl)
+            for p in parts
+        ]
         bad = [d for d in decisions if not d.allowed]
         if bad:
             return bad[0]
-        return LicenseDecision(
-            True,
-            " AND ".join(d.normalized for d in decisions),
-            "ok",
-            "All classifiers allowed",
-            requires_attribution=any(d.requires_attribution for d in decisions),
-        )
+        return LicenseDecision(True, " AND ".join(d.normalized for d in decisions), "ok", "All classifiers allowed")
 
-    # Direct alias hit before tokenizing (e.g. "Apache 2.0", "MIT License")
     low_whole = " ".join(expr.strip().split()).lower()
     if low_whole in policy["aliases"] or low_whole in policy["code_map"] or low_whole in policy["asset_map"]:
-        return _classify_atom(expr, policy, allow_asset_licenses=allow_asset_licenses)
+        return _classify_atom(
+            expr, policy, allow_asset_licenses=allow_asset_licenses, allow_unmodified_lgpl=allow_unmodified_lgpl
+        )
 
-    # If no SPDX boolean operators or parens exist, evaluate whole string as one atom
     if not re.search(r"[()]|\b(?:AND|OR|WITH)\b", expr):
-        return _classify_atom(expr, policy, allow_asset_licenses=allow_asset_licenses)
+        return _classify_atom(
+            expr, policy, allow_asset_licenses=allow_asset_licenses, allow_unmodified_lgpl=allow_unmodified_lgpl
+        )
 
     tokens = _TOKEN_RE.findall(expr)
     pos = 0
@@ -155,21 +159,9 @@ def _parse_and_eval_spdx(expr: str, policy: dict[str, Any], *, allow_asset_licen
             return left
         allowed_branches = [b for b in branches if b.allowed]
         if allowed_branches:
-            # Prefer a branch that does not require attribution if available
-            chosen = next((b for b in allowed_branches if not b.requires_attribution), allowed_branches[0])
-            return LicenseDecision(
-                True,
-                chosen.normalized,
-                chosen.category,
-                f"Allowed via OR branch ({chosen.normalized})",
-                requires_attribution=chosen.requires_attribution,
-            )
-        return LicenseDecision(
-            False,
-            expr,
-            branches[0].category,
-            f"No allowed branch in OR expression: {branches[0].reason}",
-        )
+            chosen = allowed_branches[0]
+            return LicenseDecision(True, chosen.normalized, chosen.category, f"Allowed via OR branch ({chosen.normalized})")
+        return LicenseDecision(False, expr, branches[0].category, f"No allowed branch in OR expression: {branches[0].reason}")
 
     def parse_and() -> LicenseDecision:
         nonlocal pos
@@ -183,13 +175,7 @@ def _parse_and_eval_spdx(expr: str, policy: dict[str, Any], *, allow_asset_licen
         for b in branches:
             if not b.allowed:
                 return LicenseDecision(False, expr, b.category, f"Denied branch in AND expression: {b.reason}")
-        return LicenseDecision(
-            True,
-            " AND ".join(b.normalized for b in branches),
-            "ok",
-            "All branches in AND expression allowed",
-            requires_attribution=any(b.requires_attribution for b in branches),
-        )
+        return LicenseDecision(True, " AND ".join(b.normalized for b in branches), "ok", "All branches in AND expression allowed")
 
     def parse_primary() -> LicenseDecision:
         nonlocal pos
@@ -208,7 +194,9 @@ def _parse_and_eval_spdx(expr: str, policy: dict[str, Any], *, allow_asset_licen
             atom_tokens.append(tokens[pos])
             pos += 1
         base = " ".join(atom_tokens)
-        base_dec = _classify_atom(base, policy, allow_asset_licenses=allow_asset_licenses)
+        base_dec = _classify_atom(
+            base, policy, allow_asset_licenses=allow_asset_licenses, allow_unmodified_lgpl=allow_unmodified_lgpl
+        )
         if pos < len(tokens) and tokens[pos] == "WITH":
             pos += 1
             if pos >= len(tokens):
@@ -235,7 +223,6 @@ def _parse_and_eval_spdx(expr: str, policy: dict[str, Any], *, allow_asset_licen
                 f"{base_dec.normalized} WITH {canon_exc}",
                 base_dec.category,
                 f"Allowed license with approved exception ({canon_exc})",
-                requires_attribution=base_dec.requires_attribution,
             )
         return base_dec
 
@@ -250,6 +237,7 @@ def evaluate_license(
     policy: dict[str, Any] | None = None,
     *,
     allow_asset_licenses: bool = False,
+    unmodified: bool = False,
 ) -> LicenseDecision:
     pol = policy if policy is not None else load_policy()
     if raw is None or not isinstance(raw, str):
@@ -257,26 +245,18 @@ def evaluate_license(
     cleaned = " ".join(raw.strip().split())
     if not cleaned:
         return LicenseDecision(False, "UNKNOWN", "proprietary_or_unknown", "Empty license declaration")
-    return _parse_and_eval_spdx(cleaned, pol, allow_asset_licenses=allow_asset_licenses)
+    return _parse_and_eval_spdx(
+        cleaned,
+        pol,
+        allow_asset_licenses=allow_asset_licenses,
+        allow_unmodified_lgpl=bool(unmodified),
+    )
 
 
-def validate_attribution(entry: dict[str, Any]) -> list[str]:
-    """Validate required attribution fields for CC-BY-4.0 / CC-BY-3.0 assets."""
-    missing: list[str] = []
-    for field in ("name", "license", "source_url", "version"):
-        val = str(entry.get(field) or "").strip()
-        if not val or val.lower() in {"unknown", "todo", "tbd", "none"}:
-            missing.append(field)
-    src = str(entry.get("source_url") or "").strip()
-    if src and not (src.startswith("https://") or src.startswith("http://")):
-        missing.append("source_url(http/https)")
-    return missing
-
-
-def load_allowlist(path: Path, policy: dict[str, Any] | None = None) -> dict[str, dict[str, dict[str, str]]]:
+def load_allowlist(path: Path, policy: dict[str, Any] | None = None) -> dict[str, dict[str, dict[str, Any]]]:
     pol = policy if policy is not None else load_policy()
     data = json.loads(path.read_text(encoding="utf-8"))
-    out: dict[str, dict[str, dict[str, str]]] = {
+    out: dict[str, dict[str, dict[str, Any]]] = {
         "vendored_packages": {},
         "python_packages": {},
         "npm_packages": {},
@@ -292,16 +272,21 @@ def load_allowlist(path: Path, policy: dict[str, Any] | None = None) -> dict[str
                 or not str(entry.get("license", "")).strip()
             ):
                 raise ValueError(f"Allowlist entry {section}.{key} must include non-empty 'license' and 'reason'")
+            norm_key = key if section == "vendored_packages" else normalize_pkg_name(key)
+            if norm_key in pol["denied_packages"]:
+                raise ValueError(f"Allowlist entry {section}.{key} is explicitly denied by policy")
             lic_str = str(entry["license"]).strip()
-            dec = evaluate_license(lic_str, pol, allow_asset_licenses=False)
+            is_unmodified = entry.get("unmodified") is True
+            dec = evaluate_license(lic_str, pol, allow_asset_licenses=False, unmodified=is_unmodified)
             if not dec.allowed:
                 raise ValueError(
-                    f"Allowlist entry {section}.{key} cannot blanket-pass disallowed license {lic_str!r}: {dec.reason}"
+                    f"Allowlist entry {section}.{key} cannot pass disallowed license {lic_str!r} "
+                    f"(LGPL requires unmodified=true; GPL/AGPL/CC-BY never allowed): {dec.reason}"
                 )
-            norm_key = key if section == "vendored_packages" else normalize_pkg_name(key)
             out[section][norm_key] = {
                 "license": dec.normalized,
                 "reason": str(entry["reason"]).strip(),
+                "unmodified": is_unmodified,
             }
     return out
 
@@ -339,7 +324,7 @@ def check_first_party_pyprojects(repo_root: Path) -> list[Finding]:
 
 def check_package_jsons(
     repo_root: Path,
-    allowlist: dict[str, dict[str, dict[str, str]]],
+    allowlist: dict[str, dict[str, dict[str, Any]]],
     policy: dict[str, Any],
 ) -> list[Finding]:
     findings: list[Finding] = []
@@ -351,7 +336,9 @@ def check_package_jsons(
         data = json.loads(path.read_text(encoding="utf-8"))
         lic = str(data.get("license") or "").strip()
         if rel in vendored:
-            dec = evaluate_license(lic, policy, allow_asset_licenses=False)
+            dec = evaluate_license(
+                lic, policy, allow_asset_licenses=False, unmodified=bool(vendored[rel].get("unmodified"))
+            )
             if not dec.allowed:
                 findings.append(
                     Finding(
@@ -388,7 +375,7 @@ def check_package_jsons(
 
 def check_npm_lockfiles(
     repo_root: Path,
-    allowlist: dict[str, dict[str, dict[str, str]]],
+    allowlist: dict[str, dict[str, dict[str, Any]]],
     policy: dict[str, Any],
 ) -> tuple[int, list[Finding]]:
     findings: list[Finding] = []
@@ -404,12 +391,24 @@ def check_npm_lockfiles(
                 continue
             scanned += 1
             pkg_name = pkg_path.split("node_modules/")[-1]
+            norm_name = normalize_pkg_name(pkg_name)
             lic = entry.get("license")
             lic_str = " OR ".join(str(x) for x in lic) if isinstance(lic, list) else str(lic or "").strip()
-            dec = evaluate_license(lic_str, policy, allow_asset_licenses=False)
+            if norm_name in policy["denied_packages"]:
+                findings.append(
+                    Finding("npm_lockfile", f"{rel}::{pkg_name}@{entry.get('version', '?')}", lic_str or "UNKNOWN", "denied_package", f"Package {pkg_name!r} is explicitly denied by policy")
+                )
+                continue
+            allow_entry = npm_allow.get(norm_name)
+            dec = evaluate_license(
+                lic_str,
+                policy,
+                allow_asset_licenses=False,
+                unmodified=bool(allow_entry and allow_entry.get("unmodified") is True),
+            )
             if dec.allowed:
                 continue
-            if normalize_pkg_name(pkg_name) in npm_allow:
+            if allow_entry and dec.category != "lgpl":
                 continue
             findings.append(
                 Finding(
@@ -483,7 +482,7 @@ def _closure_from_roots(
 
 
 def check_python_env(
-    allowlist: dict[str, dict[str, dict[str, str]]],
+    allowlist: dict[str, dict[str, dict[str, Any]]],
     policy: dict[str, Any],
     *,
     requirements_files: list[Path] | None = None,
@@ -511,10 +510,27 @@ def check_python_env(
             continue
         scanned += 1
         lic = resolve_dist_license(dist)
-        dec = evaluate_license(lic, policy, allow_asset_licenses=False)
+        if norm_name in policy["denied_packages"]:
+            findings.append(
+                Finding(
+                    scope="python_env",
+                    target=f"{dist.metadata.get('Name')}=={dist.version}",
+                    license=lic,
+                    category="denied_package",
+                    message=f"Package {dist.metadata.get('Name')!r} is explicitly denied by policy (license={lic!r})",
+                )
+            )
+            continue
+        allow_entry = py_allow.get(norm_name)
+        dec = evaluate_license(
+            lic,
+            policy,
+            allow_asset_licenses=False,
+            unmodified=bool(allow_entry and allow_entry.get("unmodified") is True),
+        )
         if dec.allowed:
             continue
-        if norm_name in py_allow:
+        if allow_entry and dec.category != "lgpl":
             continue
         findings.append(
             Finding(
