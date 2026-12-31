@@ -101,6 +101,7 @@ class AssignmentRuntime(AssignmentReconcileMixin):
         self._max_continuations = max(1, int(max_continuations))
         self._on_wake = on_wake
         self._on_change = on_change
+        self._change_listeners: list[Callable[[AssignmentRecord], None]] = []
         self._init_db()
 
     @contextmanager
@@ -196,10 +197,15 @@ class AssignmentRuntime(AssignmentReconcileMixin):
             (assignment_id, event[:64], detail[:500], time.time()),
         )
 
+    def add_change_listener(self, fn: Callable[[AssignmentRecord], None]) -> None:
+        if fn not in self._change_listeners:
+            self._change_listeners.append(fn)
+
     def _notify_change(self, rec: AssignmentRecord) -> None:
-        if self._on_change is not None:
+        listeners = ([self._on_change] if self._on_change is not None else []) + list(self._change_listeners)
+        for fn in listeners:
             try:
-                self._on_change(rec)
+                fn(rec)
             except (RuntimeError, ValueError, TypeError, OSError) as exc:
                 logger.warning("Assignment change listener failed for %s: %s", rec.assignment_id, exc)
 

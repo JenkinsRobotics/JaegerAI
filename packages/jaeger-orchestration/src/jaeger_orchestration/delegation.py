@@ -24,6 +24,9 @@ MAX_WALL_SECONDS_CEILING = 3600.0
 MIN_WALL_SECONDS = 5.0
 MAX_FINDINGS = 12
 MAX_ARTIFACTS_TOUCHED = 30
+WORKER_PRESET_ROLES: frozenset[str] = frozenset({
+    "research", "planning", "writing", "creative", "technical", "review", "worker", "coder", "ops", "qa",
+})
 
 
 @dataclass(frozen=True)
@@ -87,6 +90,12 @@ class DelegationContext:
     allowed_tools: tuple[str, ...] = ()
     denied_tools: tuple[str, ...] = ()
     workspace_mode: WorkspaceMode = "inherit"
+    parent_agent_id: str = ""
+    parent_assignment_id: str = ""
+    role_preset: str = ""
+    deliverables: tuple[str, ...] = ()
+    output_schema: dict[str, Any] | None = None
+    batch_id: str = ""
 
     def build_isolated_prompt(self) -> str:
         """Build a clean child prompt containing only explicit handoff context and the task."""
@@ -109,6 +118,12 @@ class DelegationContext:
             "allowed_tools": list(self.allowed_tools),
             "denied_tools": list(self.denied_tools),
             "workspace_mode": self.workspace_mode,
+            "parent_agent_id": self.parent_agent_id or self.parent_id,
+            "parent_assignment_id": self.parent_assignment_id,
+            "role_preset": self.role_preset or self.role,
+            "deliverables": list(self.deliverables),
+            "output_schema": dict(self.output_schema) if self.output_schema is not None else None,
+            "batch_id": self.batch_id,
         }
 
 
@@ -318,3 +333,60 @@ __all__ = [
     "ToolBudget",
     "WorkspaceMode",
 ]
+
+
+class PeerVerificationError(ValueError):
+    """Raised when peer verification fails independence or captured-output requirements."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def normalize_preset_role(role: str) -> str:
+    """Normalize a worker preset role; defaults to 'worker' if blank."""
+    clean = str(role or "").strip().lower()
+    return clean if clean else "worker"
+
+
+def verify_peer_receipt(
+    *,
+    author_id: str,
+    verifier_id: str,
+    captured_output: str,
+    command: str = "",
+    exit_code: int | None = None,
+    assignment_id: str = "",
+) -> dict[str, Any]:
+    """Validate an independent peer verification receipt with real captured output."""
+    author = str(author_id or "").strip().lower()
+    verifier = str(verifier_id or "").strip().lower()
+    if not author or not verifier:
+        raise PeerVerificationError("missing_actor", "Both author_id and verifier_id are required.")
+    if author == verifier:
+        raise PeerVerificationError(
+            "self_verification_forbidden",
+            f"Author {author!r} cannot verify their own work; assign a different peer verifier.",
+        )
+    output = str(captured_output or "").strip()
+    if not output:
+        raise PeerVerificationError(
+            "missing_captured_output",
+            "Peer verification receipt requires real captured command output.",
+        )
+    if exit_code is not None and int(exit_code) != 0:
+        raise PeerVerificationError(
+            "nonzero_exit_code",
+            f"Verification command exited with non-zero status {exit_code}.",
+        )
+    return {
+        "event": "work.receipt.recorded",
+        "assignment_id": str(assignment_id or ""),
+        "author_id": author,
+        "verifier_id": verifier,
+        "command": str(command or "").strip(),
+        "exit_code": 0 if exit_code is None else int(exit_code),
+        "captured_output": sanitize_artifact_text(output, max_len=MAX_EXCERPT_LEN),
+        "verification_status": "passed",
+        "evidence_verified": True,
+    }
