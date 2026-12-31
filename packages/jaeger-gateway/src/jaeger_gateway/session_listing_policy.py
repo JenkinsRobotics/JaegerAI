@@ -162,6 +162,8 @@ def is_human_chat_session(
     if src in INTERNAL_LISTING_SOURCES or is_automated_probe_session(row):
         return False
     kind = str(row.get("kind") or md.get("kind") or "").strip().lower()
+    if include_groups and (kind == "group" or is_group_room_carrier(row)):
+        return True
     return kind in _HUMAN_CHAT_KINDS
 
 

@@ -2,6 +2,7 @@
 // Single tap on an agent starts a new direct session; tapping the top-right Users button
 // switches the same sheet into multi-select New Group mode with circular checkmarks.
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, Search, Users } from 'lucide-react';
 import { AgentBlobAvatar } from './AgentBlobAvatar.tsx';
 
@@ -84,7 +85,7 @@ export function NewSessionSheet({
     await onCreateGroup(selectedIds, groupName.trim() || fallbackName);
   };
 
-  return (
+  const sheetContent = (
     <div
       className="jg-new-sheet-backdrop"
       role="presentation"
@@ -200,4 +201,9 @@ export function NewSessionSheet({
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(sheetContent, document.body);
+  }
+  return sheetContent;
 }

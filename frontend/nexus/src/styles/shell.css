@@ -765,10 +765,7 @@
 
 @layer shell {
   .jg-shell[data-keyboard-open="true"] {
-    position: fixed;
-    inset: 0 0 auto 0;
-    width: 100%;
-    height: var(--jg-typing-height, 100dvh);
-    max-height: 100dvh;
+    box-sizing: border-box;
+    padding-bottom: var(--jg-keyboard-inset, 0px);
   }
 }

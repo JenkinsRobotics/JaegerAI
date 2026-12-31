@@ -560,22 +560,29 @@
 .jg-new-sheet-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 80;
-  background: var(--scrim-background, oklch(0 0 0 / 0.45));
+  z-index: 9999;
+  background: var(--scrim-background, oklch(0 0 0 / 0.52));
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 12px;
+  box-sizing: border-box;
+  padding-top: max(12px, var(--safe-top, env(safe-area-inset-top, 0px)));
+  padding-right: max(12px, var(--safe-right, env(safe-area-inset-right, 0px)));
+  padding-bottom: max(12px, var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+  padding-left: max(12px, var(--safe-left, env(safe-area-inset-left, 0px)));
 }
 
 .jg-new-sheet {
+  position: relative;
+  z-index: 1;
   width: 100%;
-  max-width: 440px;
-  max-height: min(82dvh, 620px);
+  max-width: min(440px, 100%);
+  max-height: min(78dvh, 600px);
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 10px 16px calc(16px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+  padding: 10px 16px 16px;
   border-radius: var(--jg-radius-xl, 24px);
   border: 1px solid var(--border-subtle);
   background: var(--jg-surface-elevated, var(--surface-elevated));
