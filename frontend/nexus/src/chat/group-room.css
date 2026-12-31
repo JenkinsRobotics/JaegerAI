@@ -260,7 +260,14 @@
     justify-content: flex-end;
   }
 
+  /* The drawer covers the full viewport, whereas .jg-main resets the insets it already consumed.
+     Restore the viewport insets defined in styles/tokens.css for this fixed overlay. */
   .nx-group-drawer {
+    --safe-top: max(env(safe-area-inset-top, 0px), var(--jaeger-native-safe-area-top, 0px));
+    --safe-right: max(env(safe-area-inset-right, 0px), var(--jaeger-native-safe-area-right, 0px), var(--jaeger-status-trailing, 0px));
+    --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--jaeger-native-safe-area-bottom, 0px));
+    --safe-left: max(env(safe-area-inset-left, 0px), var(--jaeger-native-safe-area-left, 0px));
+    box-sizing: border-box;
     width: min(440px, 100%);
     height: 100dvh;
     background: var(--nx-chat-panel);
@@ -270,12 +277,20 @@
     overflow: hidden;
   }
 
+  :root[data-island-edge="right"] .nx-group-drawer {
+    --safe-right: max(env(safe-area-inset-right, 0px), var(--jaeger-native-safe-area-right, 0px), var(--jaeger-status-trailing, 0px), var(--jg-island-col-w, 0px));
+  }
+
   .nx-group-drawer-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 14px 16px;
+    flex: none;
+    padding-top: calc(14px + var(--safe-top, env(safe-area-inset-top, 0px)));
+    padding-right: calc(var(--jg-space-4, 16px) + var(--safe-right, env(safe-area-inset-right, 0px)));
+    padding-bottom: 14px;
+    padding-left: calc(var(--jg-space-4, 16px) + var(--safe-left, env(safe-area-inset-left, 0px)));
     border-bottom: 1px solid var(--nx-chat-border-subtle);
   }
   .nx-group-drawer-head h2 {
@@ -289,7 +304,8 @@
     flex: 1;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 14px 16px 24px;
+    min-height: 0;
+    padding: 14px calc(var(--jg-space-4, 16px) + var(--safe-right, env(safe-area-inset-right, 0px))) 24px calc(var(--jg-space-4, 16px) + var(--safe-left, env(safe-area-inset-left, 0px)));
     display: flex;
     flex-direction: column;
     gap: 18px;
@@ -339,6 +355,20 @@
   .nx-group-select {
     min-height: 30px;
   }
+  .nx-group-field > .nx-group-select,
+  .nx-group-field > .nx-group-input {
+    min-width: 0;
+    max-width: 58%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .nx-group-drawer .nx-group-field-stack > :is(.nx-group-input, .nx-group-select) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
   .nx-group-textarea {
     min-height: 64px;
     resize: vertical;
@@ -370,7 +400,8 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 12px 16px;
+    flex: none;
+    padding: 12px calc(var(--jg-space-4, 16px) + var(--safe-right, env(safe-area-inset-right, 0px))) calc(12px + var(--safe-bottom, env(safe-area-inset-bottom, 0px))) calc(var(--jg-space-4, 16px) + var(--safe-left, env(safe-area-inset-left, 0px)));
     border-top: 1px solid var(--nx-chat-border-subtle);
     background: var(--nx-chat-panel);
   }
@@ -402,6 +433,93 @@
     }
     .nx-group-bar {
       padding: 5px 8px;
+    }
+  }
+
+  /* Short landscape has little vertical room: keep the room toolbar to one scrolling row. */
+  @media (max-height: 499px) and (max-width: 960px) {
+    .nx-group-bar {
+      flex-wrap: nowrap;
+      flex: none;
+      padding: var(--jg-space-1, 4px) var(--jg-space-2, 8px);
+      min-height: 36px;
+      gap: 6px;
+    }
+    .nx-group-bar-left {
+      flex: 1 1 0;
+    }
+    .nx-group-bar-right {
+      flex-shrink: 0;
+    }
+
+    #root .nx-chat .nx-chat-main:has(> .nx-group-bar) > .nx-cover-top-title {
+      padding-top: var(--safe-top, env(safe-area-inset-top, 0px));
+      padding-bottom: 0;
+    }
+    .nx-chat-main:has(> .nx-group-bar) > .nx-cover-top-title .nx-cover-title-btn {
+      flex-direction: row;
+      align-items: center;
+      gap: var(--jg-space-2, 8px);
+      min-height: 44px;
+    }
+    .nx-chat-main:has(> .nx-group-bar) > .nx-cover-top-title :is(.nx-cover-h1, .nx-cover-sub) {
+      min-width: 0;
+      overflow: hidden;
+    }
+    .nx-chat-main:has(> .nx-group-bar) > .nx-cover-top-title .nx-cover-sub > svg {
+      flex: none;
+    }
+    .nx-chat-main:has(> .nx-group-bar) > .nx-cover-top-title .nx-cover-sub > span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    /* Share the top row between the room title and connection status, keeping 44px touch targets. */
+    #root .nx-chat .nx-chat-main:has(> .nx-cover-top-title):has(> .nx-group-bar):has(> .nx-chat-offline):has(> .nx-chat-transcript-wrap):not(:has(> .nx-cover-ws-sheet)) {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+      grid-template-rows: auto auto minmax(0, 1fr) auto;
+
+      > * {
+        grid-column: 1 / -1;
+      }
+      > .nx-cover-top-title {
+        grid-area: 1 / 1;
+      }
+      > .nx-chat-offline {
+        grid-area: 1 / 2;
+      }
+      > .nx-group-bar {
+        grid-area: 2 / 1 / 3 / -1;
+      }
+      > .nx-chat-transcript-wrap {
+        grid-area: 3 / 1 / 4 / -1;
+        min-width: 0;
+      }
+      > .nx-chat-composer {
+        grid-area: 4 / 1 / 5 / -1;
+      }
+    }
+    #root .nx-chat .nx-chat-main:has(> .nx-group-bar) > .nx-chat-offline {
+      padding-top: var(--jg-space-1, 4px);
+      padding-bottom: var(--jg-space-1, 4px);
+      gap: var(--jg-space-2, 8px);
+      font-size: 12px;
+      line-height: 1.3;
+    }
+    #root .nx-chat .nx-chat-main:has(> .nx-group-bar) > .nx-chat-transcript-wrap .nx-chat-transcript {
+      padding-top: var(--jg-space-2, 8px);
+      padding-bottom: var(--jg-space-2, 8px);
+    }
+
+    .nx-group-drawer-head {
+      padding-top: calc(var(--jg-space-2, 8px) + var(--safe-top, env(safe-area-inset-top, 0px)));
+      padding-bottom: var(--jg-space-2, 8px);
+    }
+    .nx-group-drawer-foot {
+      padding-top: var(--jg-space-2, 8px);
+      padding-bottom: calc(var(--jg-space-2, 8px) + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
     }
   }
 
