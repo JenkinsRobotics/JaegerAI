@@ -45,9 +45,9 @@ def test_chat_audio_routes_roundtrip():
             assert r_cfg.status == 200
             cfg = await r_cfg.json()
             assert cfg["ok"] is True
-            assert cfg["mode"] == "full_duplex"
-            assert cfg["full_duplex"] is True
-            assert cfg["stt"]["provider"] in ("mlx_whisper", "local_whisper")
+            assert cfg["mode"] in ("half_duplex", "full_duplex")
+            assert cfg["full_duplex"] is (cfg["mode"] == "full_duplex")
+            assert cfg["stt"]["provider"] in ("whisper", "mlx_whisper", "local_whisper")
             assert cfg["tts"]["provider"] in ("kokoro_mlx", "macos_say", "custom")
 
             r_lease = await client.post("/api/audio/stt-lease", json={"active": True, "lease": "chat:1"}, headers=hdr)
@@ -75,31 +75,43 @@ def test_chat_audio_routes_roundtrip():
     asyncio.run(_run())
 
 
-def test_chat_audio_speak_pcm_uses_mlx_kokoro_stream(monkeypatch):
-    import jaeger_gateway.local_voice_mlx as mlx_mod
-
-    monkeypatch.setattr(mlx_mod, "kokoro_mlx_available", lambda: True)
-    fake_pcm = b"\x01\x00\x02\x00" * 600
-    monkeypatch.setattr(
-        mlx_mod,
-        "synthesize_pcm_stream",
-        lambda text, *, voice="", cancel_event=None: iter([(fake_pcm[:1200], 24000, "kokoro_mlx"), (fake_pcm[1200:], 24000, "kokoro_mlx")]),
+def test_chat_audio_speak_pcm_uses_mlx_kokoro_stream():
+    from jaeger_gateway.voice_session_hub import VOICE_SESSION_HUB_KEY, VoiceSessionHub
+    from jaeger_realtime.engines import (
+        EngineCapability,
+        EngineProbeResult,
+        SynthesisResult,
+        VoiceEngineRegistry,
     )
 
+    fake_pcm = b"\x01\x00\x02\x00" * 600
+
+    class _FakeKokoro:
+        capability = EngineCapability(name="kokoro", kind="tts", model_id="kokoro-82m")
+
+        def probe(self) -> EngineProbeResult:
+            return EngineProbeResult(name="kokoro", kind="tts", model_id="kokoro-82m", available=True, reason="ok", sample_rate=24000)
+
+        def synthesize(self, text: str, *, voice: str = "", speed: float = 1.0) -> SynthesisResult:
+            return SynthesisResult(engine="kokoro", model_id="kokoro-82m", audio=fake_pcm, sample_rate=24000, latency_ms=5.0)
+
     async def _run():
+        reg = VoiceEngineRegistry()
+        reg.register_tts(_FakeKokoro())
         app = web.Application()
+        app[VOICE_SESSION_HUB_KEY] = VoiceSessionHub(registry=reg)
         policy = GatewayAuthPolicy(allow_loopback_unauthenticated=True)
         register_chat_audio_routes(app, policy=policy)
         async with TestClient(TestServer(app)) as client:
             r_cfg = await client.get("/api/audio/voice-config")
             cfg = await r_cfg.json()
-            assert cfg["tts"]["provider"] == "kokoro_mlx"
+            assert cfg["tts"]["provider"] == "kokoro"
 
             r_pcm = await client.post("/api/audio/speak", json={"text": "Hello Kokoro.", "format": "pcm"})
             assert r_pcm.status == 200
             body = await r_pcm.json()
             assert body["ok"] is True
-            assert body["provider"] == "kokoro_mlx"
+            assert body["provider"] == "kokoro"
             assert body["mime_type"] == "audio/pcm"
             assert body["sample_rate"] == 24000
             assert base64.b64decode(body["pcm"]) == fake_pcm
@@ -107,7 +119,7 @@ def test_chat_audio_speak_pcm_uses_mlx_kokoro_stream(monkeypatch):
             r_wav = await client.post("/api/audio/speak", json={"text": "Hello Kokoro.", "format": "wav"})
             assert r_wav.status == 200
             wav_body = await r_wav.json()
-            assert wav_body["provider"] == "kokoro_mlx"
+            assert wav_body["provider"] == "kokoro"
             assert wav_body["mime_type"] == "audio/wav"
             assert base64.b64decode(wav_body["audio"])[:4] == b"RIFF"
 
@@ -244,18 +256,22 @@ def test_speak_stream_ws_concurrent_barge_in_interrupts_mid_synthesis(monkeypatc
 
 
 def test_droid_voice_uses_in_process_mlx_stt_without_ffmpeg_for_16k_wav(monkeypatch):
-    """Regression test for BUG-006: 16 kHz mono WAV bypasses ffmpeg and uses in-process MLX Whisper."""
+    """Regression test for BUG-006: 16 kHz mono WAV bypasses ffmpeg and uses VoiceEngineRegistry."""
+    from types import SimpleNamespace
+
     import jaeger_gateway.droid_voice as dv
 
     called_paths = []
-    monkeypatch.setattr(dv, "whisper_mlx_available", lambda: True)
-    monkeypatch.setattr(dv, "transcribe_wav_mlx", lambda p: (called_paths.append(p), "Open the pod bay doors")[1])
+    fake_reg = SimpleNamespace(
+        transcribe=lambda p, sample_rate=16000: (called_paths.append(p), SimpleNamespace(text="Open the pod bay doors", engine="whisper"))[1]
+    )
+    monkeypatch.setattr(dv, "build_default_voice_registry", lambda: fake_reg)
     monkeypatch.setattr(dv.shutil, "which", lambda _name: None)
 
     wav_bytes = pcm16_to_wav(b"\x00\x00" * 1600, sample_rate=16000)
     res = transcribe_clip(wav_bytes, require_speaker_gate=False)
     assert res["transcript"] == "Open the pod bay doors"
-    assert res["provider"] == "mlx_whisper"
+    assert res["provider"] == "whisper"
     assert len(called_paths) == 1
 
 

@@ -45,7 +45,12 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
     from jaeger_hardware import JP01Embodiment, PowerManager, StationFilePowerDriver
     from jaeger_vision import LiveVisionReasoner, RollingFrameBuffer, SharedCameraHub
     from jaeger_vision.live import CameraStream
-    from jaeger_youtube import FeedStore, MediaArchiveStore, YouTubeReferenceLibrary, YouTubeStudioStore
+    from jaeger_youtube import (
+        FeedStore,
+        MediaArchiveStore,
+        YouTubeReferenceLibrary,
+        YouTubeStudioStore,
+    )
 
     pack_dirs: list[Path] = [
         rt.state_dir / "avatars" / "packs",
@@ -93,7 +98,10 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
     rt.minecraft = None
     rt.minecraft_skills = None
     if legacy_addon_available(rt, "jaeger_embodiment_minecraft"):
-        from jaeger_embodiment_minecraft import MinecraftEmbodiment, MinecraftSkillLibrary
+        from jaeger_embodiment_minecraft import (
+            MinecraftEmbodiment,
+            MinecraftSkillLibrary,
+        )
 
         rt.minecraft = MinecraftEmbodiment(rt.state_dir)
         rt.minecraft_skills = MinecraftSkillLibrary(rt.state_dir)
@@ -163,28 +171,59 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
     rt.voice_registry = None
     rt.wake_backend = None
     rt.voice_duplex_decision = None
+    rt.voice_session_hub = None
+    rt.wake_service = None
+    _modules_reg = getattr(rt, "modules", None)
+    _voice_duplex_mod_enabled = (
+        bool(_modules_reg.is_enabled("voice_duplex")) if _modules_reg is not None else False
+    )
     try:
         from jaeger_realtime import build_default_voice_registry, resolve_duplex_mode
 
+        from jaeger_gateway.voice_session_hub import VoiceSessionHub
+
         rt.voice_registry = build_default_voice_registry()
-        rt.voice_duplex_decision = resolve_duplex_mode()
+        rt.voice_duplex_decision = resolve_duplex_mode(
+            receipt_path=rt.state_dir / "voice_duplex_hardware_cert.json",
+            registry=rt.voice_registry,
+            module_enabled=_voice_duplex_mod_enabled,
+        )
+        rt.voice_session_hub = VoiceSessionHub(
+            registry=rt.voice_registry,
+            store=getattr(rt, "store", None),
+            modules=_modules_reg,
+            state_dir=rt.state_dir,
+        )
     except Exception:
         logger.debug("Voice engine registry / duplex policy unavailable at bootstrap", exc_info=True)
     try:
         from jaeger_wake import build_default_backend
 
+        from jaeger_gateway.wake_service import WakeWordService
+
         rt.wake_backend = build_default_backend()
+        rt.wake_service = WakeWordService(backend=rt.wake_backend, hub=rt.voice_session_hub)
     except Exception:
         logger.debug("Wake-word backend unavailable at bootstrap", exc_info=True)
-    _duplex_env = (os.environ.get("JAEGER_VOICE_REAL_DUPLEX", "") or "").strip().lower()
-    _duplex_default_on = bool(
-        rt.voice_duplex_decision is not None and getattr(rt.voice_duplex_decision, "mode", "") == "full_duplex"
+    _enable_real_duplex = bool(
+        _voice_duplex_mod_enabled
+        and rt.voice_duplex_decision is not None
+        and getattr(rt.voice_duplex_decision, "mode", "") == "full_duplex"
     )
-    _enable_real_duplex = (_duplex_env in ("1", "true", "yes", "on")) or (_duplex_env not in ("0", "false", "no", "off") and _duplex_default_on)
+    if _modules_reg is not None and hasattr(_modules_reg, "add_change_listener"):
+        def _on_voice_duplex_toggle(changed: dict[str, bool]) -> None:
+            if "voice_duplex" in changed and not changed["voice_duplex"]:
+                hv = getattr(rt, "headless_voice", None)
+                if hv is not None and hasattr(hv, "stop"):
+                    hv.stop()
+        _modules_reg.add_change_listener(_on_voice_duplex_toggle)
     if _enable_real_duplex:
         try:
             from jaeger_gateway.droid_voice import transcribe_clip as _room_transcribe
-            from jaeger_gateway.real_duplex_adapter import RealDuplexAdapter, room_service
+            from jaeger_gateway.real_duplex_adapter import (
+                RealDuplexAdapter,
+                room_service,
+            )
 
             rt.headless_voice = room_service(
                 RealDuplexAdapter(),
@@ -193,7 +232,7 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
                 estop=estop_check,
                 cancel_turn_fn=cancel_turn_fn,
             )
-        except Exception as exc:  # noqa: BLE001 - fall back to simulated capture rather than fail the boot
+        except Exception as exc:
             logger.warning(
                 "[jaeger-voice] real duplex unavailable, simulated capture kept: %s", exc, exc_info=True
             )

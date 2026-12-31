@@ -1,4 +1,4 @@
-"""Local on-device /api/audio/* routes powering Chat composer dictation and full-duplex voice mode."""
+"""Local on-device /api/audio/* routes powering Chat composer dictation, wake-stream, and shared voice."""
 
 from __future__ import annotations
 
@@ -9,25 +9,21 @@ import subprocess
 from collections.abc import Callable
 from typing import Any
 
-from aiohttp import web
+from aiohttp import WSMsgType, web
 
 from .auth import GatewayAuthPolicy
 from .compat.hermes.phone_ws_rpc_dispatch import PHONE_REQUIRE_AUTH_KEY
-from .local_voice_mlx import (
-    KOKORO_SAMPLE_RATE,
-    active_stt_provider,
-    active_tts_provider,
-    synthesize_audio,
-    synthesize_macos_say_mp3,
-    synthesize_mp3_default,
-)
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY, optional_json_body
 from .routes_perception_controls import capture_enabled
+from .routes_voice_session import register_voice_session_routes
 from .voice_bridge import ensure_voice_bridge_registry
+from .voice_session_hub import ensure_voice_session_hub
+from .wake_service import ensure_wake_service
 
 logger = logging.getLogger(__name__)
 
 _MAX_TRANSCRIBE_BYTES = 16 * 1024 * 1024
+_DEFAULT_TTS_SAMPLE_RATE = 24000
 
 
 def _decode_data_url(data_url: str) -> bytes:
@@ -37,9 +33,11 @@ def _decode_data_url(data_url: str) -> bytes:
     return base64.b64decode(raw)
 
 
-def _synthesize_mp3_local(text: str, *, voice: str = "") -> bytes:
-    """Synthesize speech locally using Kokoro MLX (preferred) with macOS say fallback."""
-    return synthesize_mp3_default(text, voice=voice)
+def synthesize_macos_say_mp3(text: str, *, voice: str = "") -> bytes:
+    """Compatibility helper delegating to local_voice_mlx.synthesize_macos_say_mp3."""
+    from .local_voice_mlx import synthesize_macos_say_mp3 as _say_mp3
+
+    return _say_mp3(text, voice=voice)
 
 
 def register_chat_audio_routes(
@@ -49,8 +47,11 @@ def register_chat_audio_routes(
     transcribe_clip_fn: Callable[..., dict[str, Any]] | None = None,
     synthesize_fn: Callable[..., bytes] | None = None,
 ) -> None:
-    """Register /api/audio/{voice-config,transcribe,speak,stt-lease,tts-lease} on the Gateway app."""
+    """Register /api/audio/* and /v1/voice/session/* routes on the Gateway app."""
     bridge_registry = ensure_voice_bridge_registry(app)
+    voice_hub = ensure_voice_session_hub(app)
+    wake_service = ensure_wake_service(app, hub=voice_hub)
+    register_voice_session_routes(app, policy=policy)
 
     async def _auth(request: web.Request) -> web.Response | None:
         dec = policy.verify_http(request.headers, remote_addr=request.remote or "")
@@ -72,28 +73,67 @@ def register_chat_audio_routes(
     async def voice_config(request: web.Request) -> web.Response:
         if (err := await _auth(request)) is not None:
             return err
-        tts_provider = "custom" if synthesize_fn is not None else active_tts_provider()
-        stt_provider = active_stt_provider()
+        dec = voice_hub.duplex_decision()
+        reg_status = voice_hub.registry.status()
+        stt_engines = [e["name"] for e in reg_status.get("stt", []) if e.get("available")]
+        tts_engines = [e["name"] for e in reg_status.get("tts", []) if e.get("available")]
+        tts_provider = "custom" if synthesize_fn is not None else (tts_engines[0] if tts_engines else "unavailable")
+        stt_provider = stt_engines[0] if stt_engines else "unavailable"
         return web.json_response({
             "ok": True,
-            "mode": "full_duplex",
-            "voice_chat_mode": "full_duplex",
-            "full_duplex": True,
+            "mode": dec.mode,
+            "voice_chat_mode": dec.mode,
+            "full_duplex": dec.mode == "full_duplex",
+            "duplex_reason": dec.reason,
+            "duplex_certified": dec.certified,
             "gpt_live_available": False,
             "speak_stream_ws": "/api/audio/speak-stream",
             "transcribe_stream_ws": "/api/audio/transcribe-stream",
-            "stt": {"enabled": transcribe_clip_fn is not None, "provider": stt_provider},
-            "tts": {"enabled": True, "provider": tts_provider, "sample_rate": KOKORO_SAMPLE_RATE},
+            "wake_stream_ws": "/api/audio/wake-stream",
+            "voice_session_open": "/v1/voice/session/open",
+            "stt": {"enabled": bool(stt_engines or transcribe_clip_fn is not None), "provider": stt_provider},
+            "tts": {"enabled": bool(tts_engines or synthesize_fn is not None), "provider": tts_provider, "sample_rate": _DEFAULT_TTS_SAMPLE_RATE},
+            "wake": wake_service.status(),
+            "voice_session": voice_hub.snapshot(),
             "voice_bridge": bridge_registry.snapshot(),
         })
+
+    async def wake_status(request: web.Request) -> web.Response:
+        if (err := await _auth(request)) is not None:
+            return err
+        return web.json_response(wake_service.status())
+
+    async def wake_stream_ws(request: web.Request) -> web.StreamResponse:
+        if (err := await _auth(request)) is not None:
+            return err
+        ws = web.WebSocketResponse(max_msg_size=2 * 1024 * 1024)
+        await ws.prepare(request)
+        sample_rate = int(request.query.get("sample_rate") or 16000)
+        await ws.send_json({"type": "ready", **wake_service.status()})
+        try:
+            async for msg in ws:
+                if msg.type == WSMsgType.BINARY and msg.data:
+                    hit = await asyncio.to_thread(wake_service.process_pcm16, bytes(msg.data), sample_rate=sample_rate)
+                    if hit is not None and not ws.closed:
+                        await ws.send_json({"type": "wake_detected", **hit})
+                elif msg.type == WSMsgType.TEXT:
+                    raw = (msg.data or "").strip().lower()
+                    if raw == "reset":
+                        wake_service.reset()
+                        if not ws.closed:
+                            await ws.send_json({"type": "reset_ok"})
+                elif msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
+                    break
+        finally:
+            if not ws.closed:
+                await ws.close()
+        return ws
 
     async def transcribe(request: web.Request) -> web.Response:
         if (err := await _auth(request)) is not None:
             return err
         if not capture_enabled(request, "microphone"):
             return web.json_response({"ok": False, "error": "microphone_disabled"}, status=403)
-        if transcribe_clip_fn is None:
-            return web.json_response({"ok": False, "error": "Local transcription unavailable."}, status=501)
         ctype = (request.content_type or "").lower()
         if "json" in ctype:
             body = await optional_json_body(request)
@@ -110,19 +150,27 @@ def register_chat_audio_routes(
         if not raw_audio:
             return web.json_response({"ok": False, "error": "Empty audio payload."}, status=400)
         if len(raw_audio) > _MAX_TRANSCRIBE_BYTES:
-            return web.json_response({"ok": False, "error": "Audio payload exceeds 16 MB limit."}, status=413)
+            return web.json_response({"ok": False, "error": "Audio clip too large (max 16 MB)."}, status=413)
         try:
-            res = await asyncio.to_thread(transcribe_clip_fn, raw_audio, require_speaker_gate=False)
+            if transcribe_clip_fn is not None:
+                res = await asyncio.to_thread(transcribe_clip_fn, raw_audio, require_speaker_gate=False)
+            else:
+                res = await asyncio.to_thread(voice_hub.transcribe_audio, raw_audio)
         except (OSError, RuntimeError, ValueError) as exc:
             logger.warning("chat audio transcription failed", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=422)
-        text = str((res or {}).get("transcript") or "").strip()
-        provider = str((res or {}).get("provider") or active_stt_provider())
+        text = str((res or {}).get("transcript") or (res or {}).get("text") or "").strip()
+        provider = str((res or {}).get("provider") or "whisper")
         session_id = str(request.query.get("session_id") or "default").strip() or "default"
         barge_in = await bridge_registry.get_or_create(session_id).maybe_barge_in_from_transcript(text)
+        if barge_in:
+            voice_hub.barge_in()
+        teammate_id, _cleaned = voice_hub.apply_spoken_directive(text)
         payload: dict[str, Any] = {"ok": True, "provider": provider, "transcript": text, "text": text}
         if barge_in:
             payload["barge_in"] = True
+        if teammate_id:
+            payload["teammate_id"] = teammate_id
         return web.json_response(payload)
 
     async def speak(request: web.Request) -> web.Response:
@@ -137,10 +185,10 @@ def register_chat_audio_routes(
         try:
             if synthesize_fn is not None:
                 audio_bytes = await asyncio.to_thread(synthesize_fn, text, voice=voice)
-                mime_type, provider, sample_rate = "audio/mpeg", "custom", KOKORO_SAMPLE_RATE
+                mime_type, provider, sample_rate = "audio/mpeg", "custom", _DEFAULT_TTS_SAMPLE_RATE
             else:
                 audio_bytes, mime_type, provider, sample_rate = await asyncio.to_thread(
-                    synthesize_audio, text, voice=voice, fmt=fmt,
+                    voice_hub.synthesize_speech, text, voice=voice, fmt=fmt,
                 )
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
             logger.warning("chat audio speech synthesis failed", exc_info=True)
@@ -173,6 +221,8 @@ def register_chat_audio_routes(
 
     app.router.add_get("/api/audio/voice-config", voice_config)
     app.router.add_get("/api/audio/voice-live/status", voice_config)
+    app.router.add_get("/api/audio/wake/status", wake_status)
+    app.router.add_get("/api/audio/wake-stream", wake_stream_ws)
     app.router.add_post("/api/audio/transcribe", transcribe)
     app.router.add_post("/api/audio/speak", speak)
     app.router.add_post("/api/audio/stt-lease", lease_ack)

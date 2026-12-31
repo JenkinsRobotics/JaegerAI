@@ -55,7 +55,8 @@ def test_voice_config_exposes_full_duplex_voice_bridge() -> None:
             assert resp.status == 200
             data = await resp.json()
             assert data["ok"] is True
-            assert data["full_duplex"] is True
+            assert data["mode"] in ("half_duplex", "full_duplex")
+            assert data["full_duplex"] is (data["mode"] == "full_duplex")
             assert data["voice_bridge"]["enabled"] is True
             assert data["voice_bridge"]["engine"] == "FullDuplexVoiceBridge"
 

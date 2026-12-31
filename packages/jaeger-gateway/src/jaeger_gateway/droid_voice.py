@@ -13,7 +13,7 @@ import tempfile
 import wave
 from pathlib import Path
 
-from .local_voice_mlx import transcribe_wav_mlx, whisper_mlx_available
+from jaeger_realtime import build_default_voice_registry
 
 logger = logging.getLogger(__name__)
 
@@ -220,14 +220,13 @@ def transcribe_clip(
 
             transcript = ""
             provider = "local_whisper"
-            if whisper_mlx_available():
-                try:
-                    transcript = transcribe_wav_mlx(wav)
-                    provider = "mlx_whisper"
-                except (ImportError, OSError, RuntimeError, ValueError) as exc:
-                    logger.warning("MLX Whisper STT failed, falling back to whisper-cli: %s", exc)
-                    transcript = _transcribe_wav_whisper_cli(wav, report)
-            else:
+            try:
+                reg = build_default_voice_registry()
+                stt_res = reg.transcribe(wav, sample_rate=16000)
+                transcript = stt_res.text
+                provider = stt_res.engine
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                logger.warning("VoiceEngineRegistry STT failed, falling back to whisper-cli: %s", exc)
                 transcript = _transcribe_wav_whisper_cli(wav, report)
 
             if is_whisper_hallucination(transcript):

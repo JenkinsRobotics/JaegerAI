@@ -184,8 +184,26 @@ def make_runtime_voice_responder(app: web.Application, session_id: str = "defaul
         submit = getattr(coordinator, "submit", None)
         if submit is None:
             raise RuntimeError("Voice bridge responder is not configured.")
-        sid = f"voice-bridge:{str(session_id or 'default').strip() or 'default'}"
-        _rid, fut = submit(sid, prompt, voice_mode=True)
+        from .voice_routing import (
+            parse_spoken_teammate_directive,
+            resolve_voice_target_session,
+        )
+        from .voice_session_hub import VOICE_SESSION_HUB_KEY
+
+        hub = app.get(VOICE_SESSION_HUB_KEY)
+        teammate_id, cleaned_prompt = parse_spoken_teammate_directive(prompt)
+        if teammate_id and hub is not None and hub.active_session is not None:
+            hub.address_teammate(hub.active_session.voice_session_id, teammate_id)
+        store = getattr(runtime, "store", None)
+        if store is not None:
+            target_sid, _gen = resolve_voice_target_session(
+                store=store,
+                requested_session_id=None if session_id in ("", "default") else session_id,
+            )
+            sid = target_sid
+        else:
+            sid = f"voice-bridge:{str(session_id or 'default').strip() or 'default'}"
+        _rid, fut = submit(sid, cleaned_prompt or prompt, voice_mode=True)
         try:
             outcome = await asyncio.to_thread(fut.result, _RUNTIME_RESPOND_TIMEOUT_S)
         except asyncio.CancelledError:

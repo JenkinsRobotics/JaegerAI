@@ -13,9 +13,10 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -243,7 +244,7 @@ def default_voice_duplex_enabled(state_dir: Path | str | None = None) -> bool:
     try:
         from jaeger_realtime import resolve_duplex_mode
 
-        receipt_path = (Path(state_dir).expanduser() / "voice_duplex_cert.json") if state_dir is not None else None
+        receipt_path = (Path(state_dir).expanduser() / "voice_duplex_hardware_cert.json") if state_dir is not None else None
         return resolve_duplex_mode(receipt_path=receipt_path).mode == "full_duplex"
     except Exception:
         logger.debug("Failed to resolve default voice_duplex mode", exc_info=True)
@@ -261,7 +262,24 @@ class ModuleToggleRegistry:
         if default_voice_duplex_enabled(state_dir):
             self._enabled["voice_duplex"] = True
         self._updated_at: float = 0.0
+        self._listeners: list[Any] = []
         self._load()
+
+    def add_change_listener(self, listener: Any) -> None:
+        with self._lock:
+            if listener not in self._listeners:
+                self._listeners.append(listener)
+
+    def _notify_listeners(self, changed: dict[str, bool]) -> None:
+        if not changed:
+            return
+        with self._lock:
+            listeners = list(self._listeners)
+        for cb in listeners:
+            try:
+                cb(dict(changed))
+            except Exception:
+                logger.debug("Module change listener failed", exc_info=True)
 
     @property
     def path(self) -> Path:
@@ -400,6 +418,7 @@ class ModuleToggleRegistry:
             self._updated_at = time.time()
             self._save_locked()
             self._sync_capability_sidecar({key: new_val})
+        self._notify_listeners(changed)
         return self.snapshot(), changed
 
     def update_many(self, changes: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, bool]]:
@@ -419,6 +438,7 @@ class ModuleToggleRegistry:
             self._updated_at = time.time()
             self._save_locked()
             self._sync_capability_sidecar(cleaned)
+        self._notify_listeners(changed)
         return self.snapshot(), changed
 
     def apply_preset(self, preset_id: str) -> tuple[dict[str, Any], dict[str, bool]]:
@@ -436,6 +456,7 @@ class ModuleToggleRegistry:
             self._updated_at = time.time()
             self._save_locked()
             self._sync_capability_sidecar(overrides)
+        self._notify_listeners(changed)
         return self.snapshot(), changed
 
     def cycle_preset(self) -> tuple[dict[str, Any], dict[str, bool]]:

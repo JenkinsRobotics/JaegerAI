@@ -31,6 +31,7 @@ from ...voice_bridge import (
     ensure_voice_bridge_registry,
     resolve_voice_bridge_responder,
 )
+from ...voice_session_hub import VOICE_SESSION_HUB_KEY
 from .phone_api_state import (
     PhoneBridgeState,
     json_error,
@@ -440,6 +441,7 @@ def _make_speak_stream_handler(
         await ws.prepare(request)
         send_lock = asyncio.Lock()
         registry = ensure_voice_bridge_registry(request.app)
+        voice_hub = request.app.get(VOICE_SESSION_HUB_KEY)
         session_id = str(request.query.get("session_id") or "default").strip() or "default"
         bridge_session = registry.get_or_create(session_id)
         active_task: asyncio.Task[None] | None = None
@@ -465,6 +467,8 @@ def _make_speak_stream_handler(
             active_task = None
             active_cancel = None
             active_request_id = None
+            if voice_hub is not None:
+                voice_hub.barge_in()
             info = await bridge_session.cancel_active(reason)
             if task is not None and not task.done():
                 task.cancel()
