@@ -252,7 +252,17 @@ class VoiceSessionHub:
         """Synthesize speech via VoiceEngineRegistry (Kokoro MLX primary + failover)."""
         res = self.registry.synthesize(text, voice=voice)
         sr = int(res.sample_rate or 24000)
-        raw = getattr(res, 'audio', None) or getattr(res, 'audio_bytes', b'')
+        raw_obj = getattr(res, "audio", None)
+        if raw_obj is None:
+            raw_obj = getattr(res, "audio_bytes", b"")
+        if isinstance(raw_obj, (bytes, bytearray, memoryview)):
+            raw = bytes(raw_obj)
+        else:
+            import numpy as np
+
+            arr = np.asarray(raw_obj, dtype=np.float32).reshape(-1)
+            arr = np.clip(arr, -1.0, 1.0)
+            raw = (arr * 32767.0).astype("<i2").tobytes()
         if fmt == "pcm":
             return raw, "audio/pcm", res.engine, sr
         wav_bytes = raw if raw[:4] == b"RIFF" else _pcm_to_wav_bytes(raw, sample_rate=sr)

@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from typing import Any
 
 _LEAD_PREFIX_RE = re.compile(
-    r"^(?:(?:hey|hi|ok|okay)\s+)?(?:jaeger|jager|yeager)\s*[,:\-]?\s*",
+    r"^(?:(?:hey|hi|ok|okay),?\s+)?(?:jaeger|jager|yeager)\s*[,:\-]?\s*",
     re.IGNORECASE,
 )
 
