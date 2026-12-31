@@ -18,6 +18,7 @@ from jaeger_gateway import (
 )
 from jaeger_gateway.auth import GatewayAuthPolicy
 from jaeger_gateway.canonical_ws_authority import CallerContext, CanonicalRpcAuthority
+from jaeger_gateway.contracts.base import ContractValidationError
 from jaeger_gateway.global_events import GlobalEventBus
 from jaeger_gateway.runtime_modules.approval_coordinator import (
     _LiveApproval,
@@ -280,5 +281,41 @@ def test_store_rejects_direct_approve_after_hub_generation_advances(tmp_path: Pa
         current_id = store.create_approval(sid, "shell", "Run current?", execution_generation=2)["approval_id"]
         current = store.resolve_approval(current_id, decision="approve", expected_generation=2)
         assert current is not None and current["status"] == "approved"
+    finally:
+        coordinator.close()
+
+
+def test_ws_execution_generation_requires_strict_positive_int(tmp_path: Path) -> None:
+    _, store, hub, _, coordinator = _make_runtime(tmp_path)
+    try:
+        sid = store.create_session(title="StrictWS")["session_id"]
+        assert hub.open_generation(sid, request_id="req_1") == 1
+        aid = store.create_approval(sid, "shell", "Run build?", execution_generation=1)["approval_id"]
+        auth = CanonicalRpcAuthority(store=store, coordinator=coordinator, hub=hub)
+        caller = CallerContext(actor="owner", scopes=frozenset({"*"}), is_owner_local=True)
+        params = {"prompt_id": aid, "session_id": sid, "payload": {"decision": "approve"}}
+        missing = object()
+
+        for invalid in ("1", 1.0, True, False, None, missing, 0, -1):
+            payload = dict(params)
+            if invalid is not missing:
+                payload["execution_generation"] = invalid
+            with pytest.raises(ContractValidationError) as exc_info:
+                auth.dispatch("request.respond", payload, subscribe=lambda _s, _seq: None, caller=caller)
+            assert exc_info.value.code == 4001, invalid
+            assert exc_info.value.field_path == "execution_generation", invalid
+            row = store.get_approval(aid)
+            assert row is not None and row["status"] == "pending"
+
+        result = auth.dispatch(
+            "request.respond",
+            {**params, "execution_generation": 1},
+            subscribe=lambda _s, _seq: None,
+            caller=caller,
+        )
+        assert result["ok"] is True
+        assert result["status"] == "approved"
+        row = store.get_approval(aid)
+        assert row is not None and row["status"] == "approved"
     finally:
         coordinator.close()

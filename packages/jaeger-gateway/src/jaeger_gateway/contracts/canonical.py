@@ -272,7 +272,7 @@ class PromptControlResult(Result):
 class RequestRespondParams(Params):
     prompt_id: str
     session_id: str
-    execution_generation: int = Field(ge=1)
+    execution_generation: int = Field(ge=1, strict=True)
     payload: dict[str, JsonValue] = Field(default_factory=dict)
 
 
