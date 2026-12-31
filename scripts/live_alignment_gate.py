@@ -196,7 +196,7 @@ def _run_playwright_check(
             page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
             page.on("pageerror", lambda err: page_errors.append(str(err)))
             page.goto(f"{jaeger_url}/", wait_until="domcontentloaded", timeout=20000)
-            page.wait_for_selector(".nx-rail-agent-sub", timeout=10000)
+            page.wait_for_selector(".jg-roster-row-sub, .nx-rail-agent-sub", timeout=10000)
             page.wait_for_function(
                 "() => !document.body.innerText.includes('Loading conversations…')",
                 timeout=10000,
@@ -208,13 +208,13 @@ def _run_playwright_check(
                 primary_caret.click()
                 page.wait_for_timeout(300)
 
-            sub_text = page.locator(".nx-rail-agent-sub").first.inner_text()
-            visible_rows = page.locator(".nx-rail-agent-sessions .nx-chat-rail-title").all_inner_texts()
+            sub_text = page.locator(".jg-roster-row-sub, .nx-rail-agent-sub").first.inner_text()
+            visible_rows = page.locator(".jg-roster-row-title, .nx-rail-agent-sessions .nx-chat-rail-title").all_inner_texts()
             older_toggle = page.locator(".nx-rail-agent-sessions .nx-rail-older-toggle").filter(has_text="Older").first
             if older_toggle.is_visible() and older_toggle.get_attribute("aria-expanded") != "true":
                 older_toggle.click()
                 page.wait_for_timeout(250)
-                visible_rows = page.locator(".nx-rail-agent-sessions .nx-chat-rail-title").all_inner_texts()
+                visible_rows = page.locator(".jg-roster-row-title, .nx-rail-agent-sessions .nx-chat-rail-title").all_inner_texts()
             desktop_overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
             details["desktop_sub"] = sub_text
             details["desktop_visible_rows"] = len(visible_rows)
@@ -226,13 +226,13 @@ def _run_playwright_check(
                 issues.append(f"WebUI desktop horizontal overflow {desktop_overflow}px > 2px")
 
             if expected_archived_count > 0:
-                arch_btn = page.locator(".nx-rail-older-toggle").filter(has_text="Archived").first
+                arch_btn = page.locator(".jg-roster-footer .jg-roster-section-toggle, .nx-rail-older-toggle").filter(has_text="Archived").first
                 if not arch_btn.is_visible():
                     issues.append("WebUI rail missing 'Archived' disclosure button")
                 else:
                     arch_btn.click()
                     page.wait_for_timeout(450)
-                    after_rows = page.locator(".nx-rail-agent-sessions .nx-chat-rail-title").all_inner_texts()
+                    after_rows = page.locator(".jg-roster-row-title, .nx-rail-agent-sessions .nx-chat-rail-title").all_inner_texts()
                     details["desktop_rows_with_archived"] = len(after_rows)
                     if len(after_rows) <= len(visible_rows):
                         issues.append("Clicking 'Archived' did not expand archived rows")
