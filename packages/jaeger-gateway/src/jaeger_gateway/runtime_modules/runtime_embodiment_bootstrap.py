@@ -151,6 +151,9 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
             if rt.live_vision.running:
                 rt.live_vision.stop(reason=f"power:{tier.value}")
             rt.governor.evict_active_model(reason=f"power:{tier.value}")
+            bus = getattr(rt, "global_bus", None)
+            if bus is not None and hasattr(bus, "publish"):
+                bus.publish("hardware.power_tier", {"tier": tier.value})
 
     rt.power_manager.register_shedding_hook("gateway_load_shed", _on_power_tier_change)
     rt.expression_sync = ExpressionSynchronizer(supervisor=rt.safety_supervisor, device_id="bust_primary")

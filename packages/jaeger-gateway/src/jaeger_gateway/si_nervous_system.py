@@ -40,55 +40,135 @@ def _should_speak(proactivity: str, salience: str) -> bool:
     return rank >= _SALIENCE_RANK["high"]
 
 
-def _translate_bus_event(rec: Mapping[str, Any]) -> dict[str, Any] | None:
-    ev = str(rec.get("event") or "").strip()
-    pl = rec.get("payload") if isinstance(rec.get("payload"), Mapping) else {}
-    if pl.get("self_triggered") or str(pl.get("actor") or "").lower() == "ai_agent":
-        return None
+def _translate_core_event(ev: str, pl: Mapping[str, Any]) -> dict[str, Any] | None:
     if ev == "approval.requested":
         title = str(pl.get("title") or pl.get("summary") or pl.get("tool") or "a pending action").strip()
         return {
-            "source": "jaeger.approvals",
-            "event": ev,
-            "salience": "urgent",
+            "source": "jaeger.approvals", "event": ev, "salience": "urgent",
             "summary": f"Approval needed: {title}",
-            "spoken_text": f"Hey, I need your approval on {title}.",
-            "target_tab": "work",
+            "spoken_text": f"Hey, I need your approval on {title}.", "target_tab": "work",
         }
     if ev == "work.run.finished":
+        if not (pl.get("is_background") or str(pl.get("kind") or "") == "subagent"):
+            return None
         agent = str(pl.get("agent") or "Ares").strip()
         task = str(pl.get("task") or pl.get("summary") or "a background task").strip()
         ok = str(pl.get("status") or "completed").lower() not in ("failed", "error")
         verb = "finished" if ok else "ran into an issue on"
         return {
-            "source": "jaeger.work",
-            "event": ev,
-            "salience": "high",
+            "source": "jaeger.work", "event": ev, "salience": "high",
             "summary": f"{agent} {verb} {task}",
-            "spoken_text": f"{agent} just {verb} {task}.",
-            "target_tab": "work",
+            "spoken_text": f"{agent} just {verb} {task}.", "target_tab": "work",
+        }
+    if ev == "reminder.fired":
+        text = str(pl.get("message") or pl.get("title") or pl.get("summary") or "Reminder").strip()
+        return {
+            "source": "jaeger.reminders", "event": ev, "salience": "high",
+            "summary": f"Reminder: {text}", "spoken_text": f"Reminder: {text}.", "target_tab": "home",
         }
     if ev == "scheduled.result":
         summary = str(pl.get("summary") or pl.get("title") or "Scheduled routine completed").strip()
         return {
-            "source": "jaeger.routines",
-            "event": ev,
-            "salience": "normal",
-            "summary": summary,
-            "spoken_text": f"Quick update: {summary}.",
-            "target_tab": "work",
+            "source": "jaeger.routines", "event": ev, "salience": "normal",
+            "summary": summary, "spoken_text": f"Quick update: {summary}.", "target_tab": "work",
         }
     if ev == "initiative.action":
-        summary = str(pl.get("reason") or pl.get("summary") or "Autonomous check-in").strip()
+        summary = str(pl.get("summary") or pl.get("reason") or "Autonomous check-in").strip()
         return {
-            "source": "jaeger.initiative",
-            "event": ev,
-            "salience": "normal",
-            "summary": summary,
-            "spoken_text": summary,
-            "target_tab": "home",
+            "source": "jaeger.initiative", "event": ev, "salience": "normal",
+            "summary": summary, "spoken_text": summary, "target_tab": "home",
+        }
+    if ev == "channel.inbound":
+        sender = str(pl.get("sender") or "Someone").strip()
+        chan = str(pl.get("channel") or "message").strip()
+        preview = str(pl.get("preview") or "").strip()[:120]
+        sal = "high" if pl.get("vip") or chan in ("imessage", "sms", "dm") else "normal"
+        return {
+            "source": f"jaeger.channel.{chan}", "event": ev, "salience": sal,
+            "summary": f"{sender} ({chan}): {preview or 'new message'}",
+            "spoken_text": f"New {chan} message from {sender}.", "target_tab": "chat",
         }
     return None
+
+
+def _translate_system_event(ev: str, pl: Mapping[str, Any]) -> dict[str, Any] | None:
+    if ev in ("self_repair.completed", "self_repair.rolled_back"):
+        rolled = ev == "self_repair.rolled_back"
+        summary = str(pl.get("summary") or ("Self-repair rolled back" if rolled else "Self-repair completed")).strip()
+        return {
+            "source": "jaeger.self_repair", "event": ev, "salience": "urgent" if rolled else "high",
+            "summary": summary, "spoken_text": f"Heads up: {summary}.", "target_tab": "work",
+        }
+    if ev == "system.pressure":
+        level = str(pl.get("level") or pl.get("pressure_level") or "").lower()
+        if level not in ("high", "critical"):
+            return None
+        return {
+            "source": "jaeger.sysmon", "event": ev, "salience": "urgent" if level == "critical" else "high",
+            "summary": f"Mac memory pressure is {level}",
+            "spoken_text": f"Heads up, your Mac memory pressure is {level}.", "target_tab": "machine",
+        }
+    if ev == "mail.triage.proposed":
+        count = int(pl.get("count") or pl.get("proposed") or 0)
+        urgent = int(pl.get("urgent") or pl.get("vip") or 0)
+        if count <= 0 and urgent <= 0:
+            return None
+        summary = f"Mail triage ready ({count} item{'s' if count != 1 else ''})"
+        return {
+            "source": "jaeger.mail", "event": ev, "salience": "high" if urgent > 0 else "normal",
+            "summary": summary, "spoken_text": f"{summary}.", "target_tab": "work",
+        }
+    if ev in ("hardware.power_tier", "hardware.estop"):
+        is_estop = ev == "hardware.estop"
+        tier = str(pl.get("tier") or "").lower()
+        sal = "urgent" if (is_estop or "critical" in tier) else "high"
+        summary = "Hardware E-Stop engaged" if is_estop else f"Hardware power mode: {tier or 'low power'}"
+        return {
+            "source": "jaeger.hardware", "event": ev, "salience": sal,
+            "summary": summary, "spoken_text": f"Alert: {summary}.", "target_tab": "machine",
+        }
+    if ev == "peer.health" and pl.get("reachable") is False:
+        peer = str(pl.get("name") or pl.get("peer_id") or "peer device").strip()
+        return {
+            "source": "jaeger.peers", "event": ev, "salience": "high",
+            "summary": f"{peer} went offline", "spoken_text": f"{peer} went offline.", "target_tab": "settings",
+        }
+    if ev == "system.backup_verified" and pl.get("ok") is False:
+        return {
+            "source": "jaeger.backup", "event": ev, "salience": "high",
+            "summary": "Backup verification failed",
+            "spoken_text": "Heads up, the latest backup verification failed.", "target_tab": "settings",
+        }
+    if ev == "autodream.proposals_ready":
+        count = int(pl.get("count") or 1)
+        return {
+            "source": "jaeger.autodream", "event": ev, "salience": "normal",
+            "summary": f"{count} new skill proposal{'s' if count != 1 else ''} ready",
+            "spoken_text": f"I prepared {count} new skill improvement{'s' if count != 1 else ''}.", "target_tab": "work",
+        }
+    if ev == "workout.audio_cue":
+        cue = str(pl.get("cue") or pl.get("text") or "").strip()
+        if not cue:
+            return None
+        return {
+            "source": "jaeger.workout", "event": ev, "salience": "high",
+            "summary": cue, "spoken_text": cue, "target_tab": "home",
+        }
+    if ev == "vision.sentry_alert":
+        summary = str(pl.get("summary") or "Sentry motion alert").strip()
+        return {
+            "source": "jaeger.sentry", "event": ev, "salience": "high",
+            "summary": summary, "spoken_text": f"Alert: {summary}.", "target_tab": "home",
+        }
+    return None
+
+
+def _translate_bus_event(rec: Mapping[str, Any]) -> dict[str, Any] | None:
+    ev = str(rec.get("event") or "").strip()
+    pl = rec.get("payload") if isinstance(rec.get("payload"), Mapping) else {}
+    if pl.get("self_triggered") or str(pl.get("actor") or "").lower() == "ai_agent":
+        return None
+    return _translate_core_event(ev, pl) or _translate_system_event(ev, pl)
 
 
 class SINervousSystem:

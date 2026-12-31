@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 from .permissions import is_catastrophic_action
 from .routes_helpers import (
     ACTOR_KEY,
+    is_authenticated_owner_session,
     is_owner_actor,
     owner_local_only,
     strict_json_object,
@@ -333,8 +334,8 @@ def register_tools_skills_routes(
         return web.json_response(execution_mode_getter())
 
     async def put_execution_mode(request: web.Request) -> web.Response:
-        if not owner_local_only(request):
-            return web.json_response({"ok": False, "error": "Execution mode change requires owner-local access."}, status=403)
+        if not is_authenticated_owner_session(request):
+            return web.json_response({"ok": False, "error": "Execution mode change requires signed-in owner access."}, status=403)
         if execution_mode_setter is None:
             return web.json_response({"ok": False, "error": "execution mode unavailable"}, status=501)
         body = await strict_json_object(request)

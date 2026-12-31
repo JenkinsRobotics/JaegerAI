@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any
 
 from aiohttp import WSMsgType, web
+from jaeger_realtime.presence import SelfSpeechFilter, is_hallucination
 
 from .auth import GatewayAuthPolicy
 from .compat.hermes.phone_ws_rpc_dispatch import PHONE_REQUIRE_AUTH_KEY
@@ -54,6 +55,7 @@ def register_chat_audio_routes(
     bridge_registry = ensure_voice_bridge_registry(app)
     voice_hub = ensure_voice_session_hub(app)
     wake_service = ensure_wake_service(app, hub=voice_hub)
+    self_speech_filter = SelfSpeechFilter()
     register_voice_session_routes(app, policy=policy)
     register_avatar_loop_routes(
         app,
@@ -170,6 +172,10 @@ def register_chat_audio_routes(
             return web.json_response({"ok": False, "error": str(exc)}, status=422)
         text = str((res or {}).get("transcript") or (res or {}).get("text") or "").strip()
         provider = str((res or {}).get("provider") or "whisper")
+        if text and is_hallucination(text):
+            return web.json_response({"ok": True, "provider": provider, "transcript": "", "text": "", "filtered": "hallucination"})
+        if text and self_speech_filter.check(text).is_echo:
+            return web.json_response({"ok": True, "provider": provider, "transcript": "", "text": "", "filtered": "echo"})
         session_id = str(request.query.get("session_id") or "default").strip() or "default"
         barge_in = await bridge_registry.get_or_create(session_id).maybe_barge_in_from_transcript(text)
         if barge_in:
@@ -189,6 +195,7 @@ def register_chat_audio_routes(
         text = str(body.get("text") or "").strip()
         if not text:
             return web.json_response({"ok": False, "error": "Missing text to speak."}, status=400)
+        self_speech_filter.record_assistant_reply(text)
         voice = str(body.get("voice") or "").strip()
         fmt = str(body.get("format") or "mp3").strip().lower()
         try:

@@ -20,7 +20,13 @@ from .compat.hermes.phone_ws_rpc_groups_relay import format_hermes_room
 from .core_groups_store import CoreGroupStore
 from .routes_canonical_ws import PHONE_BRIDGE_STATE_KEY
 from .routes_groups_core import CORE_GROUP_STORE_KEY
-from .routes_helpers import external_session_guard, has_owner_access, owner_local_only, strict_json_object
+from .routes_helpers import (
+    external_session_guard,
+    has_owner_access,
+    is_authenticated_owner_session,
+    owner_local_only,
+    strict_json_object,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -710,8 +716,8 @@ def _register_footer_workspace_and_approval_routes(
         return web.json_response({"ok": True, "mode": mode, "autonomy_mode": autonomy_mode})
 
     async def put_approval_mode(request: web.Request) -> web.Response:
-        if not owner_local_only(request):
-            return web.json_response({"ok": False, "error": "Approval mode change is owner-local only."}, status=403)
+        if not is_authenticated_owner_session(request):
+            return web.json_response({"ok": False, "error": "Approval mode change requires signed-in owner access."}, status=403)
         body = await strict_json_object(request)
         if isinstance(body, web.Response):
             return body

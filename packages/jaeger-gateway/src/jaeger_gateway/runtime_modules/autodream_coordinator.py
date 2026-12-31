@@ -480,6 +480,10 @@ def run_autodream_cycle(rt: Any) -> dict[str, Any]:
                         summary=f"AutoDream learning loop attempted research {attempts} time(s); {verified_n} verified status-gap skill proposal(s) pending owner approval.",
                         detail={"research_attempts": attempts, "ingested_status": verified_n},
                     )
+                    if verified_n > 0:
+                        bus = getattr(rt, "global_bus", None)
+                        if bus is not None and hasattr(bus, "publish"):
+                            bus.publish("autodream.proposals_ready", {"count": verified_n, "proposal_ids": list(gap_summary.get("proposal_ids") or [])})
             except Exception:
                 logger.debug("Could not record learning_loop initiative action", exc_info=True)
     if isinstance(cycle, dict):

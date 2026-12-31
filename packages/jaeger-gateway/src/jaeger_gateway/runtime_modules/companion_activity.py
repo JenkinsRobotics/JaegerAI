@@ -60,6 +60,14 @@ async def _choose(
     else:
         outcome = await rt.initiative.evaluate_tick(ctx, goals_only=True)
     if outcome.get("acted"):
+        bus = getattr(rt, "global_bus", None)
+        if bus is not None and hasattr(bus, "publish"):
+            bus.publish("initiative.action", {
+                "action_id": str(outcome.get("action_id") or ""),
+                "kind": str(outcome.get("kind") or "initiative"),
+                "reason": str(outcome.get("reason") or ""),
+                "summary": str(outcome.get("summary") or outcome.get("reason") or "Autonomous check-in"),
+            })
         return "dispatched", outcome
     return "no_action", {}
 

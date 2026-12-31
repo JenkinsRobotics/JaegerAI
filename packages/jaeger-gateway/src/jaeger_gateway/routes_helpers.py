@@ -23,6 +23,14 @@ def owner_local_only(request: web.Request) -> bool:
     return request.get(ACTOR_KEY) == "owner:loopback" and request.remote in ("127.0.0.1", "::1")
 
 
+def is_authenticated_owner_session(request: web.Request) -> bool:
+    """Allow local loopback owner OR an owner authenticated via web_login session cookie (Mac/iPhone)."""
+    if owner_local_only(request):
+        return True
+    from .web_login import WEB_USER
+    return WEB_USER in request
+
+
 def is_owner_actor(request: web.Request) -> bool:
     return str(request.get(ACTOR_KEY) or "").startswith("owner:")
 
@@ -164,6 +172,7 @@ __all__ = [
     "external_session_guard",
     "governor_estop_active",
     "has_owner_access",
+    "is_authenticated_owner_session",
     "is_external_channel_session",
     "is_owner_actor",
     "optional_json_body",

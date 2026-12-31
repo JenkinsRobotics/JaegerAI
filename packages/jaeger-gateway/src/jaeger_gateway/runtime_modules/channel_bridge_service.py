@@ -47,6 +47,15 @@ async def handle_channel_inbound(
         body,
         auto_reply_requested=auto_reply_owner,
     )
+    if not res.get("replayed"):
+        bus = getattr(rt, "global_bus", None)
+        if bus is not None and hasattr(bus, "publish"):
+            bus.publish("channel.inbound", {
+                "channel": channel,
+                "sender": sender,
+                "preview": redact_text(body)[:120],
+                "message_id": external_message_id,
+            })
     if not auto_reply_owner or (res["replayed"] and not res.get("auto_reply_requested")):
         return
     if rt.governor.snapshot().get("estop_active"):

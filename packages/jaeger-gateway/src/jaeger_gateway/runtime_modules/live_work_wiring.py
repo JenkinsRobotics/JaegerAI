@@ -134,7 +134,17 @@ def _observe_hub(rt: Any, rec: Mapping[str, Any]) -> None:
         status = str(payload.get("verdict") or payload.get("status") or event.removeprefix("run."))
         from .shared_objectives import settle
         settle(rt, session_id, run_id, event, status)
-        _publish(rt, "work.run.finished", {"run_id": run_id, "session_id": session_id, "status": status})
+        kind = str(payload.get("kind") or ("subagent" if str(session_id).startswith("sub_") else "turn"))
+        is_bg = bool(payload.get("is_background") or kind == "subagent")
+        _publish(rt, "work.run.finished", {
+            "run_id": run_id,
+            "session_id": session_id,
+            "status": status,
+            "kind": kind,
+            "is_background": is_bg,
+            "agent": str(payload.get("agent") or payload.get("bot_id") or "Ares"),
+            "task": str(payload.get("task") or payload.get("step_title") or payload.get("summary") or ""),
+        })
         open_map.pop(session_id, None)
         waiting = getattr(rt, "_live_work_waiting", None)
         if isinstance(waiting, set):
