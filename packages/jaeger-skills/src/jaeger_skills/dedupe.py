@@ -41,11 +41,14 @@ _TOKEN_ALIASES: dict[str, str] = {
 
 _NOISE_TOKENS: frozenset[str] = frozenset({
     "learned", "auto", "other", "tool", "shell", "load", "workspace",
-    "skill", "skills", "search", "web", "fetch", "read", "write", "edit",
-    "file", "files", "memory", "recall", "remember", "run", "check",
-    "verify", "verified", "procedure", "engineering", "project", "source",
-    "using", "with", "and", "for", "the", "when", "use", "modifying",
-    "validating", "changes",
+    "skill", "skills", "search", "web", "fetch", "fetc", "sear", "work",
+    "spac", "read", "write", "edit", "file", "files", "memory", "recall",
+    "remember", "run", "check", "verify", "verified", "procedure",
+    "engineering", "project", "source", "using", "with", "and", "for",
+    "the", "when", "use", "modifying", "validating", "changes",
+    "bash", "curl", "grep", "glob", "find", "cat", "ls", "echo", "sed",
+    "awk", "head", "tail", "list", "dir", "stat", "info", "status",
+    "session", "history", "note", "notes", "browse", "open",
 })
 
 
@@ -110,6 +113,22 @@ def _slug_tokens_from_name(name: str) -> set[str]:
     return out
 
 
+def _raw_slug_tokens_from_name(name: str) -> set[str]:
+    stem = str(name or "").strip().lower().removeprefix("learned-")
+    out: set[str] = set()
+    for part in _TOKEN_SPLIT_RE.split(stem):
+        tok = _TOKEN_ALIASES.get(part, part)
+        if len(tok) >= 2:
+            out.add(tok)
+    return out
+
+
+def is_low_signal_learned_slug(name: str) -> bool:
+    """Return True when a learned-* slug consists purely of generic tool-trace noise."""
+    cleaned = str(name or "").strip().lower()
+    if not cleaned.startswith("learned-"):
+        return False
+    return not _slug_tokens_from_name(cleaned)
 def _body_tokens(markdown: str) -> set[str]:
     out: set[str] = set()
     for part in _TOKEN_SPLIT_RE.split(str(markdown or "").lower()):
@@ -187,6 +206,12 @@ def find_near_duplicate_learned_skill(
                     best_score = slug_jacc
                     best_name = existing_name
                 continue
+        elif not cand_slug_tokens and not ex_slug_tokens:
+            # Order-independent exact match for legacy noise-only tool-sequence slugs.
+            cand_raw = _raw_slug_tokens_from_name(cand_clean)
+            ex_raw = _raw_slug_tokens_from_name(existing_name)
+            if cand_raw and cand_raw == ex_raw:
+                return existing_name
 
         body_jacc = _jaccard(cand_body, _body_tokens(existing_md))
         if body_jacc >= body_similarity_threshold and body_jacc > best_score:
@@ -308,6 +333,7 @@ __all__ = [
     "canonicalize_learned_slug",
     "canonicalize_learned_tokens",
     "find_near_duplicate_learned_skill",
+    "is_low_signal_learned_slug",
     "merge_learned_skill_markdown",
     "retitle_skill_markdown",
 ]

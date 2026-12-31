@@ -336,7 +336,11 @@ def _merge_into_existing_learned_skill(
 
 def save_reflected_skill(rt: Any, name: str, markdown: str) -> Any:
     """Persist an automatic PostTaskReflector skill with non-destructive merge/dedupe and disabled guards."""
-    from jaeger_skills import find_near_duplicate_learned_skill, is_skill_disabled
+    from jaeger_skills import (
+        find_near_duplicate_learned_skill,
+        is_low_signal_learned_slug,
+        is_skill_disabled,
+    )
 
     from .skill_activation_service import effective_disabled_skill_ids
 
@@ -346,6 +350,10 @@ def save_reflected_skill(rt: Any, name: str, markdown: str) -> Any:
     if is_skill_disabled(name, disabled_ids=eff_disabled):
         existing_path = state_dir / "skills" / name / "SKILL.md"
         return existing_path if existing_path.is_file() else name
+
+    if is_low_signal_learned_slug(name):
+        logger.debug("Skipping persistence of low-signal learned tool-sequence skill %r", name)
+        return None
 
     if str(name or "").strip().lower().startswith("learned-"):
         dup = find_near_duplicate_learned_skill(state_dir, name, markdown)
@@ -367,6 +375,12 @@ def save_reflected_skill(rt: Any, name: str, markdown: str) -> Any:
         raise
 
 
+_NON_PROCEDURAL_TOOLS: frozenset[str] = frozenset({
+    "read_file", "list_dir", "grep_search", "find_files", "web_search", "web_fetch",
+    "load_workspace_skill", "search_workspace_skills", "memory_recall", "session_search",
+})
+
+
 def synthesize_procedural_skill(evidence: Mapping[str, Any]) -> dict[str, str] | None:
     """Distill privacy-safe structural run evidence into a concrete ``procedural-v2`` skill."""
     cmds = [str(c) for c in (evidence.get("command_families") or ()) if str(c).strip()]
@@ -379,7 +393,12 @@ def synthesize_procedural_skill(evidence: Mapping[str, Any]) -> dict[str, str] |
 
     if len(seq) < 3:
         return None
-    if not recovered and not (cmds and verified_after_edit and tool_count >= 4):
+    # Reject pure read/search/skill-loading sequences that never performed an engineering action.
+    if all(t in _NON_PROCEDURAL_TOOLS for t in seq):
+        return None
+    if not recovered and not (cmds and exts and verified_after_edit and tool_count >= 4):
+        return None
+    if recovered and not (verified_after_edit or (cmds and exts)):
         return None
 
     from jaeger_skills import canonicalize_learned_slug

@@ -14,6 +14,7 @@ from typing import Any
 
 import yaml
 
+from .dedupe import is_low_signal_learned_slug
 from .index import discover_safe_skill_entries
 from .references import (
     DEFAULT_MAX_REF_BYTES,
@@ -83,6 +84,53 @@ class SkillRetrievalResult:
         }
 
 
+_AUTO_LEARNED_TAGS = frozenset({"auto-captured", "procedural-v2", "autodream"})
+_CONVERSATIONAL_RE = re.compile(
+    r"^(?:hi|hello|hey|yo|sup|good\s+(?:morning|afternoon|evening)|thanks?|thank\s+you|"
+    r"how\s+are\s+you|what['’]?s\s+up|ok(?:ay)?|cool|great|nice|bye|goodbye)[!?. ]*$",
+    re.IGNORECASE,
+)
+_ENGINEERING_CUES = frozenset({
+    "fix", "edit", "patch", "implement", "refactor", "debug", "pytest", "vitest",
+    "jest", "tsc", "eslint", "ruff", "mypy", "compile", "deploy", "migrate",
+    "migration", "bug", "traceback", "exception", "crash", "failing", "test",
+    "tests", "commit", "branch", "merge", "build", "lint", "typecheck", "install",
+    "docker", "sql", "schema", "endpoint", "component", "css", "html", "tsx",
+    "python", "python3", "typescript", "javascript", "rust", "cargo", "swift",
+    "xcode", "npm", "pnpm", "yarn", "pip", "uv", "git",
+})
+_FILE_EXT_CUE_RE = re.compile(r"\.[a-z0-9]{1,5}\b")
+_RESEARCH_CUES = frozenset({
+    "compare", "comparison", "architecture", "architectures", "explain", "summarize",
+    "summary", "research", "difference", "differences", "overview", "benchmark",
+    "analyze", "analysis", "survey", "study", "matrix", "tradeoff", "tradeoffs",
+    "pros", "cons", "documentation", "docs", "literature",
+})
+_RESEARCH_PHRASES = (
+    "web search", "how does", "what is", "why does", "compare ", "difference between",
+)
+
+
+def classify_query_intent(query: str) -> str:
+    """Classify a user request into conversational, research, engineering, or general."""
+    raw = str(query or "").strip()
+    if not raw:
+        return "conversational"
+    if _CONVERSATIONAL_RE.match(raw):
+        return "conversational"
+    lower = raw.lower()
+    tokens = set(_TOKEN_RE.findall(lower))
+    eng_hits = len(tokens & _ENGINEERING_CUES) + (1 if _FILE_EXT_CUE_RE.search(lower) else 0)
+    res_hits = len(tokens & _RESEARCH_CUES) + sum(1 for p in _RESEARCH_PHRASES if p in lower)
+    if eng_hits >= 1 and eng_hits >= res_hits:
+        return "engineering"
+    if res_hits >= 1 and eng_hits == 0:
+        return "research"
+    if len(tokens - _STOPWORDS) <= 2 and eng_hits == 0 and res_hits == 0:
+        return "conversational"
+    return "engineering" if eng_hits > 0 else "general"
+
+
 @dataclass(frozen=True)
 class _ParsedSkillDoc:
     name_tokens: frozenset[str]
@@ -94,6 +142,8 @@ class _ParsedSkillDoc:
     trigger_phrases: tuple[str, ...]
     conflicts: frozenset[str]
     quarantined: bool
+    is_auto_learned: bool = False
+    is_low_signal_learned: bool = False
 
 
 def _normalize_token(tok: str) -> str:
@@ -212,11 +262,19 @@ def _parse_skill_doc(name: str, description: str, skill_md_path: Path) -> _Parse
     tag_tokens = frozenset(_tokenize_with_map(" ".join(tags)))
     desc_tokens = frozenset(_tokenize_with_map(description))
     heading_tokens = frozenset(_tokenize_with_map(" ".join(headings)))
+    raw_tag_set = {t.strip().lower() for t in tags}
+    is_auto_learned = (
+        name.strip().lower().startswith("learned-")
+        or bool(raw_tag_set & _AUTO_LEARNED_TAGS)
+    )
+    is_low_signal = is_low_signal_learned_slug(name)
     doc = _ParsedSkillDoc(
         name_tokens, trigger_tokens, tag_tokens, desc_tokens, heading_tokens,
         name_tokens | trigger_tokens | tag_tokens | desc_tokens | heading_tokens,
         tuple(t.lower() for t in triggers if len(t.strip()) >= 4 and " " in t.strip()),
         frozenset(conflicts), _is_truthy_flag(fm.get("quarantined")),
+        is_auto_learned=is_auto_learned,
+        is_low_signal_learned=is_low_signal,
     )
     if cache_key is not None:
         if len(_PARSED_DOC_CACHE) >= _MAX_DOC_CACHE:
@@ -404,10 +462,20 @@ def retrieve_relevant_skills(
         df.update(doc.all_tokens)
 
     query_lower = (query or "").lower()
+    intent = classify_query_intent(query)
     cap = max(1, min(int(limit), 20))
     scored = []
     for entry, doc in catalog:
+        explicitly_named = entry.name.lower() in query_lower
+        if doc.is_low_signal_learned and not explicitly_named:
+            continue
+        if doc.is_auto_learned and intent in ("conversational", "research") and not explicitly_named:
+            continue
         score, matched_terms, matched_canon = _score_skill(query_lower, q_map, doc, entry.name, df, catalog_size)
+        if doc.is_auto_learned and not explicitly_named:
+            if len(matched_canon) < 2 and not any(p in query_lower for p in doc.trigger_phrases):
+                continue
+            score *= 0.75
         if score >= min_score:
             scored.append((score, entry, doc, matched_terms, matched_canon))
 
@@ -475,5 +543,6 @@ def format_relevant_skills_hint(result: SkillRetrievalResult, *, max_chars: int 
 
 __all__ = [
     "DEFAULT_MAX_REF_BYTES", "MAX_COMPANION_FILES", "SkillMatch", "SkillRetrievalResult",
-    "discover_skill_references", "format_relevant_skills_hint", "is_skill_disabled", "load_skill_reference", "normalize_skill_exclusions", "retrieve_relevant_skills",
+    "classify_query_intent", "discover_skill_references", "format_relevant_skills_hint",
+    "is_skill_disabled", "load_skill_reference", "normalize_skill_exclusions", "retrieve_relevant_skills",
 ]
