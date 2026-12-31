@@ -109,7 +109,6 @@ LEGACY_JH009_WAIVER_ALLOWLIST: frozenset[str] = frozenset({
     "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/grokbot_team_service.py",
     "packages/jaeger-gateway/src/jaeger_gateway/vault.py",
     "packages/jaeger-gateway/src/jaeger_gateway/web_push.py",
-    "packages/jaeger-orchestration/src/jaeger_orchestration/routines.py",
 })
 
 LEGACY_JH001_ALLOWLIST: dict[str, int] = {
