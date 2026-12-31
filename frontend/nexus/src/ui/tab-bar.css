@@ -1,6 +1,7 @@
 /* Unified single-row TabBar primitive — canonical --jg-* tokens */
 .jg-tab-bar {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 2px;
   max-width: 100%;
@@ -31,9 +32,13 @@
   font-size: 13px;
   font-weight: 500;
   line-height: 1.2;
+  max-width: 160px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   min-height: 40px;
+  flex-shrink: 0;
   transition: color 120ms ease, border-color 120ms ease;
 }
 

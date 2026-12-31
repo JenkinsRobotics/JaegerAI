@@ -39,8 +39,9 @@ test('TabBar keyboard navigation wraps cleanly for ArrowLeft, ArrowRight, Home, 
   assert.equal(nextTabIndex('Enter', 1, 3), -1);
 });
 
-test('TabBar CSS enforces single horizontally scrolling row without wrapping', () => {
+test('TabBar keeps tabs on one horizontally scrollable row with truncated labels', () => {
   assert.match(tabBarCss, /overflow-x:\s*auto/);
   assert.match(tabBarCss, /white-space:\s*nowrap/);
-  assert.doesNotMatch(tabBarCss, /flex-wrap:\s*wrap/);
+  assert.match(tabBarCss, /text-overflow:\s*ellipsis/);
+  assert.match(tabBarCss, /flex-wrap:\s*nowrap/);
 });
