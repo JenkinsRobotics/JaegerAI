@@ -467,17 +467,16 @@ export class ChatController {
     await this.selectSession(session.sessionId);
   }
 
-  async loadGroupSettings(groupId: string): Promise<void> {
-    if (!groupId || !this.gateway.groups) return;
-    const targetSid = this.state.sessionId;
+  private roomRevision = 0;
+  async loadGroupSettings(groupId: string, targetSid = this.state.sessionId) {
+    if (!groupId || !targetSid || targetSid !== this.state.sessionId || !this.gateway.groups) return;
+    const revision = ++this.roomRevision;
     try {
       const res = await this.gateway.groups.getSettings(groupId);
-      if (this.state.sessionId === targetSid) {
-        this.dispatch({ type: 'group.settings.loaded', sessionId: targetSid ?? undefined, settings: res.settings });
-      }
-    } catch {
-      // Group settings endpoint optional on legacy mock gateways
-    }
+      if (revision !== this.roomRevision || this.state.sessionId !== targetSid) return;
+      this.dispatch({ type: 'group.settings.loaded', sessionId: targetSid, settings: res.settings });
+      return res.group;
+    } catch { /* Optional on legacy gateways. */ }
   }
 
   async patchGroupSettings(groupId: string, patch: Record<string, unknown>): Promise<void> {
@@ -485,6 +484,7 @@ export class ChatController {
     const targetSid = this.state.sessionId;
     const res = await this.gateway.groups.updateSettings(groupId, patch);
     if (this.state.sessionId === targetSid) {
+      ++this.roomRevision;
       this.dispatch({ type: 'group.settings.loaded', sessionId: targetSid ?? undefined, settings: res.settings });
     }
   }

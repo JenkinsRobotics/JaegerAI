@@ -14,7 +14,8 @@ export function useChatGroup(controller: ChatController, state: ChatState, name:
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
   const [replyTo, setReplyTo] = useState<ReplyTargetInfo | null>(null);
   const [directoryAgents, setDirectoryAgents] = useState<NavigationAgent[]>([]);
-  const [groupMemberRows, setGroupMemberRows] = useState<Array<{ id: string; name: string }>>([]);
+  const [room, setRoom] = useState<{ id: string; members: Array<{id: string; name: string}> }>();
+  const [revision, refreshRoom] = useState(0);
 
   const activeGroupId = useMemo(() => {
     if (!activeSession?.isGroup) return '';
@@ -24,54 +25,39 @@ export function useChatGroup(controller: ChatController, state: ChatState, name:
     return '';
   }, [activeSession]);
 
-  const refreshGroupRoomState = useMemo(
-    () => () => {
-      if (!activeSession?.isGroup) {
-        setGroupMemberRows([]);
-        return;
-      }
-      if (gateway.navigation?.agents) {
-        void gateway.navigation.agents().then((rows) => {
-          if (Array.isArray(rows)) setDirectoryAgents(rows);
-        }).catch(() => {});
-      }
-      if (activeGroupId && gateway.groups) {
-        void gateway.groups.getSettings(activeGroupId).then((res) => {
-          const rawMembers = Array.isArray((res.group as { members?: unknown }).members)
-            ? ((res.group as { members: Array<Record<string, unknown>> }).members)
-            : [];
-          if (rawMembers.length > 0) {
-            setGroupMemberRows(
-              rawMembers.map((m) => {
-                const mid = String(m.member_id || '');
-                const label = mid === 'jaeger' ? name : String(m.display_name || mid);
-                return { id: mid, name: label };
-              }).filter((m) => Boolean(m.id)),
-            );
-          }
-          void controller.loadGroupSettings(activeGroupId);
-        }).catch(() => {});
-      }
-    },
-    [activeSession?.isGroup, activeGroupId, gateway, controller, name],
-  );
-
   useEffect(() => {
     setReplyTo(null);
     setGroupSettingsOpen(false);
-    refreshGroupRoomState();
-  }, [state.sessionId, refreshGroupRoomState]);
+    setRoom(undefined);
+  }, [state.sessionId, activeGroupId]);
+
+  useEffect(() => {
+    if (!activeSession?.isGroup) return;
+    let live = true;
+    void gateway.navigation?.agents?.().then((rows) => {
+      if (live && Array.isArray(rows)) setDirectoryAgents(rows);
+    }).catch(() => {});
+    void controller.loadGroupSettings(activeGroupId, state.sessionId).then((group) => {
+      if (!live || !Array.isArray(group?.members)) return;
+      const members = group.members.flatMap((m) => {
+        const id = String(m?.member_id || '').trim();
+        return id ? [{ id, name: String(m.display_name || '') }] : [];
+      });
+      setRoom({ id: activeGroupId, members });
+    });
+    return () => { live = false; };
+  }, [state.sessionId, activeSession?.isGroup, activeGroupId, controller, gateway, revision]);
 
   const effectiveGroupMembers = useMemo(() => {
     if (!activeSession?.isGroup) return [];
-    if (groupMemberRows.length > 0) return groupMemberRows;
-    const ids = activeSession.agentIds ?? [];
-    return ids.map((id) => {
-      if (id === 'jaeger') return { id: 'jaeger', name: name };
+    const rows = room?.id === activeGroupId ? room.members
+      : (activeSession.agentIds ?? []).map(id => ({ id, name: '' }));
+    return rows.map(({ id, name: label }) => {
+      if (id === 'jaeger') return { id, name };
       const found = directoryAgents.find((a) => a.id.toLowerCase() === id.toLowerCase());
-      return { id, name: found?.callsign || found?.name || id };
+      return { id, name: found?.callsign || found?.name || label || id };
     });
-  }, [activeSession, groupMemberRows, directoryAgents, name]);
+  }, [activeSession, activeGroupId, room, directoryAgents, name]);
   const activeSessionTitle = activeSession?.title || 'Jaeger Session';
   const activeSessionWorkspace = activeSession?.workspace ?? null;
   const activeAgentName = useMemo(() => {
@@ -101,7 +87,7 @@ export function useChatGroup(controller: ChatController, state: ChatState, name:
         onTogglePause={(paused) => {
           if (!gateway.groups) return;
           const call = paused ? gateway.groups.pause(activeGroupId) : gateway.groups.resume(activeGroupId);
-          void call.then(() => controller.loadGroupSettings(activeGroupId)).catch(() => {});
+          void call.then(() => controller.loadGroupSettings(activeGroupId, state.sessionId)).catch(() => {});
         }}
         onStopAll={() => {
           void controller.stop();
@@ -124,10 +110,10 @@ export function useChatGroup(controller: ChatController, state: ChatState, name:
         gateway={gateway}
         onSaved={(_next, newTitle) => {
           if (newTitle && state.sessionId) void controller.renameSession(state.sessionId, newTitle);
-          void controller.loadGroupSettings(activeGroupId);
+          void controller.loadGroupSettings(activeGroupId, state.sessionId);
         }}
         onMembersChanged={() => {
-          refreshGroupRoomState();
+          refreshRoom(n => n + 1);
           void controller.refreshSessions();
         }}
         onClose={() => setGroupSettingsOpen(false)}
