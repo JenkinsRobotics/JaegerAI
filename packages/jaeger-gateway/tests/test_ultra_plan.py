@@ -203,6 +203,19 @@ async def test_local_google_desktop_flow(tmp_path, monkeypatch, identity, web_cl
         assert proofs[0][0]["jti"] != proofs[2][0]["jti"]
         assert json.loads(path.read_text())["deadline"] == rec["deadline"]
         assert read_row()["plan_account"]["email"] == "owner@example.org"
+        error = {"error": {"status": "NOT_FOUND", "message": "Method not found.", "debug": "private"}}
+        monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(404, json=error))
+        result = await action("ultra_balance")
+        assert result["phase"] == "method_missing" and "private" not in json.dumps(result)
+        assert google.connected(tmp_path) and google.balance(tmp_path) == {}
+        assert not any(m["available"] for m in discover_google_ultra_models(tmp_path))
+        monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(503))
+        assert (await action("ultra_balance"))["phase"] == "unknown"
+        assert google.plan_status(tmp_path) == "unverified_missing"
+        monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(200, json={"remainingPercentage": 90}))
+        assert (await action("ultra_balance"))["phase"] == "updated"
+        assert google.plan_status(tmp_path) == "unverified"
+        assert all(m["available"] for m in discover_google_ultra_models(tmp_path))
         await action("ultra_logout")
         # A previously cached catalog entry must not authorize a signed-out profile.
         assert (await client.put("/v1/models/selection", headers=headers, json=selection)).status == 422

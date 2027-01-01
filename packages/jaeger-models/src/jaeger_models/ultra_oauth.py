@@ -101,6 +101,14 @@ def registration(root: Path | None) -> dict:
     if not root:
         return {}
     config = root / "secrets" / "ultra_web.json"
+    # An old Web export must not shadow an approved Desktop registration.
+    # Keep an explicitly pinned Web test profile on its own client until unpinned.
+    pin = os.environ.get("JAEGER_ULTRA_WEB_CLIENT_SHA256", "")
+    if not pin or not config.exists():
+        client = _private_json(root / "secrets" / "ultra_desktop.json").get("installed")
+        if (isinstance(client, dict) and isinstance(client.get("client_id"), str)
+                and client["client_id"] in APPROVED_CLIENTS and isinstance(client.get("client_secret", ""), str)):
+            return {k: client[k] for k in ("client_id", "client_secret") if client.get(k)}
     if config.exists():
         web = _private_json(config).get("web")
         if not isinstance(web, dict) or web.get("redirect_uris") != [web_callback()]:
@@ -110,16 +118,10 @@ def registration(root: Path | None) -> dict:
             return {}
         # Private integration testing requires both a profile-local registration and
         # a matching process pin. This does not establish eligibility with Google.
-        pin = os.environ.get("JAEGER_ULTRA_WEB_CLIENT_SHA256", "")
         if cid not in APPROVED_CLIENTS and hashlib.sha256(cid.encode()).hexdigest() != pin:
             return {}
         return {"client_id": cid, "client_secret": secret, "redirect_uri": web_callback()}
-    client = _private_json(root / "secrets" / "ultra_desktop.json").get("installed")
-    if not isinstance(client, dict) or not isinstance(client.get("client_id"), str):
-        return {}
-    if client["client_id"] not in APPROVED_CLIENTS or not isinstance(client.get("client_secret", ""), str):
-        return {}
-    return {k: client[k] for k in ("client_id", "client_secret") if client.get(k)}
+    return {}
 
 
 def begin(root: Path, port: int) -> PkceAuthStart:
@@ -212,7 +214,7 @@ def _token(form: dict, key, previous: dict, *, login_nonce: str | None = None) -
         raise GoogleSubscriptionAuthError(_REAUTH)
     deadline = min(previous.get("deadline", now + GOOGLE_AI_ULTRA_GRANT_TTL_SECONDS), now + window)
     return {
-        **({"usage": previous["usage"]} if "usage" in previous else {}),
+        **{k: previous[k] for k in ("usage", "chat_access", "quota_missing") if k in previous},
         "client_id": form["client_id"], "scope": " ".join(s for s in SCOPES if s in granted),
         "subject": subject, "account": account,
         "access_token": access, "refresh_token": refresh,
@@ -324,36 +326,95 @@ def reset_timestamp(value: object) -> float | None:
     return None
 
 
-def fetch_balance(token: str) -> tuple[int, dict]:
+def method_missing(error: dict) -> bool:
+    return error.get("status") == "NOT_FOUND" and error.get("message") == "Method not found."
+
+
+def plan_status(root: Path | None) -> str:
+    """Local evidence for this grant. Quota and inference are independent methods."""
+    record = _current(root, registration(root)) if root else {}
+    if not record:
+        return "signed_out"
+    if record.get("chat_access") == "missing":
+        return "chat_missing"
+    if record.get("quota_missing"):
+        return "quota_missing" if record.get("chat_access") == "verified" else "unverified_missing"
+    return "verified" if record.get("chat_access") == "verified" else "unverified"
+
+
+def record_chat_access(root: Path, token: str, *, verified: bool) -> None:
+    """Never let a late stream update a different login or fail an otherwise valid reply."""
+    value = "verified" if verified else "missing"
+    try:
+        with _commit(root):
+            record = _current(root, registration(root))
+            if record.get("access_token") == token and record.get("chat_access") != value:
+                save_google_ultra_credentials({**record, "chat_access": value}, grant_path(root))
+    except (OSError, GoogleSubscriptionAuthError):
+        logging.getLogger(__name__).warning("Could not save Google Ultra availability")
+
+
+def _read_balance(token: str) -> tuple[int, dict, bool]:
     """Read only this grant's allowance. No inference or credential rotation."""
     try:
         response = httpx.get("https://generativelanguage.googleapis.com/v1alpha:getUsagePerUserQuota",
                              headers={"Authorization": "Bearer " + token, "User-Agent": USER_AGENT},
                              timeout=5, trust_env=False, follow_redirects=False)
         if response.status_code != 200:
-            return response.status_code, {}
+            missing = False
+            if response.status_code == 404 and len(response.content) <= 65536:
+                obj = response.json()
+                error = obj.get("error") if isinstance(obj, dict) else None
+                missing = isinstance(error, dict) and method_missing(error)
+            return response.status_code, {}, missing
         data = response.json()
         if not isinstance(data, dict):
-            return 200, {}
+            return 200, {}, False
         pct = data.get("remainingPercentage")
         if type(pct) not in (int, float) or not 0 <= pct <= 100:
-            return 200, {}
+            return 200, {}, False
         usage = {"remaining_percent": pct, "checked_at": time.time()}
         if reset := reset_timestamp(data.get("resetTime")):
             usage["resets_at_epoch"] = reset
-        return 200, usage
+        return 200, usage, False
     except (httpx.HTTPError, ValueError, TypeError, OverflowError):
-        return 0, {}
+        return 0, {}, False
+
+
+def fetch_balance(token: str) -> tuple[int, dict]:
+    status, usage, _ = _read_balance(token)
+    return status, usage
+
+
+def check_balance_phase(root: Path) -> str:
+    """Explicit recheck only. A missing method is distinct from zero allowance."""
+    token = access_token(root)
+    status, usage, missing = _read_balance(token)
+    if status == 401:
+        token = access_token(root, rejected=token)
+        _, usage, missing = _read_balance(token)
+    if missing or usage:
+        with _commit(root):
+            record = _current(root, registration(root))
+            if record.get("access_token") != token:
+                return "unknown"
+            if missing:
+                record["quota_missing"] = True
+                if not isinstance(record.get("usage"), dict) or record["usage"].get("remaining_percent") != 0:
+                    record.pop("usage", None)
+            else:
+                record.pop("quota_missing", None)
+                # Permit one new user-initiated attempt after access changes.
+                if record.get("chat_access") == "missing":
+                    record.pop("chat_access")
+                record["usage"] = usage
+            save_google_ultra_credentials(record, grant_path(root))
+        return "method_missing" if missing else "updated"
+    return "unknown"
 
 
 def check_balance(root: Path) -> bool:
-    """Owner-requested read only. Never poll on catalog reads or spend inference quota."""
-    token = access_token(root)
-    status, usage = fetch_balance(token)
-    if status == 401:
-        token = access_token(root, rejected=token)
-        _, usage = fetch_balance(token)
-    return bool(usage) and save_balance(root, token, usage)
+    return check_balance_phase(root) == "updated"
 
 
 def save_balance(root: Path, token: str, usage: dict) -> bool:

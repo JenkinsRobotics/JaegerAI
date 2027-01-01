@@ -186,3 +186,63 @@ def test_late_failure_does_not_suspend_new_account(monkeypatch, plan):
     with pytest.raises(UltraAllowanceExhausted):
         plan.complete([])
     assert google.balance(plan.root) == {}
+
+
+def test_approved_desktop_with_web_export(monkeypatch, plan):
+    config = plan.root / "secrets" / "ultra_web.json"
+    config.write_text(json.dumps({"web": {"client_id": "old.invalid", "client_secret": "old",
+                                          "redirect_uris": [google.web_callback()]}}))
+    config.chmod(0o600)
+    monkeypatch.delenv("JAEGER_ULTRA_WEB_CLIENT_SHA256", raising=False)
+    assert google.registration(plan.root) == {"client_id": "test.invalid"}
+    assert google.begin(plan.root, 32123).redirect_uri == "http://127.0.0.1:32123/oauth2callback"
+    monkeypatch.setenv("JAEGER_ULTRA_WEB_CLIENT_SHA256", "invalid")
+    assert not google.registration(plan.root)
+    monkeypatch.setattr(google, "APPROVED_CLIENTS", frozenset())
+    monkeypatch.delenv("JAEGER_ULTRA_WEB_CLIENT_SHA256")
+    assert not google.registration(plan.root)
+
+
+def test_missing_method_and_recovery_preserve_google_account(monkeypatch, plan):
+    from types import SimpleNamespace
+
+    import jaeger_models
+    from jaeger_gateway.runtime_modules.model_visibility import (
+        subscription_provider_rows,
+    )
+    from jaeger_models.ultra_interactions import PlanAccessDenied
+
+    monkeypatch.setattr(jaeger_models, "discover_cli_subscription_models", list)
+    rt = SimpleNamespace(state_dir=plan.root)
+
+    def row():
+        rows = subscription_provider_rows(rt, disconnected_ids=set())
+        return next(r for r in rows if r["id"] == "google-ai-ultra")
+
+    missing = {"error": {"status": "NOT_FOUND", "message": "Method not found."}}
+
+    @contextmanager
+    def stream(*args, **kwargs):
+        yield httpx.Response(404, json=[missing])
+
+    assert "ready" not in row()["detail"]
+    monkeypatch.setattr(httpx, "stream", stream)
+    with pytest.raises(PlanAccessDenied) as caught:
+        plan.complete([{"role": "user", "content": "Hello"}])
+    assert provider_failure(caught.value)["retryable"] is False
+    assert row()["connected"] and not row()["available"]
+    assert "404" in row()["plan_advisory"]
+    assert google.plan_status(plan.root) == "chat_missing"
+    google.record_chat_access(plan.root, "unrelated", verified=True)
+    assert google.plan_status(plan.root) == "chat_missing"
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(200, json={"remainingPercentage": 50}))
+    assert google.check_balance(plan.root)
+    assert row()["available"] and "ready" not in row()["detail"]
+    google.record_chat_access(plan.root, "fake", verified=True)
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(404, json=missing))
+    assert not google.check_balance(plan.root)
+    assert google.plan_status(plan.root) == "quota_missing"
+    assert row()["available"] and "404" in row()["plan_advisory"]
+    assert google.balance(plan.root) == {}
+    google.logout(plan.root)
+    assert google.plan_status(plan.root) == "signed_out"

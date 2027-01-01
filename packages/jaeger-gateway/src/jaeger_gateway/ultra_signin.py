@@ -75,10 +75,10 @@ class UltraSignIn:
                     result["sign_in_url"] = self.url
             elif action == "ultra_balance":
                 try:
-                    current = await asyncio.to_thread(google.check_balance, self.root)
+                    phase = await asyncio.to_thread(google.check_balance_phase, self.root)
                 except (OSError, google.GoogleSubscriptionAuthError):
-                    current = False
-                return {**result, "phase": "updated" if current else "unknown"}
+                    phase = "unknown"
+                return {**result, "phase": phase}
             elif action != "ultra_status":
                 self.status = "cancelled"
                 await self._close()
@@ -107,7 +107,7 @@ class UltraSignIn:
             if request.host != host or self.runner is not runner or self.status in {"pending", "checking"}:
                 return web.Response(status=400, headers=headers)
             asyncio.get_running_loop().call_soon(finish)
-            message = "Gemini connected." if self.status == "connected" else "Gemini sign-in did not complete."
+            message = "Google account connected. Check Ultra access in Settings." if self.status == "connected" else "Gemini sign-in did not complete."
             return web.Response(text=message + " Return to Jaeger AI Settings.", headers=headers)
 
         async def callback(request: web.Request):

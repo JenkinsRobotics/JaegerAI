@@ -158,6 +158,8 @@ def sync_subscription_connections(
         target = bucket_map.get(prov)
         if target == "omlx" and not is_chat_capable(str(entry.get("id") or "")):
             continue
+        if target == "google-ai-ultra" and entry.get("available") is False:
+            continue
         if target and target not in first_by_target:
             first_by_target[target] = entry
     if "google-ai-ultra" not in first_by_target and hasattr(manager, "get_connection"):
@@ -192,14 +194,16 @@ def sync_subscription_connections(
 
 def discover_google_ultra_models(state_dir: Path | None) -> list[dict[str, Any]]:
     from jaeger_models.ultra_interactions import PLAN_MODELS
-    from jaeger_models.ultra_oauth import balance, connected
+    from jaeger_models.ultra_oauth import balance, plan_status
 
-    if not connected(state_dir):
+    status = plan_status(state_dir)
+    if status == "signed_out":
         return []
     usage = balance(state_dir)
+    available = status not in {"chat_missing", "unverified_missing"}
     return [
         {"provider_usage": usage, "provider": "google-ai-ultra", "auth_method": "google_ai_plan", "id": mid, "label": spec["label"],
-         "supported_efforts": list(spec["thinking_levels"]), "available": True, "chat_capable": True}
+         "supported_efforts": list(spec["thinking_levels"]), "available": available, "chat_capable": True}
         for mid, spec in PLAN_MODELS.items()
     ]
 
@@ -213,7 +217,7 @@ def subscription_provider_rows(
     from jaeger_models import discover_cli_subscription_models
     from jaeger_models.google_ai_ultra import ULTRA_UNAVAILABLE
     from jaeger_models.intelligence_manager import evaluate_subscription_pools
-    from jaeger_models.ultra_oauth import registration
+    from jaeger_models.ultra_oauth import plan_status, registration
 
     root = getattr(rt, "state_dir", None)
     plan_ready = bool(registration(root))
@@ -301,5 +305,15 @@ def subscription_provider_rows(
             row["quota_reset_at"] = float(reset_ep)
         if adv.get("recommendation"):
             row["plan_advisory"] = str(adv["recommendation"])
+        if pid == "google-ai-ultra" and connected:
+            status = plan_status(root)
+            if status != "verified":
+                row["available"] = any(m.get("available") for m in models_for_pid)
+                row["detail"] = {
+                    "chat_missing": "Google sign-in succeeded, but Ultra chat returned 404. Confirm Jaeger’s access with Google, then select Check allowance.",
+                    "unverified_missing": "Google sign-in succeeded, but the Ultra allowance check returned 404. Chat is unverified. Confirm Jaeger’s access with Google, then select Check allowance.",
+                    "quota_missing": "Ultra chat worked. Google returned 404 for the allowance check.",
+                }.get(status, "Signed in. Ultra chat has not been verified yet.")
+                row["plan_advisory"] = row["detail"]
         rows.append(row)
     return rows

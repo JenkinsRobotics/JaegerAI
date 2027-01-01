@@ -19,7 +19,7 @@ _MESSAGES = {
 
     "model_unavailable": "The selected model is unavailable. Install it or choose an available model in Settings.",
     "gemini_service_disabled": "The Gemini API service is disabled in the Google Cloud project for this OAuth client. Ask the project owner to enable the service.",
-    "ultra_method_missing": "Google returned 404 for the Ultra subscription method. Check the endpoint and Jaeger’s eligibility for the Google AI plan.",
+    "ultra_method_missing": "Google sign-in succeeded, but Ultra chat returned 404. Confirm Jaeger’s access with Google, then use Check allowance in Settings → Providers.",
     "plan_denied": "Google denied this Ultra request. Check plan eligibility for both the connected account and the app.",
     "credentials": "The provider rejected access. Check your credentials and model permissions in Settings.",
     "rate_limit": "The provider rate limit was reached. Wait before retrying.",

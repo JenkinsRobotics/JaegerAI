@@ -19,7 +19,14 @@ from .http_transport import ModelCallCancelled
 from .intelligence_manager import IntelligenceUsageManager
 from .providers import PartialModelStreamError, _emit_delta, check_cancelled
 from .ultra_allowance import UltraAllowanceExhausted, handle_throttle
-from .ultra_oauth import USER_AGENT, access_token, balance, connected
+from .ultra_oauth import (
+    USER_AGENT,
+    access_token,
+    balance,
+    connected,
+    method_missing,
+    record_chat_access,
+)
 
 ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions:createPerUserQuota"
 PROVIDER = "google-ai-ultra"
@@ -62,7 +69,7 @@ def _access_error(response: httpx.Response) -> PlanAccessDenied:
     status = response.status_code
     if status == 404:
         error = _google_error(response)
-        if error.get("status") == "NOT_FOUND" and error.get("message") == "Method not found.":
+        if method_missing(error):
             return PlanAccessDenied(status, "ultra_method_missing")
         return PlanAccessDenied(status, "model_unavailable")
     if status == 403:
@@ -297,6 +304,11 @@ class UltraModel:
                 check_cancelled(cancel_event)
                 headers["Authorization"] = "Bearer " + renewed
                 result = self._send(body, headers, cancel_event)
+        except PlanAccessDenied as exc:
+            manager.settle(decision.reservation_id, cancelled=True)
+            if exc.reason == "ultra_method_missing":
+                record_chat_access(self.root, headers["Authorization"].removeprefix("Bearer "), verified=False)
+            raise
         except UltraAllowanceExhausted:
             manager.settle(decision.reservation_id, cancelled=True)
             # Mirror only the same grant. A provider-wide suspension would block
@@ -310,6 +322,7 @@ class UltraModel:
         except BaseException:
             manager.settle(decision.reservation_id, cancelled=True)
             raise
+        record_chat_access(self.root, headers["Authorization"].removeprefix("Bearer "), verified=True)
         counts = result["usage"]
         manager.settle(decision.reservation_id, tokens_in=counts["prompt_tokens"], tokens_out=counts["completion_tokens"])
         return result

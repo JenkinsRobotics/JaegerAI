@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 type Settings = { action(tab: string, command: string, data: Record<string, unknown>): Promise<Record<string, unknown>> }
 const messages: Record<string, string> = {
+  method_missing: 'Google returned 404 for Ultra. Check whether Google has enabled Jaeger AI for your plan.',
   unknown: 'Google did not return a new allowance. Any previous reading may be stale.',
   pending: 'Continue in Google to authorize Jaeger AI. Complete sign-in within 30 minutes.',
   checking: 'Checking your Google AI plan grant…',
@@ -29,7 +30,7 @@ export function UltraSignIn({ settings, connected, signedIn }: { settings?: Sett
       const result = await settings?.action('providers', command, { provider: 'google-ai-ultra' })
       if (current !== generation.current) return
       if (!result?.ok) throw new Error()
-      if (result.phase === 'connected' || result.phase === 'signed_out' || result.phase === 'updated') connected()
+      if (result.phase === 'connected' || result.phase === 'signed_out' || result.phase === 'updated' || result.phase === 'method_missing') connected()
       if (command === 'ultra_start') setUrl(String(result.sign_in_url || ''))
       setPhase(String(result.phase))
     } catch {

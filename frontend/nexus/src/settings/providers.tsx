@@ -191,6 +191,7 @@ export default function Page({gateway,open}:TabProps) {
                   {p.connected && (p.quotaPct === undefined ? ' Allowance unknown.' : ' Last check showed ' + p.quotaPct + '% remaining.')}
                   {p.connected && p.quotaResetAt ? ' Resets ' + new Date(p.quotaResetAt * 1000).toLocaleString() : ''}</p>
               : <p>Unavailable in Jaeger AI. Google limits plan sign-in to eligible apps.</p>}
+            {p.connected && p.advisory && <p role="status">{p.advisory} <a href="https://ai.dev/connect" target="_blank" rel="noopener noreferrer">Eligible apps ↗</a></p>}
             {p.planReady && !p.connected && <p>Google warns that connecting an unlisted app can permanently remove access to this feature. Check eligibility before connecting. Jaeger requests your Google profile and email to identify the account on this device. Google may use prompts, code, tool calls and replies to improve its products. Keep sensitive data out of personal plan requests. <a href="https://ai.dev/connect" target="_blank" rel="noopener noreferrer">Plan details ↗</a></p>}
             {providers.some(row => row.id === 'agy-gemini' && row.connected) &&
               <p>Gemini is available separately through your Antigravity connection.</p>}

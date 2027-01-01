@@ -14,6 +14,12 @@ If Google omits the reset or the 429 is ambiguous, Jaeger can check the allowanc
 
 Prompts, supplied code, tool inputs and results can go to Google. Review [Google’s data terms](https://ai.dev/connect#data-handling) before sending code. Keep sensitive material off the personal plan. The current adapter supports text, streamed output and function calls. It does not provide image input or automatic upgrades to metered service.
 
+## Diagnosing a successful sign-in followed by a 404
+
+A saved Google login proves account identity. Jaeger marks Ultra chat as verified only after a Gemini response completes. **Check allowance** runs a separate request with no prompt, model, tools or billing fallback. A Google `Method not found.` response on that check leaves the login intact and the balance unknown. A prior confirmed monthly limit still applies. A successful chat remains usable if only the allowance method fails.
+
+For an unverified connection with a missing allowance method, or a missing chat method, Jaeger marks the models unavailable in discovery. Confirm that Google enabled the specific Jaeger OAuth registration for the pilot. After Google confirms access, use **Check allowance** again. A fresh balance allows another manual chat test. Jaeger never replays an old prompt. Only the result category stays with the local grant. Provider error bodies and project identifiers are excluded.
+
 ## Account privacy and verification
 
 Jaeger requests `openid`, `email`, `profile` and `https://www.googleapis.com/auth/generative-language.peruserquota`. Google may use its full userinfo scope URLs in the grant. The Gateway checks the Google signature, issuer, audience, expiration and login nonce before accepting a subject. The account name and verified email are displayed in owner Settings only. The model catalog does not include them. Profile pictures and raw ID tokens are discarded.
@@ -23,6 +29,8 @@ All sign-in, token exchange, refresh and quota checks use Jaeger’s own profile
 ## Loopback registration
 
 Desktop registrations use a random loopback port and the path `/oauth2callback`. A Web registration uses exactly `http://127.0.0.1:8080` at authorization and exchange. The listener serves `/` only on IPv4 loopback and fails if that port is busy. Neither the callback nor the client is supplied by the browser. Successful and declined returns redirect to a clean result address. Callback access logging is disabled.
+
+An approved Desktop registration takes precedence over a leftover Web export unless the profile explicitly pins a Web test client. Remove the Web test pin when moving to an approved Desktop client and sign in with the new registration. Grants cannot be transferred between clients.
 
 An isolated integration profile can pin its own Web registration separately from the release allowlist. The private `secrets/ultra_web.json` must contain a single `web` object with client ID, secret and only the registered redirect. The Gateway process must match `JAEGER_ULTRA_WEB_CLIENT_SHA256` to the SHA-256 digest of that client ID. This is a local test setting, never proof of Google approval. Keep it out of release configuration. The owner-only `credentials/ultra_plan.json` is created after token and identity verification. The adapter never reads another service’s registration or login.
 
