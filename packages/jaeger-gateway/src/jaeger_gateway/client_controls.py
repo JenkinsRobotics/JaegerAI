@@ -14,7 +14,6 @@ from dataclasses import dataclass, replace
 from jaeger_contracts import ToolResult
 from jaeger_tools.arg_coercion import extract_tool_call
 
-
 _LOCAL_TOOLS = frozenset({
     "read_file", "write_file", "edit_file", "apply_patch", "glob", "search_files",
     "shell", "execute_code", "pty_start", "pty_read", "pty_send", "pty_stop", "tool_call", "tool_search", "tool_describe",
@@ -125,9 +124,19 @@ def offline_model(model) -> bool:
     """A user-selected name alone is not evidence of an on-device route."""
     from pathlib import Path
 
-    from jaeger_models import OllamaModel, OpenAICompatModel, ReplayModel, StickyFallbackModel, is_cloud_model_id
+    from jaeger_models import (
+        OllamaModel,
+        OpenAICompatModel,
+        ReplayModel,
+        StickyFallbackModel,
+        is_cloud_model_id,
+    )
     from jaeger_models.llama_server import WarmLlamaServerModel
-    from jaeger_models.local_engine import LlamaCppChatModel, MlxLocalModel, resolve_mlx_source
+    from jaeger_models.local_engine import (
+        LlamaCppChatModel,
+        MlxLocalModel,
+        resolve_mlx_source,
+    )
 
     if isinstance(model, StickyFallbackModel):
         legs = [model.primary, *getattr(model, "fallbacks", ())]
@@ -193,7 +202,16 @@ class ClientControls:
             if resolved_tier is None:
                 raise ValueError(f'Unknown capability_tier: {raw_tier!r}')
             norm_tier = resolved_tier
-        return cls(**{**value, "disabled_tools": tuple(disabled), "capability_tier": norm_tier})
+        return cls(
+            tools_enabled=value.get("tools_enabled", True),
+            helpers_enabled=value.get("helpers_enabled", True),
+            read_only_tools=value.get("read_only_tools", False),
+            disabled_tools=tuple(disabled),
+            max_iterations=value.get("max_iterations"),
+            max_tool_calls=value.get("max_tool_calls"),
+            system_prompt=prompt, model=model, capability_tier=norm_tier,
+            offline_only=value.get("offline_only", False),
+        )
 
     def budget(self, existing):
         return {**existing,
@@ -220,10 +238,10 @@ def restrictive_header_controls(raw: str | None) -> dict | None:
         return None
     try:
         value = json.loads(raw)
-    except ValueError as exc:
+        if not isinstance(value, dict):
+            raise TypeError("Expected object")
+    except (ValueError, TypeError) as exc:
         raise ValueError("X-Jaeger-Client-Controls must be a JSON object") from exc
-    if not isinstance(value, dict):
-        raise ValueError("X-Jaeger-Client-Controls must be a JSON object")
     extra = sorted(set(value) - HEADER_CONTROL_KEYS)
     if extra:
         raise ValueError("X-Jaeger-Client-Controls accepts only restricting keys; refused: " + ", ".join(extra))

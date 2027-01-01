@@ -277,13 +277,13 @@ def _audit_room(tmp_path, monkeypatch, responses):
     return rt, _create_room(store, groups)["session_id"], calls
 
 
-def _ask(rt, sid, prompt, rid, limit=1):
+def _ask(rt, sid, prompt, rid, limit=1, **controls):
     hub = SessionEventHub()
     gen = hub.open_generation(sid)
     rt.store.append_message(sid, "user", prompt, metadata={"request_id": rid})
     token = ACTIVE_RUN_CONTEXT.set({
         "owner_authenticated": True, "owner_local": True, "request_id": rid,
-        "client_controls": {"max_tool_calls": limit},
+        "client_controls": {"max_tool_calls": limit, **controls},
     })
     try:
         return execute_group_turn(rt, sid, prompt, gen, hub)
@@ -426,3 +426,80 @@ def test_primary_recall_requires_both_opt_ins_and_owner_context(tmp_path, monkey
             settings=GroupRoomSettings(individual_agent_memory=True, cross_room_memory=mode),
         )
         assert ("snapshot-marker" in prompt) == (allowed and mode == "on" and recall)
+
+
+def test_continue_across_store_reopen_only_rechecks_paused_speaker(tmp_path, monkeypatch):
+    rt, sid, calls = _audit_room(tmp_path, monkeypatch, [
+        _read(), {"content": "Still need final.txt."}, {"content": "My independent review is done."},
+        _read("final.txt", "new"), {"content": "Rejected by final gate."},
+    ])
+    (rt.workspace / "final.txt").write_text("reject")
+    initial = _ask(rt, sid, "@Ares and @Alpha independently audit notes.txt and final.txt", "one")
+    paused = initial["group_replies"][0]
+    rt.store = GatewayStore(rt.store.db_path)
+    result = _ask(rt, sid, "Continue", "two", 4)
+    assert result["ok"] and len(result["group_replies"]) == 1
+    reply = result["group_replies"][0]
+    assert reply["sender_id"] == paused["sender_id"]
+    assert reply["resumed_from"] == paused["checkpoint_id"]
+    assert [args["path"] for _, args in calls] == ["notes.txt", "final.txt"]
+
+
+def test_resume_never_replays_write_or_accepts_unverified_completion(tmp_path, monkeypatch):
+    write = {"id": "edit", "name": "write_file", "arguments": {"path": "notes.txt", "content": "oops"}}
+    rt, sid, calls = _audit_room(tmp_path, monkeypatch, [
+        _read(), {"content": "More work."}, {"content": "", "tool_calls": [write]}, {"content": "All done."},
+    ])
+    _ask(rt, sid, "@Ares review notes.txt", "start")
+    result = _ask(rt, sid, "Continue", "next", 5)
+    assert [name for name, _ in calls] == ["read_file"]
+    assert not result["ok"] and result["verdict"] == "incomplete"
+
+
+@pytest.mark.parametrize("guard", ["workspace", "unknown", "chat"])
+def test_recovery_rejects_changed_authority_and_unknown_outcome(tmp_path, monkeypatch, guard):
+    rt, sid, calls = _audit_room(tmp_path, monkeypatch, [_read(), {"content": "More work."}])
+    _ask(rt, sid, "@Ares review notes.txt", "start")
+    if guard == "workspace":
+        rt.store.update_session_preferences(sid, model="", workspace=str(tmp_path))
+    elif guard == "unknown":
+        rt.store.append_message(sid, "assistant", "Unknown", metadata={"request_id": "start", "verdict": "outcome_unknown"})
+    else:
+        rt.store.patch_session_metadata(sid, {"session_mode": "chat"})
+    result = _ask(rt, sid, "Continue", "next", 4)
+    assert not result["ok"] and result["verdict"] == "incomplete" and len(calls) == 1
+
+
+def test_restart_skips_finished_member_and_recovers_unstarted_one(tmp_path, monkeypatch):
+    rt, sid, calls = _audit_room(tmp_path, monkeypatch, [
+        {"content": "My part is complete."}, _read(), {"content": "Two passed."},
+    ])
+    from jaeger_gateway.runtime_modules import group_turn_runner as runner
+
+    persist = runner._persist_attributed_reply
+    interrupted = False
+
+    def stop_after_first(*args, **kwargs):
+        nonlocal interrupted
+        interrupted = True
+        return persist(*args, **kwargs)
+
+    with monkeypatch.context() as context:
+        context.setattr(runner, "_persist_attributed_reply", stop_after_first)
+        context.setattr(runner, "_is_aborted", lambda *_: interrupted)
+        _ask(rt, sid, "@Ares and @Alpha review notes.txt", "interrupted", read_only_tools=True)
+    rt.store = GatewayStore(rt.store.db_path)
+    first = rt.store.list_messages(sid)[-1]["metadata"]["sender_id"]
+    rt.store.append_message(sid, "assistant", "Interrupted", metadata={"request_id": "interrupted", "verdict": "interrupted"})
+    result = _ask(rt, sid, "Continue", "resume", 3)
+    assert result["ok"] and len(calls) == 1
+    assert len(result["group_replies"]) == 1 and result["group_replies"][0]["sender_id"] != first
+
+
+def test_continuation_keeps_original_tool_restrictions(tmp_path, monkeypatch):
+    rt, sid, calls = _audit_room(tmp_path, monkeypatch, [
+        _read(), {"content": "Need one more."}, _read(), {"content": "All done."},
+    ])
+    _ask(rt, sid, "@Ares review notes.txt", "start", disabled_tools=["read_file"])
+    result = _ask(rt, sid, "Continue", "next", 5)
+    assert not calls and not result["ok"]

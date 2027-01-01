@@ -55,6 +55,7 @@ from .group_parallel_modes import (
     sync_phone_bridge_group_message,
 )
 from .group_progress import member_receipt
+from .group_recovery import Review, prepare_review
 from .group_tool_executor import (
     build_group_turn_result,
     can_use_group_tools,
@@ -392,6 +393,7 @@ def _run_adaptive_discussion_loop(
     generation: int,
     hub: SessionEventHub,
     manager: ConversationManager,
+    review: Review,
     plan: TurnRoutingPlan,
     members: Sequence[GroupMemberProfile],
     settings: GroupRoomSettings,
@@ -438,6 +440,7 @@ def _run_adaptive_discussion_loop(
         if settings.owner_interruption and (steered := _drain_steered_owner_prompt(rt, session_id)):
             if parse_conversational_directive(steered, members).action == "stop":
                 break
+            review.checkpoints.clear()
             cur_prompt = cur_raw = steered
             refreshed = rt.store.list_messages(session_id, latest=True, limit=20) if hasattr(rt.store, "list_messages") else []
             plan = manager.plan_turn(steered, members, settings=settings, recent_messages=refreshed)
@@ -467,12 +470,14 @@ def _run_adaptive_discussion_loop(
         tools_allowed = use_tools and not re.search(
             r"\b(?:no tools|without (?:using )?(?:any )?tools|do not use (?:any )?tools)\b", cur_raw, re.IGNORECASE,
         )
+        task = review.assignment(member.member_id, cur_prompt)
         assignment = assignment_for(cur_prompt, member, plan, settings)
         tools_allowed = tools_allowed and settings.agent_config(member.member_id).tool_permission != "disabled"
         can_pass = not assignment.required and (member.member_id in plan.can_pass_ids) and not bool(triggered_by)
         member_hist = build_member_independent_history(
-            rt, session_id, member=member, settings=settings, owner_label=owner_label,
-            primary_name=primary_name, effective_prompt=cur_prompt, raw_prompt=cur_raw,
+            rt, session_id, member=member, owner_label=owner_label,
+            settings=replace(settings, shared_room_history=False) if review.checkpoints else settings,
+            primary_name=primary_name, effective_prompt=task, raw_prompt=cur_raw,
             current_request_id=request_id, current_round_replies=replies, blind_round=assignment.blind, reply_to=reply_to,
         )
         sys_prompt = build_independent_system_prompt(
@@ -486,7 +491,7 @@ def _run_adaptive_discussion_loop(
             res = invoke_group_member(
                 rt, session_id=session_id, generation=generation, hub=hub,
                 member=member, turn_model=turn_model, model_id=model_id,
-                sys_prompt=sys_prompt, turn_history=member_hist, user_request=cur_prompt,
+                sys_prompt=sys_prompt, turn_history=member_hist, user_request=task,
                 prior_actions=prior_actions if assignment.share_actions else [], prior_mutating_calls=prior_mutating_calls,
                 explicit_mention=explicit_mentions or bool(triggered_by), use_tools=tools_allowed,
                 client_controls=client_controls, offline=offline, stopped=stopped,
@@ -506,6 +511,7 @@ def _run_adaptive_discussion_loop(
         if stopped():
             break
         receipt, raw_reply = member_receipt(res or {}, raw_reply)
+        raw_reply = review.link(member.member_id, receipt, raw_reply, res or {})
         complete = receipt["verdict"] == "complete"
         outcome = parse_participation_decision(raw_reply, allow_silence=not assignment.required and settings.allow_silence and (can_pass or len(replies) > 0))
         if complete and outcome.decision == "pass":
@@ -712,6 +718,15 @@ def execute_group_turn(
     )
     if responder_selector is not None:
         plan = replace(plan, initial_speakers=list(responder_selector(active_prompt, list(members))))
+    use_tools = can_use_group_tools(rt, run_ctx, client_controls, locks=locks, session_id=session_id, offline=offline)
+    review = prepare_review(
+        rt, session_id, group_id, request_id, effective_prompt, plan, client_controls, offline,
+        workspace_path, settings, members, stored,
+        eligible=not images and responder_selector is None and use_tools,
+    )
+    if review.blocker:
+        return {"ok": False, "verdict": "incomplete", "content": review.blocker}
+    plan, effective_prompt, client_controls, offline = review.plan, review.prompt, review.controls, review.offline
     if plan.next_round_robin_cursor is not None:
         settings = save_group_room_settings(
             core_store, getattr(rt, "store", None), group_id=group_id, session_id=session_id,
@@ -725,7 +740,6 @@ def execute_group_turn(
             natural_silence=True, routing_diagnostics=plan.diagnostics if settings.routing_diagnostics else None,
         )
 
-    use_tools = can_use_group_tools(rt, run_ctx, client_controls, locks=locks, session_id=session_id, offline=offline)
     rt.governor.begin_owner_work(reason=f"group:{group_id or session_id}")
     try:
         def stopped() -> bool:
@@ -753,7 +767,7 @@ def execute_group_turn(
             )
         return _run_adaptive_discussion_loop(
             rt, core_store=core_store, group_id=group_id, session_id=session_id, request_id=request_id,
-            generation=generation, hub=hub, manager=manager, plan=plan, members=members, settings=settings,
+            generation=generation, hub=hub, manager=manager, review=review, plan=plan, members=members, settings=settings,
             group_name=group_name, group_description=group_description, owner_label=owner_label,
             primary_name=primary_name, effective_prompt=effective_prompt, raw_prompt=prompt,
             reply_to=reply_to, explicit_mentions=bool(user_mentions), use_tools=use_tools,

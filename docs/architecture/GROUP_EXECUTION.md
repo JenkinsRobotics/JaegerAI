@@ -21,3 +21,11 @@ The focused group suite passed 37 tests including an actual write followed by a 
 A request to divide a review assigns explicit file targets in speaker order when sharing is enabled. These are model instructions, never additional permissions. Named verification tasks stay separate. The ledger includes successful read basenames and counts without file contents. Independent reviews omit current-round peer replies and ledger entries. Neither case suppresses similar mandatory conclusions. Prior edits still constrain the next speaker.
 
 Primary memory uses the memory service only on eligible owner turns with explicit room sharing and recall enabled. Tests cover the opt-ins, privacy, file division, and suppression of peer context. The focused group suite passed 38 tests and all 13 execution tests passed after adding the memory regression.
+
+## 4. Owner-directed recovery
+
+An authenticated owner can say “Continue” immediately after an unfinished review. The session stores request references, room, workspace, speakers and restrictions. The Gateway looks up the original task within the last 100 visible records after the context reset. The transcript supplies durable speaker receipts. A fresh runtime can continue only unfinished members, link to prior checkpoints, and require new successful tool evidence before marking completion. A successful tool call alone does not prove a model's conclusion.
+
+The recovery path is read-only and preserves disabled tools and offline scope. It never inherits approvals. Unknown outcomes and interrupted write-capable runs require reconciliation. A read-only interruption can recheck work not yet committed to the transcript. This is explicit continuation, with no background polling or automatic restart of a stopped agent.
+
+Regression checks cover reopening SQLite, incomplete results, changed permissions, uncertain outcomes, and recovering the remaining reviewer. The group, loop, parity and hygiene sweep passed 594 tests. The follow-up group, memory, controls and hygiene suite passed 323 tests after cleaning up type and lint findings in touched files.

@@ -30,6 +30,8 @@ def assignment_for(
     divide = bool(_DIVIDE.search(prompt))
     blind = not divide and bool(_BLIND.search(prompt))
     share = settings.shared_room_history and settings.shared_project_knowledge and not blind
+    if plan.speaker_selection == "checkpoint":
+        return Assignment(base, True, False, True)
     if blind:
         return Assignment(f"{base} Form your own conclusion using your own evidence.", True, False, True)
     if not divide or len(speakers) < 2 or member not in speakers:
