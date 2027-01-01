@@ -512,10 +512,20 @@ def _cmd_soak(rest: list[str]) -> int:
     turns = gates.get("turn_success_99pct") or {}
     jobs = gates.get("job_completion_95pct") or {}
     stuck = gates.get("zero_stuck_tasks") or {}
-    print(f"  RAM      : {'PASS' if ram.get('ok') else 'FAIL'}  current={ram.get('current_gb', 0)} GB  peak={ram.get('peak_gb', 0)} GB  (budget <= {ram.get('budget_gb', 32)} GB)")
-    print(f"  Turns    : {'PASS' if turns.get('ok') else 'FAIL'}  {turns.get('rate_pct', 100)}% ({turns.get('calls_24h', 0)} calls / {turns.get('errors_24h', 0)} err in 24h)  p50={rep.get('p50_latency_ms', 0)}ms  p95={rep.get('p95_latency_ms', 0)}ms")
-    print(f"  Jobs     : {'PASS' if jobs.get('ok') else 'FAIL'}  {jobs.get('rate_pct', 100)}% ({jobs.get('done_24h', 0)} done / {jobs.get('failed_24h', 0)} failed in 24h)")
+
+    def rate(gate):
+        pct = gate.get("rate_pct")
+        if pct is None:
+            return "PENDING, no observations"
+        return f"{'PASS' if gate.get('ok') else 'FAIL'}  {pct}%"
+
+    ram_status = "PENDING" if "ram_within_32gb" in rep.get("pending_gates", []) else "PASS" if ram.get("ok") else "FAIL"
+    print(f"  RAM      : {ram_status}  current={ram.get('current_gb', 0)} GB  peak={ram.get('peak_gb', 0)} GB  (budget <= {ram.get('budget_gb', 32)} GB)")
+    print(f"  Turns    : {rate(turns)} ({turns.get('calls_24h', 0)} calls / {turns.get('errors_24h', 0)} err in 24h)  p50={rep.get('p50_latency_ms', 0)}ms  p95={rep.get('p95_latency_ms', 0)}ms")
+    print(f"  Jobs     : {rate(jobs)} ({jobs.get('done_24h', 0)} done / {jobs.get('failed_24h', 0)} failed in 24h)")
     print(f"  Stuck    : {'PASS' if stuck.get('ok') else 'FAIL'}  current={stuck.get('current_stuck', 0)}  peak={stuck.get('peak_stuck', 0)}")
+    if rep.get("pending_gates"):
+        print(f"  Pending observations for {', '.join(rep['pending_gates'])}")
     if rep.get("failing_gates"):
         print(f"  Attention: {', '.join(rep['failing_gates'])}")
     return 0
