@@ -69,8 +69,8 @@ struct ToggleJaegerEStopIntent: AppIntent {
 }
 
 struct ApproveJaegerActionIntent: AppIntent {
-    static var title: LocalizedStringResource = "Approve Pending Jaeger Action"
-    static var description = IntentDescription("Approve the current pending Jaeger tool request.")
+    static var title: LocalizedStringResource = "Review Pending Jaeger Action"
+    static var description = IntentDescription("Open Jaeger to review a pending tool request.")
     static var openAppWhenRun: Bool = true
 
     @MainActor

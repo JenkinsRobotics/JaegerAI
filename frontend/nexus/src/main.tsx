@@ -210,7 +210,7 @@ function App() {
     };
     window.addEventListener('message', onMessage);
     const disposeIOSBridge = installIOSBridgeListeners({
-      onIntent: ({ action, prompt, sessionId, requestId }) => {
+      onIntent: ({ action, prompt, sessionId }) => {
         if (action === 'search') {
           setSearchOpen(true);
         } else if (action === 'work') {
@@ -226,11 +226,11 @@ function App() {
         } else if (action === 'estop') {
           triggerIOSHaptic('warning');
           void gateway.setEstop?.(true, 'iOS Action / Siri E-Stop').catch(() => undefined);
-        } else if (action === 'approve') {
+        } else if (action === 'review' || action === 'approve') {
+          // Native entry points can navigate. Only the in-chat review can grant approval.
+          const sid = action === 'review' ? prompt : sessionId;
+          if (sid && /^[A-Za-z0-9_-]{1,128}$/.test(sid)) setChatRequest({ sid });
           runtime.navigate('chat');
-          if (sessionId && requestId) {
-            window.dispatchEvent(new CustomEvent('jaeger:ios-approve-pending', { detail: { sessionId, requestId } }));
-          }
         } else if (action === 'ask' || action === 'routine') {
           runtime.navigate('chat');
           if (prompt) {

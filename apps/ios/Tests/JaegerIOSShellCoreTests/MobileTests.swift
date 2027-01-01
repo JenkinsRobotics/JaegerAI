@@ -23,3 +23,14 @@ extension MobileTests {
         XCTAssertEqual(KeyboardBounds.overlap(cover, CGRect(x: 0, y: 400, width: 293, height: 27)), 0)
     }
 }
+
+extension MobileTests {
+    func testOneSessionEndingDoesNotClearOtherApproval() {
+        var ledger = ActivityLedger()
+        _ = ledger.record("a", action: "start", approval: true)
+        XCTAssertEqual(ledger.record("b", action: "start", approval: true).pendingApprovals, 2)
+        XCTAssertEqual(ledger.record("a", action: "update", approval: false).activeAgents, 2)
+        XCTAssertEqual(ledger.record("a", action: "stop", approval: false).pendingApprovals, 1)
+        XCTAssertEqual(ledger.record("b", action: "end", approval: false).activeAgents, 0)
+    }
+}

@@ -8,6 +8,23 @@ enum JaegerNotifications {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
+    static func clear(_ session: String) {
+        let key = ["jaeger-review-" + session]
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: key)
+        center.removeDeliveredNotifications(withIdentifiers: key)
+    }
+
+    static func review(_ session: String) {
+        let content = UNMutableNotificationContent()
+        content.title = "Jaeger needs approval"
+        content.body = "Open the conversation to review the request."
+        content.userInfo = ["review": session]
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(
+            identifier: "jaeger-review-" + session, content: content, trigger: nil))
+    }
+
     static func post(title: String, body: String) {
         let content = UNMutableNotificationContent()
         content.title = title.isEmpty ? "Jaeger" : title

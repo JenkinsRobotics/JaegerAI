@@ -1,3 +1,4 @@
+import UIKit
 import Foundation
 import JaegerIOSShellCore
 #if canImport(ActivityKit)
@@ -11,6 +12,7 @@ import WidgetKit
 /// and keeps Home Screen widgets synced via `JaegerSharedStore`.
 @MainActor
 final class JaegerLiveActivityManager {
+    private var ledger = ActivityLedger()
     private var activities: [String: Activity<JaegerActivityAttributes>] = [:]
 
     func handle(
@@ -22,16 +24,12 @@ final class JaegerLiveActivityManager {
         needsApproval: Bool
     ) {
         let normalized = action.lowercased()
-        let status = normalized == "end" ? "done" : (needsApproval ? "waiting_approval" : "running")
-
-        // Keep Home Screen & Lock Screen widgets synced even if Live Activities are disabled.
-        var snap = JaegerSharedStore.loadSnapshot()
-        snap.gatewayOnline = true
-        snap.activeAgents = normalized == "end" ? max(0, activities.count - 1) : max(1, activities.count)
-        snap.pendingApprovals = needsApproval ? 1 : 0
-        snap.currentTask = normalized == "end" ? "Ready" : step
-        snap.updatedAt = Date()
+        let finished = normalized == "end" || normalized == "stop"
+        let status = finished ? "done" : (needsApproval ? "waiting_approval" : "running")
+        let snap = ledger.record(sessionId, action: normalized, approval: needsApproval)
         JaegerSharedStore.saveSnapshot(snap)
+        if finished || !needsApproval { JaegerNotifications.clear(sessionId) }
+        else if UIApplication.shared.applicationState != .active { JaegerNotifications.review(sessionId) }
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadAllTimelines()
         #endif
@@ -39,7 +37,7 @@ final class JaegerLiveActivityManager {
         #if canImport(ActivityKit)
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let state = JaegerActivityAttributes.ContentState(
-            step: step,
+            step: finished ? "Finished" : needsApproval ? "Review in Jaeger" : "Working…",
             progress: progress,
             needsApproval: needsApproval,
             status: status
@@ -55,7 +53,7 @@ final class JaegerLiveActivityManager {
             if let existing = activities[sessionId] {
                 Task { await existing.update(content) }
             } else {
-                let attrs = JaegerActivityAttributes(sessionId: sessionId, agentName: "Jaeger", taskTitle: title)
+                let attrs = JaegerActivityAttributes(sessionId: sessionId, agentName: "Jaeger", taskTitle: "Agent activity")
                 if let created = try? Activity.request(attributes: attrs, content: content, pushType: nil) {
                     activities[sessionId] = created
                 }

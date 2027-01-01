@@ -19,6 +19,14 @@ public struct JaegerActivityAttributes: ActivityAttributes, Sendable {
         }
     }
 
+    public static func reviewURL(_ session: String) -> URL? {
+        var link = URLComponents()
+        link.scheme = "jaeger"
+        link.host = "review"
+        link.queryItems = [URLQueryItem(name: "session", value: session)]
+        return link.url
+    }
+
     public var sessionId: String
     public var agentName: String
     public var taskTitle: String

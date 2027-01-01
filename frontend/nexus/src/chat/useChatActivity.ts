@@ -1,9 +1,8 @@
 import { useEffect, useRef } from 'react';
 import type { ChatController } from './controller.ts';
 import type { ChatState } from './state.ts';
-import { notifyIOS, syncIOSHandoff, syncIOSLiveActivity } from '../shell/iosBridge.ts';
+import { syncIOSHandoff, syncIOSLiveActivity } from '../shell/iosBridge.ts';
 import type { LivePlanSummary } from './live-plan.ts';
-import { matchesApproval } from './paneActions.ts';
 
 export function useChatActivity(controller: ChatController, state: ChatState, activeSessionTitle: string,
   livePlan: LivePlanSummary | null, isSplitChild: boolean) {
@@ -14,9 +13,13 @@ export function useChatActivity(controller: ChatController, state: ChatState, ac
   }, [state.sessionId, activeSessionTitle, isSplitChild]);
 
   // Sync running agent progress & approval requests to iOS Dynamic Island / Lock Screen Live Activity & Widgets
-  const liveActivityActiveRef = useRef(false);
+  const liveActivityActiveRef = useRef<string | null>(null);
   useEffect(() => {
     const sid = state.sessionId || 'default';
+    if (liveActivityActiveRef.current && liveActivityActiveRef.current !== sid) {
+      syncIOSLiveActivity({action: 'end', sessionId: liveActivityActiveRef.current, title: '', step: 'Closed'});
+      liveActivityActiveRef.current = null;
+    }
     const needsApproval = Boolean(state.openRequest);
     const isRunning = Boolean(state.pending) || Boolean(livePlan && livePlan.steps.some((s) => s.state === 'active'));
     if (needsApproval || isRunning) {
@@ -35,12 +38,9 @@ export function useChatActivity(controller: ChatController, state: ChatState, ac
         progress,
         needsApproval,
       });
-      liveActivityActiveRef.current = true;
-      if (needsApproval && typeof document !== 'undefined' && document.hidden) {
-        notifyIOS('Jaeger Needs Approval', stepLabel);
-      }
+      liveActivityActiveRef.current = sid;
     } else if (liveActivityActiveRef.current) {
-      liveActivityActiveRef.current = false;
+      liveActivityActiveRef.current = null;
       syncIOSLiveActivity({
         action: 'end',
         sessionId: sid,
@@ -52,24 +52,20 @@ export function useChatActivity(controller: ChatController, state: ChatState, ac
     }
   }, [state.sessionId, state.openRequest, state.pending, livePlan, activeSessionTitle]);
 
-  // Handle Dynamic Island / Lock Screen / Siri "Approve" intent & cellular/Wi-Fi network recovery
+  useEffect(() => () => {
+    const sid = liveActivityActiveRef.current;
+    if (sid) syncIOSLiveActivity({action: 'end', sessionId: sid, title: '', step: 'Closed'});
+    liveActivityActiveRef.current = null;
+  }, []);
+
   useEffect(() => {
-    const onApprovePending = (event: Event) => {
-      const detail = (event as CustomEvent).detail;
-      const current = controller.getState();
-      if (current.openRequest && matchesApproval(current, detail)) {
-        void controller.respond(current.openRequest.requestId, 'approve');
-      }
-    };
     const onNetworkOnline = () => {
       if (state.connection !== 'open') {
         void controller.reconnect();
       }
     };
-    window.addEventListener('jaeger:ios-approve-pending', onApprovePending);
     window.addEventListener('jaeger:ios-network-online', onNetworkOnline);
     return () => {
-      window.removeEventListener('jaeger:ios-approve-pending', onApprovePending);
       window.removeEventListener('jaeger:ios-network-online', onNetworkOnline);
     };
   }, [controller, state.openRequest, state.connection]);

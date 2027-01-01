@@ -178,13 +178,13 @@ struct JaegerLiveActivityWidget: Widget {
                 }
                 if context.state.needsApproval {
                     HStack(spacing: 8) {
-                        Link("Approve", destination: URL(string: "jaeger://approve")!)
+                        Link("Review", destination: JaegerActivityAttributes.reviewURL(context.attributes.sessionId) ?? URL(string: "jaeger://ask")!)
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 5)
                             .background(Color.blue, in: Capsule())
                             .foregroundStyle(.white)
-                        Link("Stop", destination: URL(string: "jaeger://estop")!)
+                        Link("E-Stop all", destination: URL(string: "jaeger://estop")!)
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 12)
                             .padding(.vertical, 5)
@@ -213,10 +213,10 @@ struct JaegerLiveActivityWidget: Widget {
                             .lineLimit(2)
                         if context.state.needsApproval {
                             HStack(spacing: 8) {
-                                Link("Approve", destination: URL(string: "jaeger://approve")!)
+                                Link("Review", destination: JaegerActivityAttributes.reviewURL(context.attributes.sessionId) ?? URL(string: "jaeger://ask")!)
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(.blue)
-                                Link("Stop", destination: URL(string: "jaeger://estop")!)
+                                Link("E-Stop all", destination: URL(string: "jaeger://estop")!)
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(.red)
                             }

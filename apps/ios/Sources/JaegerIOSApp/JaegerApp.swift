@@ -1,8 +1,22 @@
+import UserNotifications
 import UIKit
 import JaegerIOSShellCore
 
 @main
-final class JaegerAppDelegate: UIResponder, UIApplicationDelegate {
+final class JaegerAppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completion: @escaping () -> Void) {
+        defer { completion() }
+        if let sid = response.notification.request.content.userInfo["review"] as? String,
+           let link = JaegerActivityAttributes.reviewURL(sid) { UIApplication.shared.open(link) }
+    }
+
     func application(_ application: UIApplication,
                      configurationForConnecting connectingSceneSession: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {

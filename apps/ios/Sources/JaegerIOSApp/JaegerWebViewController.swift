@@ -209,9 +209,22 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
                 })
                 present(prompt, animated: true)
             }
+        case "review":
+            if let sid = query.first(where: { $0.name == "session" })?.value,
+               sid.range(of: "^[A-Za-z0-9_-]{1,128}$", options: .regularExpression) != nil {
+                bridge.sendIntentAction(action: "review", prompt: sid)
+            }
+        case "estop":
+            guard presentedViewController == nil else { return }
+            let alert = UIAlertController(title: "Emergency stop all agents and hardware?", message: nil, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            alert.addAction(UIAlertAction(title: "Stop all", style: .destructive) { [weak self] _ in
+                self?.bridge.sendIntentAction(action: "estop", prompt: nil)
+            })
+            present(alert, animated: true)
         case "share":
             deliverPendingSharedCapture()
-        case "voice", "new", "work", "approve", "estop", "ask":
+        case "voice", "new", "work", "approve", "ask":
             bridge.sendIntentAction(action: host, prompt: prompt)
         default:
             break
