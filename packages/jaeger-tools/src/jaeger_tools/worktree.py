@@ -277,6 +277,26 @@ class WorktreeManager:
                 )
         return result
 
+    def worker_diff(self, path: Path, command: str) -> str | None:
+        """Broker a literal unstaged diff for a managed checkout, never a shell command.
+
+        A linked checkout stores its index outside the worker sandbox. Exposing
+        the common Git directory would also expose unrelated history and refs.
+        """
+        if path.parent.parent != self._base_dir or not (path / ".git").is_file():
+            return None
+        match = re.fullmatch(
+            r"git diff(?: --no-ext-diff)?(?: --no-textconv)?(?: -- ([A-Za-z0-9_./-]+(?: [A-Za-z0-9_./-]+)*))?",
+            command,
+        )
+        if not match:
+            return None
+        names = (match[1] or "").split()
+        if any(Path(name).is_absolute() or ".." in Path(name).parts for name in names):
+            raise ValueError("Expected paths inside the worker checkout.")
+        _, wt, _ = self._owned(path, None)
+        return _git(["--literal-pathspecs", *_DIFF, "--", *names], cwd=wt)
+
     def diff(
         self,
         worktree_path: Path,

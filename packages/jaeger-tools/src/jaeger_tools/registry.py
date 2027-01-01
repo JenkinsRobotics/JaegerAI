@@ -41,6 +41,7 @@ from jaeger_contracts import (
 from .arg_coercion import coerce_args
 from .process_evidence import process_receipt
 from .process_feedback import failed_process
+from .worktree import WorktreeManager
 
 import logging
 logger = logging.getLogger(__name__)
@@ -626,6 +627,14 @@ class ToolRegistry:
                 if not cand.is_dir():
                     return ToolResult("shell", False, error="Working directory is missing or inaccessible. Command did not run.")
                 run_cwd = cand
+            if worker and run_cwd == self._workspace and cmd.startswith("git diff"):
+                try:
+                    diff = WorktreeManager().worker_diff(run_cwd, cmd)
+                except (OSError, ValueError, RuntimeError):
+                    return ToolResult("shell", False, error="Cannot verify the managed checkout for diff review.")
+                if diff is not None:
+                    return ToolResult("shell", True, output=diff.strip(),
+                                      metadata={"returncode": 0, "backend": "managed_worktree_diff"})
             if sys.platform == "win32":
                 ps = shutil.which("pwsh") or shutil.which("powershell")
                 argv: list[str] = [ps, "-NoProfile", "-Command", cmd] if ps else ["cmd", "/c", cmd]
