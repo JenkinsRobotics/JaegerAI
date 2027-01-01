@@ -1,21 +1,10 @@
 // Sections are places to browse. Only identified records can become tabs.
-export const workSections = {
-  artifacts: 'Overview',
-  library: 'Library',
-  plans: 'Plans',
-  board: 'Board',
-  live: 'Live runs',
-  jobs: 'Jobs & review',
-  autonomy: 'Autonomy & grants',
-  routines: 'Routines',
-  inbox: 'Inbox',
-  activity: 'Activity',
-} as const;
-
-export type WorkSection = keyof typeof workSections;
+import type { WorkSection } from '../registry/sections.ts';
+export type { WorkSection } from '../registry/sections.ts';
+export { workSectionFromHash } from '../registry/sections.ts';
 
 const owner = {
-  asset: 'library', page: 'library', task: 'board', project: 'plans',
+  asset: 'library', page: 'library', task: 'board', project: 'projects',
   plan: 'live', routine: 'routines',
 } as const satisfies Record<string, WorkSection>;
 
@@ -30,12 +19,7 @@ export type Workspace = {
   active: string | null;
 };
 
-export const emptyWorkspace: Workspace = { section: 'artifacts', items: [], active: null };
-
-export function workSectionFromHash(hash: string): WorkSection | undefined {
-  const id = hash.match(/^#\/work\/([^/]+)$/)?.[1];
-  return id && Object.hasOwn(workSections, id) ? id as WorkSection : undefined;
-}
+export const emptyWorkspace: Workspace = { section: 'board', items: [], active: null };
 
 export function assetKey(item: { id: string; sessionId: string }) {
   return JSON.stringify(['asset', item.sessionId, item.id]);

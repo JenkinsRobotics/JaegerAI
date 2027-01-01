@@ -1,4 +1,4 @@
-/* Only the Artifacts destination owns this frame. Office also uses jg-work-shell. */
+/* Shared destination frame. Office also uses jg-work-shell. */
 .jg-artifacts {
   flex: 1 1 0;
   container: artifacts / inline-size;
@@ -20,11 +20,13 @@
 
 .jg-work-space { flex: 1 1 0; }
 .jg-work-space[hidden] { display: none; }
-.nx-edge-sheet .nx-rail:has(.jg-work-sections) .nx-rail-head {
+.nx-chat .nx-rail:has(nav.jg-work-sections) > .nx-rail-new { width: auto; margin: 0 12px 4px; }
+.nx-edge-sheet .nx-rail:has(nav.jg-work-sections) .nx-rail-head {
+  padding-inline-end: 52px;
   display: flex;
   padding-top: calc(12px + var(--safe-top, 0px));
 }
-.nx-edge-sheet:has(.jg-work-sections) .nx-edge-close { width: 44px; height: 44px; }
+.nx-edge-sheet:has(nav.jg-work-sections) .nx-edge-close { width: 44px; height: 44px; }
 .nx-chat .jg-work-sections {
   display: flex;
   flex-direction: column;
@@ -129,7 +131,7 @@
   .jg-artifacts :is(.work-feed-filter, .portal-page-sticky-bar select) { flex: 1; min-width: 0; }
 }
 .jg-work-body[hidden] { display: none; }
-.jg-work-body[data-work-view="project"] .jg-plans-wrap { grid-template-columns: minmax(0, 1fr); }
+.jg-work-body:is([data-work-view="project"],[data-work-view="projects"]) .jg-plans-wrap { grid-template-columns: minmax(0, 1fr); }
 .jg-work-filter {
   min-height: var(--page-control);
   max-width: 100%;
@@ -189,3 +191,10 @@
     touch-action: manipulation;
   }
 }
+
+.jg-library-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px var(--page-gutter); }
+.jg-extension-manager { padding: 16px var(--page-gutter); }
+.nx-chat .jg-work-sections button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nx-chat .jg-work-sections button svg { flex: none; }
+.nx-chat .nx-rail-list .jg-work-sections { flex: none; overflow: visible; gap: 4px; padding: 12px 0; }
+.nx-chat .jg-work-sections p { margin: 4px 10px; font-size: .82rem; overflow-wrap: anywhere; color: var(--ink-secondary); }

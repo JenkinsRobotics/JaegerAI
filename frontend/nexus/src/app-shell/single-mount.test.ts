@@ -6,10 +6,10 @@ import path from 'node:path';
 const ROOT = path.resolve(import.meta.dirname, '../..');
 
 test('AppShell removes JS 680px mobile branch and defines locked 5-slot compact tab bar', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src/app-shell/AppShell.tsx'), 'utf8');
+  const src = fs.readFileSync(path.join(ROOT, 'src/shell/AppShell.tsx'), 'utf8');
   assert.equal(src.includes('max-width: 680px'), false, 'AppShell must not branch layout on JS matchMedia 680px');
-  assert.equal(src.includes('COMPACT_TABS'), true);
-  for (const file of ['app-shell/AppShell.tsx', 'settings/general.tsx']) {
+  assert.equal(src.includes('phoneTabs.map'), true);
+  for (const file of ['shell/AppShell.tsx', 'settings/general.tsx']) {
     const srcFile = fs.readFileSync(path.join(ROOT, 'src/' + file), 'utf8');
     assert.match(srcFile, /usePhoneTabs\(\)/);
     assert.doesNotMatch(srcFile, /COMPACT_TABS\s*=\s*\[/);

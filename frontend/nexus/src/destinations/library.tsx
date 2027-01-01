@@ -27,7 +27,8 @@ import { createContext, memo, useCallback, useContext, useDeferredValue, useEffe
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, FileText, History, Image, Loader, MessageSquare, Pencil, Pin, Plus, RefreshCw, Search, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { parseMarkdown, type MdInline } from '../chat/markdown'
 import type { LivePage, LivePageFormat, LivePageInput, LivePageRevision } from '../gateway'
-import { assetKey, type WorkItem } from '../work/workNavigation.ts'
+import { stars, type LibraryFolders } from '../work/libraryFolders.ts'
+import { assetKey, workKey, type WorkItem } from '../work/workNavigation.ts'
 import type { PageProps } from './shared'
 
 // destinations.read('library') => {items: ArtifactRecord[]} newest first, authorized
@@ -1473,8 +1474,11 @@ function LivePageDetailView({ page, gateway, onBack, onUpdated, onDeleted }: Liv
   )
 }
 
-export default function Page({gateway,go,back,workItem,onOpenWork,onReturn,onRemove,active=true}: Omit<PageProps, 'back'> & {
+export default function Page({gateway,go,back,section,folders,intent,workItem,onOpenWork,onReturn,onRemove,active=true}: Omit<PageProps, 'back'> & {
   back?: () => void
+  section?: string
+  folders?: LibraryFolders
+  intent?: { id: string; serial: number }
   workItem?: WorkItem
   onOpenWork?: (item: WorkItem) => void
   onReturn?: () => void
@@ -1487,7 +1491,7 @@ export default function Page({gateway,go,back,workItem,onOpenWork,onReturn,onRem
   const livePages = useLivePages(gateway, workItem?.kind !== 'asset')
   const learning = useLearningKnowledge(gateway, !workItem)
   const [notice,setNotice] = useState('')
-  const [tab,setTab] = useState<LibraryTab>(workItem?.kind === 'page' ? 'pages' : 'all')
+  const [tab,setTab] = useState<LibraryTab>(workItem?.kind === 'page' || section === 'versions' ? 'pages' : 'all')
   const [queries, setQueries] = useState<Record<LibraryTab, string>>({ all: '', image: '', file: '', link: '', pages: '', learning: '' })
   const [pages, setPages] = useState<Record<ArtifactFilter, number>>({ all: 1, image: 1, file: 1, link: 1 })
   const [localPreview, setPreview] = useState<null | string>(null)
@@ -1509,7 +1513,12 @@ export default function Page({gateway,go,back,workItem,onOpenWork,onReturn,onRem
   const enlargeRef = useRef<HTMLButtonElement>(null)
   // What opened the preview: its focus returns there when the preview closes.
   const openerRef = useRef<HTMLElement | null>(null)
-  const { items } = index
+  const folder = !workItem && folders?.folders.find(f => f.name === (section === 'starred' ? stars : section === 'all' ? intent?.id : ''))
+  const items = useMemo(() => {
+    if (folder) return index.items.filter(item => folder.keys.includes(assetKey(item)))
+    if (!workItem && section === 'library') return index.items.slice(0, 30)
+    return index.items
+  }, [index.items, folder, section, workItem])
 
   useRefreshHotkey(() => {
     if (tab === 'pages') void livePages.refresh()
@@ -1531,15 +1540,16 @@ export default function Page({gateway,go,back,workItem,onOpenWork,onReturn,onRem
   }, [items, query, artifactTab])
 
   const filteredLivePages = useMemo(() => {
-    if (!query) return livePages.items
-    return livePages.items.filter(p =>
+    const pages = folder ? livePages.items.filter(p => folder.keys.includes(workKey({ kind: 'page', id: p.slug, label: p.title }))) : livePages.items
+    if (!query) return pages
+    return pages.filter(p =>
       p.title.toLowerCase().includes(query) ||
       p.slug.toLowerCase().includes(query) ||
       p.summary.toLowerCase().includes(query) ||
       p.botId.toLowerCase().includes(query) ||
       p.content.toLowerCase().includes(query)
     )
-  }, [livePages.items, query])
+  }, [livePages.items, query, folder])
 
   const activeLivePage = useMemo(
     () => (activePageSlug ? livePages.items.find(p => p.slug === activePageSlug) ?? null : null),
@@ -1725,6 +1735,21 @@ export default function Page({gateway,go,back,workItem,onOpenWork,onReturn,onRem
     <section aria-label="Library" className="nd-library library-page">
       {notice && <div className="lib-alert" role="alert">{notice}<Button variant="ghost" aria-label="Dismiss" onClick={()=>setNotice('')}><X/></Button></div>}
       <div className="library-stage page-stage" ref={setScrollNode}>
+        {folders?.temporary && <p role="status">Collections and searches are available only for this visit.</p>}
+        {folder && <h2>{folder.name}</h2>}
+        {workItem && folders && <div className="jg-library-actions">
+          {folders.folders.map(f => <Button key={f.name} size="sm" variant="secondary"
+            aria-pressed={f.keys.includes(workKey(workItem))} onClick={() => folders.toggle(f.name, workKey(workItem))}>
+            {f.keys.includes(workKey(workItem)) ? '✓ ' : '+ '}{f.name}
+          </Button>)}
+        </div>}
+        {!workItem && section === 'saved' && folders && <div className="jg-library-actions">
+          <Button size="sm" disabled={!query} onClick={() => folders.search(query)}>
+            {folders.searches.includes(query) ? 'Remove search' : 'Save search'}
+          </Button>
+          {folders.searches.map(q => <Button key={q} size="sm" variant="secondary" onClick={() => setQueries(old => ({ ...old, [tab]: q }))}>{q}</Button>)}
+        </div>}
+        {!workItem && section === 'versions' && <p>Open a page and select its version number to see earlier revisions.</p>}
         {workItem && !target && !activeLivePage ? (
           isRefreshing ? <p role="status">Loading item…</p> :
             <EmptyState title="Item unavailable" description="Refresh or return to the library." action={refresh} />
@@ -1778,7 +1803,7 @@ export default function Page({gateway,go,back,workItem,onOpenWork,onReturn,onRem
             </header>}
             <div className="portal-page-sticky-bar">
               {search}
-              <select aria-label="Library type" value={tab} onChange={event => selectTab(event.target.value as LibraryTab)}>
+              <select autoFocus={section === 'types'} aria-label="Library type" value={tab} onChange={event => selectTab(event.target.value as LibraryTab)}>
                 {tabItems.map(({id,label,meta}) => (
                   <option key={id} value={id}>{label}{meta !== null ? ' (' + meta + ')' : ''}</option>
                 ))}

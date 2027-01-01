@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { sections, defaults, type RailPage, type WorkSection } from '../registry/sections.ts';
 import { browse, closeWork, emptyWorkspace, openWork, workKey, workSectionFromHash } from './workNavigation.ts';
 
 const task = { kind: 'task', id: 'same', label: 'Review results' } as const;
@@ -35,4 +36,22 @@ test('closing an inactive tab preserves focus, last close returns to the owning 
   assert.deepEqual(closeWork(one, workKey(task)), browse(emptyWorkspace, 'board'));
   const browsing = browse(both, 'activity');
   assert.equal(closeWork(browsing, workKey(task)).section, 'activity');
+});
+
+test('every destination starts with a Simple section and all valid bookmarks resolve to their owner', () => {
+  for (const page of Object.keys(defaults) as RailPage[]) {
+    const initial = defaults[page];
+    assert.equal(sections[initial].page, page);
+    assert.equal(sections[initial].advanced, false);
+    assert.equal(workSectionFromHash('#/' + page), initial);
+  }
+  for (const id of Object.keys(sections) as WorkSection[]) {
+    assert.equal(workSectionFromHash('#/' + sections[id].page + '/' + id), id);
+  }
+  assert.equal(workSectionFromHash('#/agents/board'), undefined);
+  assert.equal(workSectionFromHash('#/market'), 'browse');
+  assert.equal(workSectionFromHash('#/artifacts'), 'library');
+  assert.equal(workSectionFromHash('#/work/library'), 'library');
+  assert.equal(workSectionFromHash('#/work/routines'), 'routines');
+  assert.equal(workSectionFromHash('#/work/__proto__'), undefined);
 });

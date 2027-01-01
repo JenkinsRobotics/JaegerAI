@@ -17,6 +17,7 @@ import type { Gateway } from '../gateway/index.ts';
 import { ChatController } from './controller.ts';
 import { installShortcuts, matchShortcut } from './shortcuts.ts';
 import { Composer, currentModel } from './Composer.tsx';
+import { ConversationDetails } from './ConversationDetails.tsx';
 import { ConversationRail } from './ConversationRail.tsx';
 import { WorkspaceWorktreeBar } from './WorkspaceWorktreeBar.tsx';
 import { useLiveWorkFeed } from '../work/useLiveWorkFeed.ts';
@@ -54,7 +55,8 @@ import {
 import type { OnboardingStatus, SessionDiffInfo } from '../gateway/index.ts';
 import type { ChatState } from './state.ts';
 import './chat.css';
-import './conversation.css';
+// Load the optional transcript styling when supplied by the host checkout.
+import.meta.glob('./conversation.css', { eager: true });
 
 export type ChatModuleProps = {
   /** The gateway client from src/gateway (createGateway()). */
@@ -360,7 +362,8 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   };
 
   const railNode = (
-      <ConversationRail api={controller.gateway.navigation} onDetails={()=>setDrawer('agent')}
+      <ConversationRail details={!simple && <ConversationDetails key={state.sessionId} state={state} controller={controller}
+          dismiss={closeDrawer} context={() => { closeDrawer(); setContextOpen(true); }} />} api={controller.gateway.navigation} onDetails={()=>setDrawer('agent')}
         onDirect={async(id,title)=>{await controller.startDirectSession(id,title);if(railOverlay)closeDrawer();closeCoverTree();}}
         loadRoomModels={controller.gateway.listModels}
         onStart={async(ids,title,locks,mode)=>{await controller.startWithAgent(ids,title,locks,mode);if(railOverlay)closeDrawer();closeCoverTree();}}

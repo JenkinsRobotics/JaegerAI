@@ -1,3 +1,6 @@
+import { workKey, type WorkItem } from '../work/workNavigation.ts';
+import {usePhoneTabs} from '../registry/PhoneTabs.tsx';
+import {ModePicker} from './InterfaceMode.tsx';
 import {NavIcon} from '../registry/NavIcon.tsx';
 import {
   Bell,
@@ -7,7 +10,7 @@ import {
   Building2,
   ChevronLeft,
   Clock,
-  FileText,
+  FileText, Folder,
   Inbox,
   Laptop,
   ListFilter,
@@ -27,8 +30,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import {
   ADDON_DESTINATIONS,
   CORE_DESTINATIONS,
-  FOOTER_DESTINATIONS,
-  SECONDARY_DESTINATIONS,
+  ALL_DESTINATIONS,
   type DestinationDef,
   type DestinationIconId,
 } from '../registry/destinations.ts';
@@ -74,6 +76,8 @@ export type AppShellProps = {
   brandMark?: string;
   current: string;
   pinnedAddonIds: string[];
+  bookmarks: WorkItem[];
+  onBookmark: (item: WorkItem) => void;
   inboxUnread?: number;
   routinesAlert?: boolean;
   notificationsCount?: number;
@@ -93,7 +97,7 @@ export function AppShell({
   brandSuffix = 'AI',
   brandMark = 'jaeger-mark.svg',
   current,
-  pinnedAddonIds,
+  pinnedAddonIds, bookmarks, onBookmark,
   inboxUnread = 0,
   routinesAlert = false,
   notificationsCount = 0,
@@ -284,14 +288,18 @@ export function AppShell({
     window.dispatchEvent(new CustomEvent('jaeger:cover-rail-action', { detail: { action } }));
   };
 
+  const [phoneTabs] = usePhoneTabs();
+  const shortcuts = phoneTabs.map(tab => tab.id);
+  const remaining = CORE_DESTINATIONS.filter(tab => !shortcuts.includes(tab.id));
   const pinnedAddons = ADDON_DESTINATIONS.filter((d) => pinnedAddonIds.includes(d.id));
+  const visibleAddons = pinnedAddons.filter(tab => !drawerOpen || !shortcuts.includes(tab.id));
   const notifVisible = visibleCount(notificationsCount);
   const inboxVisible = visibleCount(inboxUnread);
 
   function renderNavRow(dest: DestinationDef) {
     const isCurrent = current === dest.id;
-    const badge = dest.id === 'inbox' ? inboxVisible : null;
-    const alert = dest.id === 'routines' && routinesAlert;
+    const badge = dest.id === 'work' ? inboxVisible : null;
+    const alert = dest.id === 'automations' && routinesAlert;
     return (
       <button
         key={dest.id}
@@ -310,12 +318,7 @@ export function AppShell({
     );
   }
 
-  const paletteViews = [
-    ...CORE_DESTINATIONS,
-    ...SECONDARY_DESTINATIONS,
-    ...ADDON_DESTINATIONS,
-    ...FOOTER_DESTINATIONS,
-  ].map((d) => ({ id: d.id, label: d.label, icon: <NavIcon id={d.icon} /> }));
+  const paletteViews = ALL_DESTINATIONS.map((d) => ({ id: d.id, label: d.label, icon: <NavIcon id={d.icon} /> }));
 
   return (
     <div
@@ -368,29 +371,33 @@ export function AppShell({
 
         <div className="jg-sidebar-scroll">
           <nav className="jg-nav-group" aria-label="Primary navigation">
-            {CORE_DESTINATIONS.map(renderNavRow)}
+            {drawerOpen ? phoneTabs.map(tab => tab.id === 'more'
+              ? <div key="more" role="group" aria-label="More">{remaining.map(renderNavRow)}</div>
+              : renderNavRow(tab)) : CORE_DESTINATIONS.map(renderNavRow)}
           </nav>
 
-          {SECONDARY_DESTINATIONS.length > 0 && (
+          {(visibleAddons.length > 0 || bookmarks.length > 0) && (
             <>
               <div className="jg-nav-divider" role="separator" />
-              <nav className="jg-nav-group" aria-label="Agent and knowledge">
-                {SECONDARY_DESTINATIONS.map(renderNavRow)}
-              </nav>
-            </>
-          )}
-
-          {pinnedAddons.length > 0 && (
-            <>
-              <div className="jg-nav-divider" role="separator" />
-              <nav className="jg-nav-group" aria-label="Pinned Jaeger Market modules">
-                {pinnedAddons.map(renderNavRow)}
+              <nav className="jg-nav-group" aria-label="Pinned">
+                <span className="jg-nav-label jg-pin-heading">Pinned</span>
+                {bookmarks.map(item => (
+                  <button key={workKey(item)} className="jg-nav-row" type="button" title={item.label}
+                    aria-label={item.label} onClick={() => { setDrawerOpen(false); onBookmark(item); }}>
+                    <span className="jg-nav-icon" aria-hidden="true">
+                      {item.kind === 'project' ? <Folder size={17} /> : <FileText size={17} />}
+                    </span>
+                    <span className="jg-nav-label">{item.label}</span>
+                  </button>
+                ))}
+                {visibleAddons.map(renderNavRow)}
               </nav>
             </>
           )}
         </div>
 
         <div className="jg-sidebar-footer">
+          <ModePicker />
           <button
             type="button"
             className="jg-nav-row"

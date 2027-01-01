@@ -1,7 +1,7 @@
 // Declarative Destination Registry — Single source of truth for primary navigation,
 // modular Jaeger Market add-ons, and mobile bottom bar slots.
 
-export type DestinationTier = 'core' | 'secondary' | 'addon' | 'footer';
+export type DestinationTier = 'core' | 'addon' | 'footer';
 
 export type DestinationIconId =
   | 'home' | 'developer' | 'creative' | 'robotics' | 'more'
@@ -35,30 +35,21 @@ export type DestinationDef = {
   routesTo?: string;
 };
 
-/**
- * Canonical desktop order — clean, non-redundant core destinations.
- * Routines & Inbox live inside Work; Connections lives inside Settings > Integrations;
- * Market lives under More / Add-ons.
- */
 export const CORE_DESTINATIONS: readonly DestinationDef[] = [
   { id: 'home', label: 'Home', tier: 'core', icon: 'home', description: 'Live presence, Droid face, personalities, and daily brief' },
   { id: 'chat', label: 'Chats', phoneLabel: 'Chat', tier: 'core', icon: 'message', description: 'Primary conversations and workspace' },
   { id: 'agents', label: 'Agents', tier: 'core', icon: 'robot', description: 'Manage Jaeger agents, roles, and memory' },
-  { id: 'work', label: 'Artifacts', phoneLabel: 'Artifacts', tier: 'core', icon: 'briefcase', description: 'Things being created and created assets, plans, routines, and knowledge' },
+  { id: 'work', label: 'Work', tier: 'core', icon: 'briefcase', description: 'Tasks, projects, plans and decisions' },
+  { id: 'library', label: 'Library', tier: 'core', icon: 'file', description: 'Artifacts, files, pages and collections' },
+  { id: 'automations', label: 'Automations', tier: 'core', icon: 'clock', description: 'Schedules, triggers and run history' },
+  { id: 'extensions', label: 'Extensions', tier: 'core', icon: 'plug', description: 'Plugins, skills and connections' },
 ];
-
-/**
- * Duplicate secondary aliases ("Jaeger", "Memory Wiki") retired; deep links remain
- * supported via resolveDestinationId().
- */
-export const SECONDARY_DESTINATIONS: readonly DestinationDef[] = [];
 
 /**
  * Optional / More destinations (launcher stubs Studio, Developer, Robotics removed).
  * Hiding a tab never disables its underlying Gateway service.
  */
 export const ADDON_DESTINATIONS: readonly DestinationDef[] = [
-  { id: 'market', label: 'Market', tier: 'addon', icon: 'plug', modular: false, description: 'Enable or pin modular capabilities and extensions' },
   { id: 'office', label: 'Live Office', tier: 'addon', icon: 'building', modular: true, description: 'Lightweight live multi-agent status panel' },
   { id: 'machine', label: 'System', tier: 'addon', icon: 'laptop', modular: true, description: 'Apple Silicon system monitor, Droid camera, and stack controls' },
   { id: 'logs', label: 'Activity', tier: 'addon', icon: 'scroll-text', modular: true, description: 'Live Gateway dispatcher stream and runtime events' },
@@ -70,7 +61,6 @@ export const FOOTER_DESTINATIONS: readonly DestinationDef[] = [
 
 export const ALL_DESTINATIONS: readonly DestinationDef[] = [
   ...CORE_DESTINATIONS,
-  ...SECONDARY_DESTINATIONS,
   ...ADDON_DESTINATIONS,
   ...FOOTER_DESTINATIONS,
 ];
@@ -83,23 +73,26 @@ export function findDestination(id: string): DestinationDef | undefined {
 export function resolveDestinationId(raw: string): string {
   if (raw === 'mac' || raw === 'system') return 'machine';
   if (raw === 'jaeger') return 'chat';
-  if (raw === 'library' || raw === 'memory-wiki' || raw === 'research' || raw === 'artifacts') return 'work';
-  if (raw === 'automations' || raw === 'routines' || raw === 'inbox') return 'work';
-  if (raw === 'connections') return 'settings';
+  if (raw === 'research' || raw === 'artifacts') return 'library';
+  if (raw === 'routines') return 'automations';
+  if (raw === 'inbox') return 'work';
+  if (raw === 'market' || raw === 'connections') return 'extensions';
+  if (raw === 'memory-wiki') return 'settings';
   if (raw === 'studio' || raw === 'creator' || raw === 'creative' || raw === 'developer' || raw === 'robotics') return 'home';
   const found = findDestination(raw);
   if (!found) return 'chat';
   return found.routesTo ?? found.id;
 }
 
-/** Locked 5-slot phone matrix: Home / Chat / Agents / Artifacts / More. */
-export const PHONE_DEFAULTS = ['home', 'chat', 'agents', 'work', 'more'] as const;
+/** Locked 5-slot phone matrix: Home / Chat / Work / Library / More. */
+export const PHONE_DEFAULTS = ['home', 'chat', 'work', 'library', 'more'] as const;
 export const PHONE_CHOICES: readonly DestinationDef[] = [
   ...ALL_DESTINATIONS.filter((d) => !d.routesTo),
   { id: 'more', label: 'More', tier: 'footer', icon: 'more' },
 ];
 
 export function phoneTabs(value: unknown) {
+  if (Array.isArray(value)) value = value.map(id => id === 'market' ? 'extensions' : id);
   const ids =
     Array.isArray(value) &&
     value.length === PHONE_DEFAULTS.length &&

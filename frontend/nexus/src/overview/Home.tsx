@@ -1,22 +1,17 @@
-// Default Home destination — renders the full-screen Avatar Home slate (Workstream H).
-// Preserves the exact default export signature so main.tsx requires zero edits.
-// Previous work-brief Home archived at docs/archive/home-overview/Home.tsx.archive;
-// attention items and assignments live in Workstream D (chat/roster/RosterAttention.tsx).
-
 import type { Gateway } from '../gateway/types.ts';
 import type { RuntimeSnapshot } from '../runtime/types.ts';
 import type { LiveVowels, Playing } from '../voice.ts';
 import { AvatarSlate } from '../avatar-home/AvatarSlate.tsx';
 
 export default function Home({
-  gateway,
+  section, gateway, inbox, alert,
   navigate,
   runtime,
   level,
   vowels,
   playing,
 }: {
-  gateway: Gateway;
+  section?: string; gateway: Gateway; inbox: number; alert: boolean;
   navigate: (id: string) => void;
   runtime?: RuntimeSnapshot;
   level?: () => number;
@@ -24,7 +19,12 @@ export default function Home({
   playing?: () => Playing | null;
 }) {
   return (
-    <AvatarSlate
+    <AvatarSlate initialProfiles={section === 'faces'} focusVoice={section === 'voice'}
+      brief={section === 'brief' && <div className="jg-avatar-controls" aria-label="Daily brief">
+        <button className="jg-avatar-mode-btn" onClick={() => navigate('inbox')}>Inbox · {inbox}</button>
+        <button className="jg-avatar-mode-btn" onClick={() => navigate('work')}>Work</button>
+        <button className="jg-avatar-mode-btn" onClick={() => navigate('automations')}>{alert ? 'Automation alerts' : 'Upcoming'}</button>
+      </div>}
       gateway={gateway}
       navigate={navigate}
       runtime={runtime}

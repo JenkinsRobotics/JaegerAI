@@ -51,6 +51,8 @@ import './avatar-home.css';
 const LazyStage = lazy(() => import('../Stage.tsx').then((m) => ({ default: m.Stage })));
 
 export interface AvatarSlateProps {
+  brief?: React.ReactNode; focusVoice?: boolean;
+  initialProfiles?: boolean;
   gateway?: Gateway;
   navigate?: (id: string) => void;
   characters?: readonly AvatarManifestCharacter[];
@@ -162,6 +164,7 @@ function ProceduralPresence({
 }
 
 export function AvatarSlate({
+  brief, focusVoice, initialProfiles = false,
   gateway,
   navigate,
   characters: propCharacters,
@@ -177,7 +180,7 @@ export function AvatarSlate({
   const [catalog, setCatalog] = useState<CharactersCatalogResponse | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState('');
-  const [profilesOpen, setProfilesOpen] = useState(false);
+  const [profilesOpen, setProfilesOpen] = useState(initialProfiles);
   const [droidMode, setDroidMode] = useState(false);
   const [proactivity, setProactivity] = useState<SIProactivityMode>('balanced');
   const [latestImpulse, setLatestImpulse] = useState<SIImpulseEvent | null>(null);
@@ -576,6 +579,7 @@ export function AvatarSlate({
       </div>
 
       <footer className="jg-avatar-slate-dock">
+        {brief}
         {ambientLabel ? (
           <button
             type="button"
@@ -605,7 +609,7 @@ export function AvatarSlate({
         <div className="jg-avatar-controls">
           <button
             type="button"
-            className="jg-avatar-talk-btn"
+            autoFocus={focusVoice} className="jg-avatar-talk-btn"
             data-active={voiceActive ? 'true' : 'false'}
             disabled={busy}
             aria-pressed={voiceActive}

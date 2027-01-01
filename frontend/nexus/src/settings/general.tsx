@@ -11,6 +11,7 @@ import {
   type AutonomyMode,
   type ExecutionModeOption,
 } from '../gateway/agentConfig.ts';
+import { ModePicker } from '../shell/InterfaceMode.tsx';
 import { PhoneEditor, usePhoneTabs } from '../registry/PhoneTabs.tsx';
 
 
@@ -147,6 +148,7 @@ export default function General({ gateway, open }: TabProps) {
 
       <h2>Phone Bottom Bar</h2>
       <div className="ns-card" style={{ padding: 12 }}>
+        <ModePicker />
         <PhoneEditor tabs={phoneTabsList} change={changePhoneTabs} />
       </div>
     </section>

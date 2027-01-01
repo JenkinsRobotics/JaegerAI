@@ -22,6 +22,8 @@ import { createGateway } from './gateway/index.ts';
 import { JaegerAppRuntime } from './runtime/appRuntime.ts';
 import { ADDON_DESTINATIONS, resolveDestinationId } from './registry/destinations.ts';
 import { matchCommand } from './registry/commands.ts';
+import { InterfaceMode } from './shell/InterfaceMode.tsx';
+import { isRailPage, sections, workSectionFromHash, type RailPage } from './registry/sections.ts';
 import { AppShell } from './shell/AppShell.tsx';
 import { ErrorBoundary } from './shell/ErrorBoundary.tsx';
 import { installViewportSizeClass } from './shell/sizeClass.ts';
@@ -36,7 +38,7 @@ import { Workbench } from './workbench/Workbench.tsx';
 import { LayoutsDrawer } from './workbench/LayoutsDrawer.tsx';
 import { AvatarPanel } from './workbench/AvatarPanel.tsx';
 import {
-  loadWorkbenchState,
+  loadWorkbenchState, setMode,
   openPanelInSideGroup,
   saveWorkbenchState,
   toggleRightPanel,
@@ -52,9 +54,9 @@ import { StatusBar } from './status/StatusBar.tsx';
 import { StatusSheet, type StatusSheetSection } from './status/StatusSheet.tsx';
 import { onOpenStatusSheet } from './status/statusEvents.ts';
 import { openStatusSheetView } from './status/status-sheet-state.ts';
+import { useLibraryFolders } from './work/libraryFolders.ts';
 import { WorkView, useWorkNavigation } from './work/WorkView.tsx';
-import { workSectionFromHash } from './work/workNavigation.ts';
-import { TabBar } from './ui/TabBar.tsx';
+
 import { ShortcutHelpModal } from './ui/ShortcutHelpModal.tsx';
 import { matchNavigationShortcut } from './ui/keyboardShortcuts.ts';
 import type { Target } from './status/FooterMenu.tsx';
@@ -65,9 +67,6 @@ import { getSharedSpeaker } from './voice.ts';
 
 import NavAgents from './destinations/agents.tsx';
 import NavConnections from './destinations/connections.tsx';
-import NavLibrary from './destinations/library.tsx';
-import NavRoutines from './destinations/routines.tsx';
-import NavInbox from './destinations/inbox.tsx';
 import NavMarket from './destinations/market.tsx';
 import NavAccount from './destinations/account.tsx';
 import NavNotifications from './destinations/notifications.tsx';
@@ -105,13 +104,7 @@ const MAC_TABS = [
   { id: 'stack', label: 'Activity & Stack', icon: <Server size={14} strokeWidth={1.8} /> },
 ];
 
-const CORE_VIEWS = {
-  agents: NavAgents,
-  connections: NavConnections,
-  library: NavLibrary,
-  routines: NavRoutines,
-  inbox: NavInbox,
-} as const;
+const routeRail = (page: RailPage) => runtime.navigate(page);
 
 function applyDocumentTheme(): void {
   const root = document.documentElement;
@@ -149,6 +142,7 @@ function applyDocumentTheme(): void {
 function App() {
   const snap = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot);
   const bar = useStatusBar(gateway);
+  const folders = useLibraryFolders(bar.account);
   const marketTabs = useMarketTabs(gateway.sidebarTabs ?? { list: async () => [], set: async () => {} });
 
   const [workbench, setWorkbenchState] = useState<WorkbenchState>(() => loadWorkbenchState(window.localStorage));
@@ -162,8 +156,8 @@ function App() {
   const [chatRequest, setChatRequest] = useState<{ sid?: string } | undefined>(undefined);
   const [settingsRequest, setSettingsRequest] = useState<{ tab: string }>({ tab: '' });
   const [footerTarget, setFooterTarget] = useState<Target | null>(null);
-  const work = useWorkNavigation(workSectionFromHash(location.hash));
-  const dockedWork = useWorkNavigation('board');
+  const work = useWorkNavigation(snap.activePage, workSectionFromHash(location.hash), routeRail);
+  const dockedWork = useWorkNavigation('work');
   const { select: selectWork, toggle: toggleWork } = work;
   const [statusSheetOpen, setStatusSheetOpen] = useState(false);
   const [statusSheetSection, setStatusSheetSection] = useState<StatusSheetSection>('overview');
@@ -199,7 +193,8 @@ function App() {
     const disposeSizeClass = installViewportSizeClass();
     const disposeObstruction = installHardwareObstructionSensor();
     runtime.start();
-    if (workSectionFromHash(location.hash)) runtime.navigate('work');
+    const section = workSectionFromHash(location.hash);
+    if (section) routeRail(sections[section].page);
     if (location.hash.startsWith('#/settings')) {
       const tab = location.hash.slice('#/settings'.length).replace(/^\//, '');
       setSettingsRequest({ tab });
@@ -353,7 +348,7 @@ function App() {
         else if (nav === 'help.closeShortcuts') setShortcutsOpen(false);
         else if (nav === 'nav.chat') runtime.navigate('chat');
         else if (nav === 'nav.work') runtime.navigate('work');
-        else if (nav === 'nav.liveWork') { selectWork('live'); runtime.navigate('work'); }
+        else if (nav === 'nav.liveWork') { selectWork('live'); }
         else if (nav === 'nav.agents') runtime.navigate('agents');
         else if (nav === 'nav.settings') runtime.navigate('settings');
         return;
@@ -383,40 +378,19 @@ function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [shortcutsOpen]);
+  }, [shortcutsOpen, selectWork]);
 
   const navigate = useCallback((rawId: string, sid?: string) => {
     setFooterTarget(null);
-    if (rawId === 'connections') {
-      setSettingsRequest({ tab: 'integrations' });
-      runtime.navigate('settings');
-      return;
-    }
+    if (rawId === 'connections') return selectWork('connections');
     if (rawId === 'memory-wiki') {
       setSettingsRequest({ tab: 'memory' });
       runtime.navigate('settings');
       return;
     }
-    if (rawId === 'library' || rawId === 'research') {
-      selectWork('library');
-      runtime.navigate('work');
-      return;
-    }
-    if (rawId === 'artifacts') {
-      selectWork('artifacts');
-      runtime.navigate('work');
-      return;
-    }
-    if (rawId === 'routines' || rawId === 'automations') {
-      selectWork('routines');
-      runtime.navigate('work');
-      return;
-    }
-    if (rawId === 'inbox') {
-      selectWork('inbox');
-      runtime.navigate('work');
-      return;
-    }
+    if (rawId === 'research' || rawId === 'artifacts') return selectWork('library');
+    if (rawId === 'routines') return selectWork('routines');
+    if (rawId === 'inbox') return selectWork('inbox');
     if (rawId === 'settings' || rawId.startsWith('settings:')) {
       setSettingsRequest({ tab: rawId.split(':')[1] || '' });
       runtime.navigate('settings');
@@ -437,7 +411,7 @@ function App() {
       });
       return;
     }
-    if (rawId === 'work' && pageRef.current === 'work') {
+    if (isRailPage(rawId) && pageRef.current === rawId) {
       toggleWork();
       return;
     }
@@ -454,7 +428,6 @@ function App() {
 
   const openBoard = useCallback(() => {
     selectWork('board');
-    runtime.navigate('work');
   }, [selectWork]);
 
   const handleSessionChange = useCallback((sid: string | null) => {
@@ -469,8 +442,8 @@ function App() {
   const navProps = { gateway, go: navigate, back: () => navigate('chat') };
   const page = snap.activePage;
   useEffect(() => {
-    if (page === 'work') {
-      history.replaceState(history.state, '', '#/work/' + work.state.section);
+    if (isRailPage(page)) {
+      history.replaceState(history.state, '', '#/' + page + '/' + work.state.section);
     } else if (workSectionFromHash(location.hash)) {
       history.replaceState(history.state, '', location.pathname + location.search);
     }
@@ -478,6 +451,7 @@ function App() {
 
   const Popup = footerTarget?.panel === 'account' ? NavAccount : footerTarget?.panel === 'notifications' ? NavNotifications : null;
 
+  const { section } = work.state;
   function renderSecondaryPage() {
     if (page === 'chat' || page === 'work') return null;
 
@@ -498,11 +472,14 @@ function App() {
       </Suspense>;
     }
 
-    if (page === 'home') {
+    if (page === 'home' && (section === 'droid' || section === 'monitor')) {
+      return <div className="nx-settings-scroll"><LazyShell webui={location.origin} only={section} /></div>;
+    }
+    if (page === 'home' && section !== 'attention') {
       return (
         <div className="jg-page-scroll">
           <Suspense fallback={<p role="status">Loading Home…</p>}>
-            <Home
+            <Home section={section} inbox={navStatus.inbox} alert={navStatus.routineAlert}
               gateway={gateway}
               navigate={navigate}
               runtime={snap}
@@ -515,12 +492,15 @@ function App() {
       );
     }
     if (page === 'agents') {
-      return <div className="nd-view" key="agents"><NavAgents {...navProps} /></div>;
+      return <div className="nd-view" key="agents"><NavAgents section={section} intent={work.intent} {...navProps} /></div>;
     }
-    if (page === 'market') {
+    if (page === 'extensions' && section === 'connections') {
+      return <div className="nd-view"><NavConnections {...navProps} /></div>;
+    }
+    if (page === 'extensions' && section !== 'templates') {
       return (
         <div className="nd-view">
-          <NavMarket
+          <NavMarket section={section} key={section}
             {...navProps}
             items={MARKET_ITEMS}
             pinned={marketTabs.ids}
@@ -543,18 +523,13 @@ function App() {
     if (page === 'machine') {
       return (
         <div className="nx-workspace-settings">
-          <TabBar
-            tabs={MAC_TABS}
-            active={macTab}
-            onSelect={(id) => setMacTab(id as 'monitor' | 'droid' | 'stack')}
-            ariaLabel="Machine and Droid sections"
-            trailing={
-              <button type="button" className="jg-tab-btn" onClick={() => navigate('logs')}>
-                <ScrollText size={14} />
-                <span>Logs</span>
-              </button>
-            }
-          />
+          <div className="jg-plans-actions">
+            <select aria-label="Machine and Droid sections" value={macTab}
+              onChange={event => setMacTab(event.target.value as typeof macTab)}>
+              {MAC_TABS.map(tab => <option key={tab.id} value={tab.id}>{tab.label}</option>)}
+            </select>
+            <button type="button" className="jg-tab-btn" onClick={() => navigate('logs')}>Logs</button>
+          </div>
           <div className="nx-settings-scroll">
             <Suspense fallback={<p className="nx-zone-empty">Loading Machine controls…</p>}>
               <LazyShell webui={location.origin} only={macTab} />
@@ -574,12 +549,7 @@ function App() {
       );
     }
 
-    if (Object.hasOwn(CORE_VIEWS, page)) {
-      const DestView = CORE_VIEWS[page as keyof typeof CORE_VIEWS];
-      return <div className="nd-view" key={page}><DestView {...navProps} /></div>;
-    }
-
-    return <div className="nd-view"><NavAgents {...navProps} /></div>;
+    return null;
   }
 
   return (
@@ -598,11 +568,13 @@ function App() {
         </defs>
       </svg>
       <BesideChat.Provider value={openBrowserUrl}>
+        <InterfaceMode.Provider value={{ mode: workbench.mode, change: mode => setWorkbench(setMode(workbench, mode)) }}>
         <AppShell
           brandName="Jaeger"
           brandSuffix="AI"
           brandMark="jaeger-mark.svg"
           current={page}
+          bookmarks={folders.pins} onBookmark={work.open}
           pinnedAddonIds={marketTabs.ids}
           inboxUnread={navStatus.inbox}
           routinesAlert={navStatus.routineAlert}
@@ -630,7 +602,7 @@ function App() {
           statusBar={
             <StatusBar
               page={page}
-              showWork={() => { selectWork('live'); runtime.navigate('work'); }}
+              showWork={() => { selectWork('live'); }}
               bar={bar}
               sid={snap.activeSessionId}
               api={gateway.footer}
@@ -715,7 +687,7 @@ function App() {
                 </Suspense>
               }
               work={page === 'chat' && (
-                <WorkView navigation={dockedWork} sessionId={snap.activeSessionId ?? undefined}
+                <WorkView folders={folders} navigation={dockedWork} sessionId={snap.activeSessionId ?? undefined}
                   gateway={gateway} onNavigate={navigate} onOpenChat={sid => navigate('chat', sid)} />
               )}
               machine={
@@ -728,15 +700,16 @@ function App() {
             />
           </div>
           <WorkView
-            foreground={page === 'work'}
-            navigation={work}
+            foreground={isRailPage(page)}
+            folders={folders} navigation={work}
             gateway={gateway}
             sessionId={snap.activeSessionId ?? undefined}
             onOpenChat={(sid) => navigate('chat', sid)}
             onNavigate={navigate}
-          />
-          {renderSecondaryPage()}
+          >{isRailPage(page) && renderSecondaryPage()}</WorkView>
+          {!isRailPage(page) && renderSecondaryPage()}
         </AppShell>
+        </InterfaceMode.Provider>
       </BesideChat.Provider>
 
       {Popup && footerTarget && (

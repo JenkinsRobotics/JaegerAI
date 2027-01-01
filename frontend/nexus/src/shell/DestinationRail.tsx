@@ -1,35 +1,23 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import {
-  Activity, Briefcase, Clock, FileText, FolderKanban, Inbox, Layers, ListChecks,
-  Radio, ShieldCheck,
-} from 'lucide-react';
-import { RailFrame } from '../chat/ChatSurface.tsx';
+import { Pin, PinOff } from 'lucide-react';
+import { DestinationMenu, type MenuProps } from './DestinationMenu.tsx';
+import { sections } from '../registry/sections.ts';
+import { findDestination } from '../registry/destinations.ts';
 import { EdgeSheet } from '../chat/EdgeSheet.tsx';
 import { FooterIcon } from '../status/FooterIcon.tsx';
 import { TabBar } from '../ui/TabBar.tsx';
-import { workKey, workSections, type Workspace, type WorkSection } from './workNavigation.ts';
+import { workKey, type Workspace } from '../work/workNavigation.ts';
 
-const groups = [
-  ['Artifacts', ['artifacts', 'library']],
-  ['Work', ['plans', 'board', 'live', 'jobs']],
-  ['Automation', ['routines', 'inbox', 'activity', 'autonomy']],
-] as const;
-const icons = {
-  artifacts: Layers, library: FileText, plans: FolderKanban, board: Briefcase, live: Radio,
-  jobs: ListChecks, routines: Clock, inbox: Inbox, activity: Activity, autonomy: ShieldCheck,
-};
-
-type Props = {
+type Props = MenuProps & {
   state: Workspace;
   foreground: boolean;
   toggleRequest?: number;
-  onBrowse: (section: WorkSection) => void;
   onFocus: (key: string) => void;
   onClose: (key: string) => void;
   children: ReactNode;
 };
 
-export function WorkRail({ state, foreground, toggleRequest, onBrowse, onFocus, onClose, children }: Props) {
+export function DestinationRail({ state, foreground, toggleRequest, onFocus, onClose, children, ...menu }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const [wide, setWide] = useState(false);
@@ -62,37 +50,14 @@ export function WorkRail({ state, foreground, toggleRequest, onBrowse, onFocus, 
     toggleRail();
   }, [toggleRequest, wide]);
 
-  function select(section: WorkSection) {
-    if (drawer) {
-      setDrawer(false);
-      toggle.current?.focus();
-    }
-    onBrowse(section);
-  }
-
-  const rail = (
-    <RailFrame title="Artifacts">
-      <nav className="jg-work-sections" aria-label="Work navigation">
-        {groups.map(([group, sections]) => (
-          <section key={group} aria-label={group}>
-            {group !== 'Artifacts' && <h2>{group}</h2>}
-            {sections.map(section => {
-              const Icon = icons[section];
-              return (
-                <button key={section} type="button" onClick={() => select(section)}
-                  aria-current={state.section === section ? 'page' : undefined}>
-                  <Icon size={16} strokeWidth={1.7} aria-hidden="true" />
-                  {workSections[section]}
-                </button>
-              );
-            })}
-          </section>
-        ))}
-      </nav>
-    </RailFrame>
-  );
-
-  const label = visible ? 'Hide work navigation' : 'Open work navigation';
+  const page = sections[state.section].page;
+  const rail = <DestinationMenu key={page} {...menu} section={state.section} dismiss={() => {
+    if (drawer) { setDrawer(false); toggle.current?.focus(); }
+  }} />;
+  const item = state.items.find(row => workKey(row) === state.active);
+  const pinned = menu.folders.pins.some(row => workKey(row) === state.active);
+  const name = findDestination(page)!.label.toLowerCase() + ' navigation';
+  const label = (visible ? 'Hide ' : 'Open ') + name;
   return (
     <div ref={root} hidden={!foreground} className="jg-wb jg-work-space">
       {foreground && visible && (wide ? (
@@ -100,11 +65,11 @@ export function WorkRail({ state, foreground, toggleRequest, onBrowse, onFocus, 
           <div className="nx-chat nx-session-host">{rail}</div>
         </div>
       ) : (
-        <EdgeSheet left label="work navigation" close={() => setDrawer(false)}>{rail}</EdgeSheet>
+        <EdgeSheet left label={name} close={() => setDrawer(false)}>{rail}</EdgeSheet>
       ))}
       <div className="jg-work-shell jg-artifacts">
         <header className="jg-work-header" data-window-drag="">
-          {!state.active && <strong>{workSections[state.section]}</strong>}
+          {!state.active && <strong>{sections[state.section].title}</strong>}
           {state.items.length > 0 && (
             <div className="nx-session-tabs" data-zone-tabstrip="">
               <TabBar revealActive ariaLabel="Open work" active={state.active ?? ''}
@@ -121,6 +86,12 @@ export function WorkRail({ state, foreground, toggleRequest, onBrowse, onFocus, 
                   });
                 }} />
             </div>
+          )}
+          {item && ['asset', 'project', 'page'].includes(item.kind) && (
+            <button type="button" className="nx-open-rail" onClick={() => menu.folders.pin(item)}
+              aria-label={pinned ? 'Unpin from sidebar' : 'Pin to sidebar'} aria-pressed={pinned}>
+              {pinned ? <PinOff size={16} /> : <Pin size={16} />}
+            </button>
           )}
           <button ref={toggle} type="button" className="nx-open-rail" aria-expanded={visible}
             aria-label={label} title={label} onClick={toggleRail}>

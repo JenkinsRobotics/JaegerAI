@@ -29,7 +29,8 @@ function stepDeliverableStatus(step: ProjectPlanStep): { label: string; kind: 'o
   return null;
 }
 
-export function ProjectsPlansTab({ projectId, onOpenProject }: {
+export function ProjectsPlansTab({ projectsOnly, projectId, onOpenProject }: {
+  projectsOnly?: boolean;
   projectId?: string;
   onOpenProject: (id: string, label: string) => void;
 }) {
@@ -261,7 +262,7 @@ export function ProjectsPlansTab({ projectId, onOpenProject }: {
         </div>
       </aside>}
 
-      <section className="jg-plans-main" aria-label="Project Plans and Goals">
+      {!projectsOnly && <section className="jg-plans-main" aria-label="Project Plans and Goals">
         {!projectId && <ActiveGoalsPanel />}
 
         <div className="jg-plans-head">
@@ -477,7 +478,7 @@ export function ProjectsPlansTab({ projectId, onOpenProject }: {
             );
           })
         )}
-      </section>
+      </section>}
     </div>
   );
 }

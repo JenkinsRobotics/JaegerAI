@@ -1,5 +1,6 @@
 import {workRequest,workSources} from './gateway/work.ts';
-import { useEffect, useState } from 'react';
+import { InterfaceMode } from './shell/InterfaceMode.tsx';
+import { useContext, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Bot,
@@ -334,12 +335,16 @@ function DossierPanel({ dossier }: { dossier?: GoalDossier }) {
   </details>;
 }
 
-export function Work({ session, canJump, onJump, onCoachDraft, section, taskId, onOpenTask }: {
+export function Work({ session, canJump, onJump, onCoachDraft, section, taskId, onOpenTask, taskFilter, focusTask }: {
   section: 'mission' | 'autonomy' | 'jobs';
   taskId?: string;
+  taskFilter?: string; focusTask?: number;
   onOpenTask: (id: string, label: string) => void;
   session?: string; canJump: (id: number) => boolean; onJump: (id: number) => void; onCoachDraft: (text: string) => void;
 }) {
+  const advanced = useContext(InterfaceMode)?.mode === 'advanced';
+  const filtered = taskFilter === 'dependencies' || taskFilter === 'failures';
+  const queueOnly = filtered || (!advanced && section === 'mission');
   const [goals, setGoals] = useState<Goal[]>([]);
   const [goalFilter, setGoalFilter] = useState<'active' | 'paused' | 'completed' | 'all'>('active');
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -385,7 +390,7 @@ export function Work({ session, canJump, onJump, onCoachDraft, section, taskId, 
     const init = { signal: controller.signal };
     const query = session ? '?session_id=' + encodeURIComponent(session) : '';
     const poll = async () => {
-      if (taskId) {
+      if (taskId || queueOnly) {
         try {
           const board = await workRequest<AutonomyBoardState>(workSources.board, init);
           if (controller.signal.aborted) return;
@@ -417,7 +422,7 @@ export function Work({ session, canJump, onJump, onCoachDraft, section, taskId, 
       if (t.status === 'fulfilled') setTasks([...t.value.running, ...t.value.recent].filter(task => !task.goal_id));
       if (w.status === 'fulfilled') setWorkflows(w.value.workflows);
       if (board.status === 'fulfilled') setCards(Object.values(board.value.columns).flat());
-      if (j.status === 'fulfilled') setJobs(j.value.jobs.slice().reverse());
+      if (j.status === 'fulfilled' && Array.isArray(j.value?.jobs)) setJobs(j.value.jobs.slice().reverse());
       if (cog.status === 'fulfilled') setAutonomy(cog.value.autonomy ?? null);
       if (dream.status === 'fulfilled') setAutodream(dream.value);
       if (subs.status === 'fulfilled') setSubagents(subs.value);
@@ -429,14 +434,14 @@ export function Work({ session, canJump, onJump, onCoachDraft, section, taskId, 
         g.status === 'rejected' ? 'Goals' : '',
         t.status === 'rejected' ? 'Chat tasks' : '',
         w.status === 'rejected' ? 'Workflows' : '',
-        j.status === 'rejected' ? 'Background jobs' : '',
+        j.status === 'rejected' || !Array.isArray(j.value?.jobs) ? 'Background jobs' : '',
       ].filter(Boolean));
       setLoaded(true);
       timer = setTimeout(poll, 4000);
     };
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [session, jobsPath, refresh, taskId]);
+  }, [session, jobsPath, refresh, taskId, queueOnly]);
 
   async function addGoal() {
     if (!title.trim() || saving) return;
@@ -711,16 +716,18 @@ export function Work({ session, canJump, onJump, onCoachDraft, section, taskId, 
   const needsDecisionCount = (digest?.needs_decision_cards?.length || 0) + (digest?.pending_approvals?.length || 0);
   const standingGrants = digest?.standing_grants || [];
 
-  const queue = <BoardQueue boardState={boardState} taskId={taskId} onOpenTask={onOpenTask}
+  const taskInput = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (focusTask) taskInput.current?.focus(); }, [focusTask]);
+  const queue = <BoardQueue boardState={boardState} taskFilter={taskFilter} taskId={taskId} onOpenTask={onOpenTask}
     answerDrafts={answerDrafts} setAnswerDrafts={setAnswerDrafts} moveBoardTask={moveBoardTask} />;
 
-  if (taskId) return <div className="work-view">
+  if (taskId || filtered) return <div className="work-view">
     {autoNotice && <p className="work-banner" role="status">{autoNotice}</p>}
     {failures.length ? <p role="alert">Unable to refresh task.</p> : loaded ? queue : <p role="status">Loading task…</p>}
   </div>;
 
   return <div className="work-view">
-    <div className="work-actions work-board-toolbar">
+    {advanced && <div className="work-actions work-board-toolbar">
       {cfg && (
         <button type="button" className="ghost" disabled={autoBusy} onClick={() => void updateAutonomy({ enabled: !cfg.enabled }, cfg.enabled ? "Autonomy paused." : "Autonomy enabled.")}>
           {cfg.enabled ? <><Pause size={13} aria-hidden="true" /> Pause Engine</> : <><Play size={13} aria-hidden="true" /> Resume Engine</>}
@@ -729,7 +736,7 @@ export function Work({ session, canJump, onJump, onCoachDraft, section, taskId, 
       <button type="button" className="ghost" disabled={autoBusy} onClick={() => void updateAutonomy({ trigger_now: true })}>
         <Zap size={13} aria-hidden="true" /> Step Goal Now
       </button>
-    </div>
+    </div>}
 
     {autoNotice && <p className="work-banner" role="status">{autoNotice}</p>}
     {!loaded && <p role="status">Loading live workspace…</p>}
@@ -740,7 +747,7 @@ export function Work({ session, canJump, onJump, onCoachDraft, section, taskId, 
     {section === 'mission' && <>
       <section className="work-card work-fleet" aria-labelledby="work-board-title">
         <div className="work-section-head">
-          <h2 id="work-board-title"><ListChecks size={17} aria-hidden="true" /> Specialist Team &amp; Live Task Queue</h2>
+          <h2 id="work-board-title"><ListChecks size={17} aria-hidden="true" /> {advanced ? 'Specialist Team & Live Task Queue' : 'Task queue'}</h2>
           
         </div>
 
@@ -764,8 +771,8 @@ export function Work({ session, canJump, onJump, onCoachDraft, section, taskId, 
           }}
         >
           <input
-            aria-label="Add task to live queue"
-            placeholder="Add a concrete task — dispatches immediately to a free specialist (no 5m wait)…"
+            ref={taskInput} aria-label="Add task to live queue"
+            placeholder="Describe a task to run now…"
             value={boardTitle}
             onChange={e => setBoardTitle(e.target.value)}
             maxLength={300}
@@ -813,7 +820,7 @@ export function Work({ session, canJump, onJump, onCoachDraft, section, taskId, 
           </details>
         )}
 
-        <details className="work-subblock" style={{ marginTop: 8 }}>
+        {advanced && <details className="work-subblock" style={{ marginTop: 8 }}>
           <summary>+ Add custom specialist to roster</summary>
           <form
             className="work-dispatch-bar"
@@ -824,9 +831,10 @@ export function Work({ session, canJump, onJump, onCoachDraft, section, taskId, 
             <input aria-label="Specialist specialty" placeholder="Specialty (e.g. Wan 2.1, LTX-2.5 & ComfyUI renders)" value={newBotSpec} onChange={e => setNewBotSpec(e.target.value)} maxLength={200} />
             <button type="submit" className="ghost" disabled={!newBotName.trim() || !newBotSpec.trim()}>Add Specialist</button>
           </form>
-        </details>
+        </details>}
       </section>
 
+      {advanced && <>
       <section className="work-card work-fleet" aria-labelledby="work-fleet-title">
         <div className="work-section-head">
           <h2 id="work-fleet-title"><Bot size={17} aria-hidden="true" /> Live Subagent Workers ({runningWorkers} running · {liveAgents.length} recent)</h2>
@@ -1061,6 +1069,7 @@ export function Work({ session, canJump, onJump, onCoachDraft, section, taskId, 
           {standalone.map(item => <div className="work-card" key={item.run_id}><WorkflowRow item={item} /></div>)}
         </section>
       </div>
+      </>}
     </>}
 
     {section === 'autonomy' && <>

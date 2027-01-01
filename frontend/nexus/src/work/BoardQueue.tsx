@@ -4,17 +4,24 @@ import type { AutonomyBoardState } from '../Work.tsx';
 
 interface Props {
   boardState: AutonomyBoardState | null;
-  taskId?: string;
+  taskId?: string; taskFilter?: string;
   onOpenTask: (id: string, label: string) => void;
   answerDrafts: Record<string, string>;
   setAnswerDrafts: Dispatch<SetStateAction<Record<string, string>>>;
   moveBoardTask: (id: string, move: string, text?: string) => Promise<void>;
 }
 
-export function BoardQueue({ boardState, taskId, onOpenTask, answerDrafts, setAnswerDrafts, moveBoardTask }: Props) {
+export function BoardQueue({ boardState, taskId, taskFilter, onOpenTask, answerDrafts, setAnswerDrafts, moveBoardTask }: Props) {
   const allItems = boardState?.items ?? [];
-  const shown = taskId ? allItems.filter(it => it.item_id === taskId) : allItems;
+  const shown = taskId ? allItems.filter(it => it.item_id === taskId)
+    : taskFilter === 'dependencies' ? allItems.filter(it => it.needs?.length)
+    : taskFilter === 'failures' ? allItems.filter(it => it.state === 'failed' || (it.attempts ?? 0) > 1)
+    : allItems;
   if (taskId && !shown.length) return <p role="status">Task unavailable.</p>;
+  const filtered = taskFilter === 'failures' || taskFilter === 'dependencies';
+  if (filtered && !shown.length) return <p className="work-empty">
+    {taskFilter === 'failures' ? 'No failed or retried tasks.' : 'No task dependencies.'}
+  </p>;
   const title = (item: typeof allItems[number]) => taskId
     ? <strong>{item.title}</strong>
     : <button type="button" className="jg-work-task" onClick={() => onOpenTask(item.item_id, item.title)}>{item.title}</button>;
@@ -79,14 +86,14 @@ export function BoardQueue({ boardState, taskId, onOpenTask, answerDrafts, setAn
         </div>
       )}
 
-      {!taskId && openItems.length === 0 && needsYou.length === 0 && (
+      {!taskId && !filtered && openItems.length === 0 && needsYou.length === 0 && (
         <p className="work-empty" style={{ margin: '4px 0 6px' }}>
           Queue is clear. Add a task above or tell Jaeger in chat to split a project across specialists.
         </p>
       )}
 
       {settledItems.length > 0 && (
-        <details open={taskId ? true : undefined} className="work-subblock" style={{ marginTop: 8 }}>
+        <details open={taskId || filtered ? true : undefined} className="work-subblock" style={{ marginTop: 8 }}>
           <summary>Settled tasks ({settledItems.length})</summary>
           <div className="work-queue-list" style={{ marginTop: 6 }}>
             {settledItems.slice(0, 12).map(it => (

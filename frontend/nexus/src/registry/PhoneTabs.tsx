@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useState,useEffect} from 'react';
 import {PHONE_CHOICES,phoneTabs,type DestinationDef} from './destinations.ts';
 const key = 'nexus.phone.tabs.v1';
 export function usePhoneTabs(){
@@ -6,9 +6,14 @@ export function usePhoneTabs(){
     try { return phoneTabs(JSON.parse(localStorage.getItem(key) ?? 'null')); }
     catch { return phoneTabs(null); }
   });
+  useEffect(()=>{
+    const sync = (event: Event) => setTabs(phoneTabs((event as CustomEvent).detail));
+    window.addEventListener('jaeger:phone-tabs',sync);
+    return () => window.removeEventListener('jaeger:phone-tabs',sync);
+  },[]);
   return [tabs,(ids:string[])=>{
     const next=phoneTabs(ids);
-    setTabs(next);
+    window.dispatchEvent(new CustomEvent('jaeger:phone-tabs',{detail:next.map(d=>d.id)}));
     try { localStorage.setItem(key,JSON.stringify(next.map(d=>d.id))); return true; }
     catch { return false; }
   }] as const;
