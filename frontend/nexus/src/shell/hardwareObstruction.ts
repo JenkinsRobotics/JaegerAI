@@ -15,6 +15,7 @@ export interface HardwareObstructionInput {
   safeLeft: number;
   statusTrailing: number;
   statusIslandBottom: number;
+  nativeIOS?: boolean;
 }
 
 export interface HardwareObstructionSpec {
@@ -75,6 +76,17 @@ export function resolveHardwareObstruction(input: HardwareObstructionInput): Har
       edge: 'left',
       sideColumnWidthPx: Math.round(Math.max(56, left)),
       sideClearTopPx: computeSideClearTop(),
+    };
+  }
+
+  // Unfolded portrait can report the corner widget as a full top band.
+  // The shell already reserves that band, so only clear the remaining height.
+  if (input.nativeIOS && w >= 600 && h >= w &&
+      (top >= TOP_ISLAND_THRESHOLD_PX || bottom >= BOTTOM_CAMERA_THRESHOLD_PX || islandBottom > 0)) {
+    return {
+      edge: 'right',
+      sideColumnWidthPx: 86,
+      sideClearTopPx: Math.max(12, computeSideClearTop() - top),
     };
   }
 
@@ -144,9 +156,13 @@ export function installHardwareObstructionSensor(
     const width = Math.round(vv?.width || window.innerWidth || 1024);
     const height = Math.round(vv?.height || window.innerHeight || 768);
 
+    // Match the CSS layout viewport, not the keyboard-reduced visual viewport.
+    const nativeIOS = root.dataset.jaegerHost === 'ios';
+    const inner = nativeIOS && window.innerWidth >= 600 && window.innerHeight >= 500;
     const spec = resolveHardwareObstruction({
-      width,
-      height,
+      nativeIOS,
+      width: inner ? window.innerWidth : width,
+      height: inner ? window.innerHeight : height,
       safeTop: Math.max(envTop, nativeTop),
       safeRight: Math.max(envRight, nativeRight),
       safeBottom: Math.max(envBottom, nativeBottom),

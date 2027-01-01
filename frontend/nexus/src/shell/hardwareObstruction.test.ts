@@ -98,3 +98,15 @@ test('Mac Desktop (1440x900, zero insets) detects none and leaves classic left r
   assert.equal(spec.sideColumnWidthPx, 56);
   assert.equal(spec.sideClearTopPx, 12);
 });
+
+test('Inner iOS screen keeps tabs under the right widget even with only a top inset', () => {
+  const portrait = { width: 655, height: 932, safeTop: 120, safeRight: 0, safeBottom: 20,
+    safeLeft: 0, statusTrailing: 0, statusIslandBottom: 0, nativeIOS: true };
+  const spec = resolveHardwareObstruction(portrait);
+  assert.equal(spec.edge, 'right');
+  assert.ok(spec.sideColumnWidthPx >= 80);
+  assert.ok(spec.sideClearTopPx + portrait.safeTop >= 180);
+  assert.equal(resolveHardwareObstruction({ ...portrait, width: 466 }).edge, 'top');
+  assert.equal(resolveHardwareObstruction({ ...portrait, safeLeft: 86 }).edge, 'left');
+  assert.equal(resolveHardwareObstruction({ ...portrait, nativeIOS: false }).edge, 'top');
+});
