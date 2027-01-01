@@ -189,6 +189,10 @@ class DurableMailbox:
 LoopFactory = Callable[[str, str, SandboxProfile | None], ExecutionLoopPort]
 
 
+class _StoppedBeforeLaunch(Exception):
+    """Internal signal for a queued worker that lost its execution slot."""
+
+
 class SubagentOrchestrator:
     """Depth-capped background subagent runner with live two-way messaging & push completion delivery."""
 
@@ -317,6 +321,11 @@ class SubagentOrchestrator:
 
         def _run() -> Mapping[str, Any]:
             try:
+                with self._lock:
+                    rec = self._agents[child_id]
+                    if rec["status"] == "cancelled" or (live_mb and getattr(live_mb, "has_abort", lambda: False)()):
+                        raise _StoppedBeforeLaunch()
+                    rec["execution_started_at"] = time.time()
                 factory_sig = inspect.signature(self._loop_factory)
                 if "is_autonomous" in factory_sig.parameters:
                     loop = self._loop_factory(child_id, role, effective, is_autonomous=is_autonomous)  # type: ignore[call-arg]
@@ -356,6 +365,9 @@ class SubagentOrchestrator:
                 binding = CheckBinding(child_id, getattr(effective, "workspace", None))
                 token = active_check.set(binding)
                 try:
+                    with self._lock:
+                        if rec["status"] == "cancelled" or (live_mb and getattr(live_mb, "has_abort", lambda: False)()):
+                            raise _StoppedBeforeLaunch()
                     result = dict(loop.run_turn(prompt_text, **run_kwargs))
                 finally:
                     active_check.reset(token)
@@ -423,13 +435,18 @@ class SubagentOrchestrator:
                 with self._lock:
                     rec = self._agents.get(child_id)
                     if rec is not None:
-                        rec["status"] = "failed"
+                        if (isinstance(exc, _StoppedBeforeLaunch) or rec["status"] == "cancelled"
+                                or (live_mb and getattr(live_mb, "has_abort", lambda: False)())):
+                            err_res.update(status="cancelled", verdict="cancelled", error="", ok=False)
+                        rec["status"] = err_res["status"]
                         rec["finished_at"] = time.time()
-                        rec["verdict"] = "error"
+                        rec["verdict"] = err_res["verdict"]
                         rec["error"] = err_res["error"][:240]
                 if run_link_board is not None and (step_id or (context.step_id if context is not None else "")):
-                    unlink_run_from_step(run_link_board, child_id, final_status="failed")
+                    unlink_run_from_step(run_link_board, child_id, final_status=err_res["status"])
                 _deliver(err_res)
+                if err_res["status"] == "cancelled":
+                    return err_res
                 raise
             finally:
                 with self._lock:
@@ -620,7 +637,7 @@ class SubagentOrchestrator:
             if hasattr(live_mb, "post_abort"):
                 live_mb.post_abort(reason)
                 return True
-        return False
+        return True
 
     def get_agent(self, agent_id: str) -> dict[str, Any] | None:
         with self._lock:

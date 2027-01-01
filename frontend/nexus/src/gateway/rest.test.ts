@@ -577,7 +577,7 @@ test('G2 subagent list, check, steer, stop and resume client methods', async () 
   let estop = false;
   let lastSteer: Record<string, unknown> | null = null;
   const fake = await startFakeHttp((req, res, body) => {
-    if (req.method === 'GET' && req.url === '/v1/autonomy/subagents') {
+    if (req.method === 'GET' && req.url === '/v1/autonomy/subagents?view=workbench') {
       return json(res, 200, { ok: true, subagents: [...runs.values()] });
     }
     if (req.method === 'GET' && req.url?.startsWith('/v1/autonomy/subagents/')) {

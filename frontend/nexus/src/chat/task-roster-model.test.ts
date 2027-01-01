@@ -105,3 +105,12 @@ test('formatTaskDuration handles seconds, minutes, hours, and unix-second timest
   assert.equal(formatTaskDuration(1_700_000_000, 1_700_000_125), '2m 5s');
   assert.equal(formatTaskDuration(1_700_000_000_000, 1_700_003_900_000), '1h 5m');
 });
+
+test('This chat cannot include unrelated or unbound workers in stop targets', () => {
+  const state = {...emptyState(), sessionId:'a'};
+  const cards = buildTaskRoster({state,subagents:['a','b',undefined].map((originSession,i)=>
+    sampleSubagent({agentId:String(i),originSession}))});
+  const scope = {bucket:'all',scope:'session',query:''} as const;
+  assert.deepEqual(filterTaskRoster(cards,scope,'a').map(c=>c.agentId), ['0']);
+  assert.equal(filterTaskRoster(cards,scope,null).length,0);
+});

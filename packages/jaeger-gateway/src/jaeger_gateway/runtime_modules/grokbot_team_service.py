@@ -323,8 +323,16 @@ def dispatch_follow_up(rt: Any, item: FollowUpItem) -> dict[str, Any]:
         except Exception:
             logger.debug("Suppressed exception", exc_info=True)
         content = str(res.get("content") or "").strip()
-        if not content or is_silent_pass(content):
-            rt.follow_ups.mark_passed(item.follow_up_id)
+        ok = res.get("status") == "completed" and res.get("ok") is not False and not res.get("error")
+        status = ("cancelled" if res.get("status") == "cancelled" else
+                  "failed" if not ok or not content else "passed" if is_silent_pass(content) else "completed")
+        if not rt.follow_ups.settle(item.follow_up_id, status) or status == "passed":
+            return
+        if status != "completed":
+            rt.global_bus.publish("scheduled.result", {
+                "bot_id": item.bot_id, "follow_up_id": item.follow_up_id,
+                "session_id": sid, "ok": False, "status": status,
+            })
             return
         append_bot_dm_message(
             rt,

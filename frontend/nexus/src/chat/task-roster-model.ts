@@ -317,9 +317,7 @@ export function filterTaskRoster(cards: readonly TaskCard[], filter: TaskRosterF
   const q = filter.query.trim().toLowerCase();
   return cards.filter((card) => {
     if (filter.bucket !== 'all' && card.bucket !== filter.bucket) return false;
-    if (filter.scope === 'session' && currentSessionId) {
-      if (card.sessionId && card.sessionId !== currentSessionId) return false;
-    }
+    if (filter.scope === 'session' && (!currentSessionId || card.sessionId !== currentSessionId)) return false;
     if (q) {
       const hay = [
         card.title, card.subtitle ?? '', card.progressText ?? '', card.role ?? '',

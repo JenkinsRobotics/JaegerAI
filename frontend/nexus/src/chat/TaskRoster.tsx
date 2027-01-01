@@ -34,7 +34,7 @@ export function TaskRoster({ state, controller, gateway, offline, onClose }: Tas
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [bucket, setBucket] = useState<'all' | TaskRosterBucket>('all');
-  const [scope, setScope] = useState<'session' | 'all'>('all');
+  const [scope, setScope] = useState<'session' | 'all'>('session');
   const [query, setQuery] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -49,8 +49,8 @@ export function TaskRoster({ state, controller, gateway, offline, onClose }: Tas
     setError('');
     try {
       const [subsRes, runsRes] = await Promise.all([
-        gateway.listSubagents ? gateway.listSubagents().catch(() => []) : Promise.resolve([]),
-        gateway.listRuns ? gateway.listRuns({ limit: 40 }).catch(() => []) : Promise.resolve([]),
+        gateway.listSubagents ? gateway.listSubagents() : Promise.resolve([]),
+        gateway.listRuns ? gateway.listRuns({ limit: 40 }) : Promise.resolve([]),
       ]);
       setSubagents(subsRes);
       setRuns(runsRes);
@@ -254,7 +254,7 @@ export function TaskRoster({ state, controller, gateway, offline, onClose }: Tas
           <div className="nx-roster-head-actions">
             {activeSubagents.length > 0 && gateway.stopSubagent && (
               <button type="button" className="nx-roster-btn nx-roster-btn-danger" disabled={busyId === 'stop-all' || offline} onClick={() => void handleStopAllSubagents()}>
-                Stop all subagents ({activeSubagents.length})
+                Stop {scope === 'session' ? 'in this chat' : 'across chats'} ({activeSubagents.length})
               </button>
             )}
             {counts.unread > 0 && (

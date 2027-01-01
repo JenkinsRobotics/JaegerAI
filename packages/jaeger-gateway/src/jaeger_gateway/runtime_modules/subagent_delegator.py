@@ -376,7 +376,9 @@ def delegate_task(
     spawn_request_id = str(active_ctx.get("request_id") or "")
     origin_session = supervised or resolve_dispatch_session_id(rt)
     pair = planner_pair.admitted_pair(rt, supervised, active_ctx, bot)
+    from .worker_reviews import review_anchor
     destination = rt.store.get_session(origin_session) if not wait else None
+    anchor = review_anchor(rt, origin_session) if destination and spawn_request_id else None
     handoff_target = (destination["created_at"], destination["workspace"]) if destination else None
     handoff_id = uuid.uuid4().hex
     allow_net = not bool(read_only)
@@ -463,6 +465,7 @@ def delegate_task(
             "origin_session": origin_session,
             "owner_origin": origin,
             "spawn_request_id": spawn_request_id,
+            "review_anchor": anchor,
             "planner_model": (active_ctx.get("active_model_info") or {}).get("model_id", ""),
             **route,
             "implicit_role": not requested,

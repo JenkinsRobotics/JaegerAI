@@ -131,7 +131,15 @@ class ReactiveWakeCoordinator:
         from .restart_resume_service import _auto_resume_enabled
         if not _auto_resume_enabled():
             return
-        for row in self.reviews.pending():
+        rows = self.reviews.pending()
+        with self._lock:
+            for row in rows:
+                sid = row["session"]
+                self._depths[sid] = max(self._depths.get(sid, 0), row["depth"])
+        for row in rows:
+            if self.current_depth(row["session"]) >= MAX_REACTIVE_WAKE_DEPTH:
+                self.reviews.drop([row["key"]])
+                continue
             self._enqueue_note(row["session"], dedup_key=row["key"], note=row["note"], barrier_fn=lambda: True)
 
     def on_subagent_settled(
@@ -169,9 +177,9 @@ class ReactiveWakeCoordinator:
             usage = receipt.get("usage") or {}
             note += (f" Model: {receipt.get('served_model') or 'unconfirmed'}, "
                      f"calls: {usage.get('model_calls', 0)}, output contract: {proof}.")
-        self.reviews.add(origin_session, dedup_key, spawn_request_id, meta.get("planner_model", ""), note)
         return self._enqueue_note(
             origin_session,
+            review=(spawn_request_id, meta.get("planner_model", ""), meta.get("review_anchor")),
             dedup_key=dedup_key,
             note=note,
             barrier_fn=lambda: not self._has_running_siblings_for_session(origin_session, exclude_agent_id=agent_id),
@@ -368,12 +376,19 @@ class ReactiveWakeCoordinator:
         dedup_key: str,
         note: str,
         barrier_fn: Any,
+        review=None,
     ) -> bool:
         if not self._can_wake(session_id):
             return False
         with self._lock:
             if self._closed or dedup_key in self._delivered_keys:
                 return False
+            if review:
+                parent, model, anchor = review
+                depth = self._depths.get(session_id, 0)
+                if depth >= MAX_REACTIVE_WAKE_DEPTH:
+                    return False
+                self.reviews.add(session_id, dedup_key, parent, model, note, depth=depth, anchor=anchor)
             self._delivered_keys.add(dedup_key)
             if len(self._delivered_keys) > 2048:
                 self._delivered_keys.clear()
@@ -404,6 +419,8 @@ class ReactiveWakeCoordinator:
             self._timers.pop(session_id, None)
             if not can_wake:
                 dropped = self._pending_notes.pop(session_id, ())
+                if self._depths.get(session_id, 0) >= MAX_REACTIVE_WAKE_DEPTH:
+                    self.reviews.drop([key for key, _ in dropped])
                 self._delivered_keys.difference_update(key for key, _ in dropped)
                 return
             if self._closed or not barrier_fn():
@@ -411,6 +428,8 @@ class ReactiveWakeCoordinator:
             depth = self._depths.get(session_id, 0)
             if depth >= MAX_REACTIVE_WAKE_DEPTH:
                 dropped = self._pending_notes.pop(session_id, ())
+                if self._depths.get(session_id, 0) >= MAX_REACTIVE_WAKE_DEPTH:
+                    self.reviews.drop([key for key, _ in dropped])
                 self._delivered_keys.difference_update(key for key, _ in dropped)
                 return
             batch = list(self._pending_notes.pop(session_id, ()))

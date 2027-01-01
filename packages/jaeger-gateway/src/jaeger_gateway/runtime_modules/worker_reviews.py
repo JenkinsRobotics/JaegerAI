@@ -18,7 +18,7 @@ def stop_children(rt, session, request):
             rt.subagents.cancel(aid, reason="Parent request stopped")
 
 
-def _anchor(rt, sid):
+def review_anchor(rt, sid):
     row = rt.store.get_session(sid)
     if not row or row.get("status") == "archived":
         return ""
@@ -49,14 +49,18 @@ class ReviewJournal:
                 key TEXT PRIMARY KEY, session TEXT NOT NULL, parent TEXT NOT NULL,
                 anchor TEXT NOT NULL, model TEXT NOT NULL, note TEXT NOT NULL,
                 created REAL NOT NULL, admission TEXT DEFAULT '')""")
+            if "depth" not in {row[1] for row in conn.execute("PRAGMA table_info(pending_worker_reviews)")}:
+                conn.execute("ALTER TABLE pending_worker_reviews ADD COLUMN depth INTEGER NOT NULL DEFAULT 0")
             yield conn
 
-    def add(self, sid, key, parent, model, note):
+    def add(self, sid, key, parent, model, note, *, depth=0, anchor=None):
         if not self.enabled:
             return
         with self.db() as db:
-            db.execute("INSERT OR IGNORE INTO pending_worker_reviews VALUES(?,?,?,?,?,?,?,'')",
-                       (key, sid, parent, _anchor(self.rt, sid), model, note, time.time()))
+            db.execute("""INSERT OR IGNORE INTO pending_worker_reviews
+                       (key,session,parent,anchor,model,note,created,depth) VALUES(?,?,?,?,?,?,?,?)""",
+                       (key, sid, parent, review_anchor(self.rt, sid) if anchor is None else anchor,
+                        model, note, time.time(), depth))
 
     def drop(self, keys):
         if self.enabled and keys:
@@ -68,7 +72,7 @@ class ReviewJournal:
         parent = self.store.get_request(row["parent"])
         meta = getattr(self.rt, "_subagent_meta", {}).get(row["key"].partition(":")[2], {})
         return (not meta.get("parent_stopped") and row["anchor"]
-                and _anchor(self.rt, row["session"]) == row["anchor"]
+                and review_anchor(self.rt, row["session"]) == row["anchor"]
                 and time.time() - row["created"] <= MAX_RESTART_RESUME_AGE_S
                 and (not parent or parent["status"] not in ("interrupted", "cancelled"))
                 and not (row["admission"] and self.store.get_request(row["admission"])))

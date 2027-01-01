@@ -1843,7 +1843,7 @@ export class RestClient {
   }
 
   async listSubagents(): Promise<SubagentRun[]> {
-    const data = await this.call<Json>('GET', '/v1/autonomy/subagents');
+    const data = await this.call<Json>('GET', '/v1/autonomy/subagents?view=workbench');
     if (data.ok === false) {
       throw new GatewayHttpError(text(data.error) || 'Failed to list subagents.', 400);
     }
