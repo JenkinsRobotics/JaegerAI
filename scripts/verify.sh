@@ -218,9 +218,9 @@ run_ci() {
   "${VENV_PY}" -B "${REPO_ROOT}/dev/tests/check_portable_core.py" "${ci_tmp}/core-dist"
 
   echo "=== [CI PREFLIGHT 4/5] Nexus WebUI Clean Build & Test ==="
-  JAEGER_UI_CACHE="${ci_tmp}/web" "${VENV_PY}" -B "${REPO_ROOT}/scripts/build-webui.py" --verify
+  JAEGER_UI_CACHE="${ci_tmp}/web" "${VENV_PY}" -B "${REPO_ROOT}/scripts/build-webui.py" --verify --cache-only
   if "${VENV_PY}" -B -c "import playwright" >/dev/null 2>&1; then
-    env ${pw_env[@]+"${pw_env[@]}"} "${VENV_PY}" -B "${REPO_ROOT}/frontend/nexus/scripts/check-duo-containment.py" --dist "${REPO_ROOT}/frontend/nexus/dist"
+    env ${pw_env[@]+"${pw_env[@]}"} "${VENV_PY}" -B "${REPO_ROOT}/frontend/nexus/scripts/check-duo-containment.py" --dist "${ci_tmp}/web/$(cat "${ci_tmp}/web/current")/dist"
   fi
 
   echo "=== [CI PREFLIGHT 5/5] Shell Syntax & Zero-Runtime-Junk Check ==="
