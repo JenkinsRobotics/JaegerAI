@@ -56,3 +56,28 @@ Simulator). On a physical device use the Mac's Tailscale HTTPS URL.
 
 No Simulator or device run yet; behaviour across rotation, Duo fold/unfold, iPad
 Split View / Slide Over and keyboard is covered by core unit tests and code review only.
+
+## Development signing on a personal Mac
+
+The optional Mac job checks the provisioning dates of the installed Jaeger app, share extension and widget every six hours while signed in. It uses no language models. The recorded dates come from the exact signed build used for each installation. Enroll only with that build. The device report provides installed version, build and installation path, but does not expose the embedded profiles.
+
+Use a private snapshot of the approved iOS sources, design token Swift file and signing scripts. Preserve the checkout directory layout under `~/.jaeger/ios-renewal/source`. The machine needs Xcode with the original team signed in, XcodeGen and device pairing. Use a mode 600 text file containing just the selected device UDID. Keep provisioning data, device IDs, build outputs and personal Gateway configuration out of Git.
+
+```sh
+python="$HOME/.jaeger/venv/bin/python"
+tool="$HOME/.jaeger/ios-renewal/source/scripts/ios_renewal.py"
+"$python" -I -B "$tool" enroll "Phone" /path/to/private-device-file /path/to/JaegerIOS.app
+"$python" -I -B "$tool" schedule
+"$python" -I -B "$tool" status
+```
+
+Within 24 hours of the earliest expiry, the job tries automatic Xcode signing for that device. It never requests device registration, uninstalls apps, launches them, or terminates active chats. It installs only when the earliest expiry advances, no profile regresses, and the original development app still matches. An out-of-band update requires re-enrollment. A missing device, active app, unchanged profile or Apple account issue causes a later retry. macOS notification settings control alert visibility. Unlock the device, close Jaeger and check Xcode signing if attention is requested. Apple can require interactive authentication or retain an existing profile until expiry. A successful build alone does not prove renewal.
+
+Disable or resume the job with the following commands, one at a time.
+
+```sh
+launchctl bootout "gui/$(id -u)/com.jenkinsrobotics.jaeger-ios-renewal"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.jenkinsrobotics.jaeger-ios-renewal.plist"
+```
+
+For a permanent stop, move that plist out of LaunchAgents after unloading it. The job keeps private receipts in `~/.jaeger/ios-renewal/devices.json`. A code rollback does not unload the independent job.
