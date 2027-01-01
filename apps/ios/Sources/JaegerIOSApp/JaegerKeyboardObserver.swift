@@ -1,3 +1,4 @@
+import JaegerIOSShellCore
 import UIKit
 
 /// Observes native iOS/iPadOS keyboard frame transitions and reports the exact
@@ -33,8 +34,10 @@ final class JaegerKeyboardObserver {
               let endFrame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else {
             return
         }
-        let converted = view.convert(endFrame, from: nil)
-        let overlap = max(0, view.bounds.maxY - converted.minY)
+        guard let screen = view.window?.screen else { return }
+        if let source = note.object as? UIScreen, source !== screen { return }
+        let converted = screen.coordinateSpace.convert(endFrame, to: view)
+        let overlap = KeyboardBounds.overlap(view.bounds, converted)
         onChange(Double(overlap), overlap > 44)
     }
 }

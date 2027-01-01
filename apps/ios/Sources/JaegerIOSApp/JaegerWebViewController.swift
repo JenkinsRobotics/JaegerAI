@@ -18,6 +18,8 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
     private var scene = SceneState()
     private var retry = StartupRetry()
     private var lastForwarded: String?
+    private weak var connectionAlert: UIAlertController?
+    private var lastTermination = Date.distantPast
     private var showingConnectionAlert = false
     private var keyboardObserver: JaegerKeyboardObserver?
     private var networkMonitor: JaegerNetworkMonitor?
@@ -117,6 +119,8 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
             } else if self.wasOffline {
                 self.wasOffline = false
                 if self.webView.url == nil || self.showingConnectionAlert {
+                    self.connectionAlert?.dismiss(animated: false)
+                    self.showingConnectionAlert = false
                     self.reloadGateway()
                 }
             }
@@ -326,7 +330,7 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
 
     func reloadGateway() {
         retry.begin(at: Date())
-        if webView.url == nil {
+        if !bridge.pageReady || webView.url == nil {
             webView.load(URLRequest(url: gateway))
         } else {
             webView.reload()
@@ -388,7 +392,8 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                  withError error: Error) {
         let code = (error as? URLError)?.code
-        let cannotConnect = code == .cannotConnectToHost
+        let cannotConnect = code == .cannotConnectToHost || code == .cannotFindHost ||
+            code == .networkConnectionLost || code == .notConnectedToInternet
         if retry.shouldRetry(isCannotConnectToHost: cannotConnect, isLoading: webView.isLoading, at: Date()) {
             DispatchQueue.main.asyncAfter(deadline: .now() + StartupRetry.delay) { [weak self] in
                 guard let self,
@@ -405,6 +410,7 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
             message: "\(gateway.host ?? gateway.absoluteString)\n\n\(error.localizedDescription)\n\nCheck that Tailscale is enabled and your Primary Mac Gateway is running.",
             preferredStyle: .alert
         )
+        connectionAlert = alert
         alert.addAction(UIAlertAction(title: "Retry", style: .default) { [weak self] _ in
             self?.showingConnectionAlert = false
             self?.reloadGateway()
@@ -419,6 +425,16 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
         present(alert, animated: true)
     }
 
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        bridge.navigationStarted()
+        if Date().timeIntervalSince(lastTermination) < 30 {
+            self.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotLoadFromNetwork))
+            return
+        }
+        lastTermination = Date()
+        reloadGateway()
+    }
+
     func forwardCapabilitiesAndNetwork() {
         bridge.sendCapabilities()
         if let snap = networkMonitor?.current {
@@ -429,6 +445,11 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         retry.finish()
+        connectionAlert?.dismiss(animated: false)
+        showingConnectionAlert = false
+        #if DEBUG
+        MobileCheck.record(webView, gateway: gateway)
+        #endif
         applyChrome()
         forwardScene(force: true)
         forwardCapabilitiesAndNetwork()

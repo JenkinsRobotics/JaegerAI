@@ -13,3 +13,13 @@ final class MobileTests: XCTestCase {
         XCTAssertEqual(old.pendingApprovals, 0)
     }
 }
+
+extension MobileTests {
+    func testKeyboardCostsOnlyDockedIntersection() {
+        let cover = CGRect(x: 0, y: 0, width: 293, height: 427)
+        XCTAssertEqual(KeyboardBounds.overlap(cover, CGRect(x: 0, y: 193, width: 293, height: 234)), 234)
+        XCTAssertEqual(KeyboardBounds.overlap(cover, CGRect(x: 300, y: 150, width: 293, height: 300)), 0)
+        XCTAssertEqual(KeyboardBounds.overlap(cover, CGRect(x: 0, y: 50, width: 200, height: 175)), 0)
+        XCTAssertEqual(KeyboardBounds.overlap(cover, CGRect(x: 0, y: 400, width: 293, height: 27)), 0)
+    }
+}
