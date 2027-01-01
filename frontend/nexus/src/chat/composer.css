@@ -364,9 +364,33 @@
   /* A software keyboard can leave less than 200px on a portrait cover.
      The layout viewport may still report the full screen height. */
   :root[data-typing-short] #root .jg-shell[data-keyboard-open="true"] .nx-chat {
-    & .nx-group-bar { display: none; }
+    & .nx-group-bar, & .nx-chat-start, & .nx-composer-fade { display: none; }
+    /* Keep the retry button in reach if connectivity drops while typing. */
+    & .nx-chat-offline ~ .nx-chat-empty { display: none; }
+    & .nx-chat-offline {
+      padding: 0 6px;
+      gap: 4px;
+      justify-content: center;
+      flex: none;
+    }
+    & .nx-chat-offline > span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    & .nx-chat-offline-retry { min-height: 44px; }
+    & .nx-chat-main[data-empty="true"] > .nx-chat-composer {
+      position: relative;
+      inset: auto;
+      flex: none;
+      width: calc(100% - 12px);
+      margin: auto 6px 4px;
+      padding-block: 2px;
+    }
     & .nx-chat-main > .nx-chat-transcript-wrap > .nx-chat-transcript { padding-block: 0; }
-    & .nx-chat-composer-row > .nx-chat-input { max-height: 40px; }
+    & .nx-chat-composer-row > .nx-chat-input { max-height: 60px; }
     & .nx-chat-main:not([data-empty="true"]) > .nx-chat-composer { margin-bottom: 0; padding-block: 0; }
   }
 }

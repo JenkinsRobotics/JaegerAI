@@ -1,10 +1,11 @@
 """Run the built Nexus UI with offline services and an ephemeral browser profile."""
+import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-import sys
-from playwright.sync_api import sync_playwright, expect
+
+from playwright.sync_api import expect, sync_playwright
 
 
 class Static(SimpleHTTPRequestHandler):
@@ -24,7 +25,7 @@ def smoke(page, url):
     field = page.locator('.nx-chat-input:visible').first
     expect(field).to_be_visible()
     for w,h,k in [(390,844,345),(844,390,195),(440,640,351),(293,427,234)]:
-        page.set_viewport_size(dict(width=w,height=h))
+        page.set_viewport_size({'width': w,'height': h})
         page.wait_for_timeout(300)
         # Offline fixture: enable local keystrokes only; never submit.
         field.evaluate("el => el.disabled = false")
@@ -43,6 +44,11 @@ def smoke(page, url):
             print(w,height,box)
             assert box and box['y'] >= 0 and box['y']+box['height'] <= h-height+1
             assert abs(page.locator('.jg-shell').bounding_box()['height']-(h-height)) < 2
+            if height and w == 293:
+                retry = page.locator('.nx-chat-offline-retry:visible').first.bounding_box()
+                dock = page.locator('.nx-chat-composer:visible').first.bounding_box()
+                assert retry and dock and retry['y'] + retry['height'] <= dock['y'] + 1
+                assert dock['y'] + dock['height'] <= h-height+1
         # Simulate WebKit reporting both a smaller viewport and a pan.
         page.evaluate("""k => {
             Object.defineProperties(visualViewport, {
@@ -67,11 +73,11 @@ def smoke(page, url):
         expect(page.locator('.jg-shell')).to_have_attribute('data-keyboard-open','false')
         # Some hosts resize the layout itself while also delivering the native frame.
         page.evaluate("k => window.dispatchEvent(new CustomEvent('jaeger:ios-keyboard',{detail:{visible:true,height:k}}))",k)
-        page.set_viewport_size(dict(width=w,height=h-k))
+        page.set_viewport_size({'width': w,'height': h-k})
         page.wait_for_timeout(300)
         shell = page.locator('.jg-shell').bounding_box()
         assert abs(shell['height']-(h-k)) < 2, (shell,h-k)
-        page.set_viewport_size(dict(width=w,height=h))
+        page.set_viewport_size({'width': w,'height': h})
         page.evaluate("() => window.dispatchEvent(new CustomEvent('jaeger:ios-keyboard',{detail:{visible:false,height:0}}))")
     assert not errors, errors
 

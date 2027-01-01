@@ -286,6 +286,52 @@ def open_group_room(page, safe: dict, viewport_id: str, failures: list[str]) -> 
 
 
 
+def check_new_chat(browser, base_url, failures):
+    """A plain resize on focus must leave room for the draft on a folded cover."""
+    page = browser.new_page(viewport={"width": 1440, "height": 900}, is_mobile=True, has_touch=True)
+    page.route("**/*", lambda route: handle_route(route, route.request, base_url))
+    page.route("**/health", lambda route: route.fulfill(json={"ok": True, "status": "ok"}))
+    page.route("**/v1/sessions**", lambda route: route.fulfill(json={"ok": True, "sessions": [], "groups": []}))
+    page.route_web_socket("**/v1/rpc/ws*", lambda ws: ws.on_message(
+        lambda raw: ws.send(json.dumps({"jsonrpc": "2.0", "id": json.loads(raw).get("id"), "result": {"ok": True}}))
+    ))
+    try:
+        page.goto(base_url + "/?welcome#/chat", wait_until="domcontentloaded")
+        page.locator("#nx-flight").wait_for(state="detached", timeout=5000)
+        greeting = page.locator(".nx-chat-start").first
+        greeting.wait_for(timeout=6000)
+        box = page.locator(".nx-chat-input:visible").first
+        for w, h, visible in [(293, 427, 193), (440, 640, 289)]:
+            page.set_viewport_size({"width": w, "height": h})
+            page.wait_for_function("w => innerWidth === w && !document.querySelector('.jg-shell[data-keyboard-open=true]')", arg=w, timeout=3000)
+            box.fill("First line\nSecond line", timeout=5000)
+            page.set_viewport_size({"width": w, "height": visible})
+            page.keyboard.type("!")
+            page.locator('.jg-shell[data-keyboard-open="true"]').wait_for(timeout=3000)
+            page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+            issues = box.evaluate("""input => {
+              const errors = [];
+              const panel = input.closest('.nx-chat-main');
+              const dock = panel.querySelector('.nx-chat-composer').getBoundingClientRect();
+              const welcome = panel.querySelector('.nx-chat-start')?.getBoundingClientRect();
+              if (welcome && welcome.bottom > dock.top+1) errors.push('greeting overlaps draft');
+              const r = input.getBoundingClientRect();
+              if (document.elementFromPoint(r.x+r.width/2, r.y+r.height/2) !== input) errors.push('draft covered');
+              if (dock.top < 0 || dock.bottom > innerHeight+1) errors.push('composer clipped');
+              if (input.scrollHeight > input.clientHeight+1) errors.push('two-line draft clipped');
+              if (document.activeElement !== input) errors.push('lost focus');
+              return errors;
+            }""")
+            if issues:
+                failures.append(f"[New chat] {w}x{visible}: {issues}")
+            page.set_viewport_size({"width": w, "height": h})
+            greeting.wait_for(timeout=3000)
+            if box.input_value() != "First line\nSecond line!":
+                failures.append(f"[New chat] {w}x{h}: lost draft")
+    finally:
+        page.close()
+
+
 def check_panel_controls(browser, base_url: str, failures: list[str]) -> None:
     """Measure before focus can silently scroll the whole panel into view."""
     page = browser.new_page(viewport={"width": 1344, "height": 918})
@@ -412,6 +458,7 @@ def run_audit(dist_dir: Path, screenshots_dir: Path | None) -> list[str]:
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch()
+            check_new_chat(browser, base_url, failures)
             for vp in VIEWPORTS:
                 ctx = browser.new_context(viewport={"width": vp["w"], "height": vp["h"]}, device_scale_factor=2)
                 page = ctx.new_page()
