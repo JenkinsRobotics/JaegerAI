@@ -128,7 +128,7 @@ export function StatusBar({ page, showWork, bar, sid, api, target, open, intro, 
               className="jg-trust-btn"
               data-tier={tier.id}
               title={`Gateway default · ${tier.hint}`}
-              disabled={trustBusy || !canSetExecutionMode}
+              disabled={trustBusy || !canSetExecutionMode || executionMode.modes.some(m => m.id === tier.id && m.disabled)}
               aria-pressed={currentMode === tier.id}
               onClick={() => {
                 if (trustBusy || currentMode === tier.id) return;

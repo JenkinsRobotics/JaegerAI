@@ -31,7 +31,7 @@ export const DEFAULT_EXECUTION_MODE_OPTIONS: readonly ExecutionModeOption[] = [
 export function resolveExecutionModeOptions(serverModes?: readonly ExecutionModeOption[]): ExecutionModeOption[] {
   const valid = new Set<string>(AUTONOMY_MODES);
   const byId = new Map(DEFAULT_EXECUTION_MODE_OPTIONS.map((m) => [m.id, m]));
-  if (serverModes && serverModes.length > 0) {
+  if (serverModes) {
     const filtered = serverModes
       .filter((m) => valid.has(m.id))
       .map((m) => {
@@ -43,7 +43,7 @@ export function resolveExecutionModeOptions(serverModes?: readonly ExecutionMode
           disabled: Boolean(m.disabled),
         };
       });
-    if (filtered.length > 0) return filtered;
+    return filtered;
   }
   return DEFAULT_EXECUTION_MODE_OPTIONS.map((m) => ({ ...m }));
 }
@@ -216,19 +216,23 @@ export async function runSkillImporter(
   );
 }
 
-function toExecutionMode(data: Record<string, unknown>, fallback = ''): ExecutionModeConfig {
-  const mode = str(data.autonomy_mode) || str(data.mode) || str(data.execution_mode) || fallback;
-  const options = Array.isArray(data.modes)
-    ? data.modes.map((m) => {
+export function parseExecutionModes(modes: unknown) {
+  return Array.isArray(modes)
+    ? modes.map((m) => {
         const r = rec(m);
         return {
           id: str(r.id),
-          label: str(r.label) || undefined,
-          description: str(r.description) || undefined,
+          label: str(r.label) || str(r.id),
+          description: str(r.description),
           disabled: typeof r.disabled === 'boolean' ? r.disabled : undefined,
         };
       }).filter((m) => m.id)
     : undefined;
+}
+
+function toExecutionMode(data: Record<string, unknown>, fallback = ''): ExecutionModeConfig {
+  const mode = str(data.autonomy_mode) || str(data.mode) || str(data.execution_mode) || fallback;
+  const options = parseExecutionModes(data.modes);
   return {
     mode,
     autonomy_mode: mode,

@@ -3,9 +3,7 @@ import type { TabProps } from './shared.ts';
 import { Glyph } from './Glyph.tsx';
 import {
   getAuthorizedSettings,
-  getExecutionMode,
   resolveExecutionModeOptions,
-  setExecutionMode,
   updateAuthorizedSettings,
   type AuthorizedSettingsConfig,
   type AutonomyMode,
@@ -29,11 +27,11 @@ export default function General({ gateway, open }: TabProps) {
   useEffect(() => {
     let alive = true;
     gateway.workspace?.defaultCwd?.().then((v) => { if (alive && v) setCwd(v); }).catch(() => {});
-    getExecutionMode()
+    gateway.getExecutionMode?.()
       .then((m) => {
         if (!alive) return;
-        if (m.autonomy_mode) setMode(m.autonomy_mode);
-        setServerModes(m.options);
+        if (m.autonomyMode) setMode(m.autonomyMode);
+        setServerModes(m.modes);
       })
       .catch((err: unknown) => {
         if (alive) setError(err instanceof Error ? err.message : 'Unable to load execution mode');
@@ -49,9 +47,11 @@ export default function General({ gateway, open }: TabProps) {
     setError(null);
     setNotice(null);
     try {
-      const updated = await setExecutionMode(next);
-      setMode(updated.autonomy_mode || next);
-      setNotice('Default execution mode set to ' + (updated.autonomy_mode || next) + '.');
+      if (!gateway.updateExecutionMode) throw new Error('Execution controls are unavailable.');
+      const updated = await gateway.updateExecutionMode({ autonomyMode: next });
+      if (updated.autonomyMode !== next) throw new Error('Gateway did not confirm this mode.');
+      setMode(updated.autonomyMode);
+      setNotice('Default execution mode set to ' + (updated.autonomyMode) + '.');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to update execution mode');
     } finally {
@@ -107,7 +107,7 @@ export default function General({ gateway, open }: TabProps) {
               type="radio"
               name="jg-exec-mode"
               checked={mode === m.id}
-              disabled={!mode || busy || Boolean(m.disabled)}
+              disabled={!gateway.updateExecutionMode || !mode || busy || Boolean(m.disabled)}
               onChange={() => void changeMode(m.id as AutonomyMode)}
             />
             <span>

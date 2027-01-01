@@ -1,3 +1,4 @@
+import { parseExecutionModes } from './agentConfig.ts';
 import { pluginOwnerPage } from './plugin-pages.ts';
 import { catalog, toRoutingInfo } from './modelCatalog.ts';
 export { toModelInfo, toRoutingInfo } from './modelCatalog.ts';
@@ -5174,16 +5175,7 @@ function toAutoReviewConfig(raw: unknown): AutoReviewConfig {
 }
 
 function toExecutionModeState(raw: Json): ExecutionModeState {
-  const modes: ExecutionModeOption[] = Array.isArray(raw.modes)
-    ? raw.modes
-        .filter(isRecord)
-        .map((m) => ({
-          id: text(m.id).trim(),
-          label: text(m.label).trim() || text(m.id).trim(),
-          description: text(m.description),
-        }))
-        .filter((m) => Boolean(m.id))
-    : [];
+  const modes: ExecutionModeOption[] = parseExecutionModes(raw.modes) ?? [];
   return {
     autonomyMode: text(raw.autonomy_mode).trim() || 'ask_on_write',
     elevated: raw.elevated === true,

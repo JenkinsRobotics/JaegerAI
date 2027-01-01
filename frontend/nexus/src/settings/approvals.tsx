@@ -229,10 +229,10 @@ export default function Page({ gateway, open }: TabProps) {
                 <button
                   type="button"
                   aria-current={active || undefined}
-                  disabled={savingMode || active}
+                  disabled={savingMode || active || mode.disabled}
                   onClick={() => void handleSelectMode(mode.id)}
                 >
-                  {active ? 'Active' : savingMode ? 'Saving…' : 'Use mode'}
+                  {active ? 'Active' : mode.disabled ? 'Unavailable' : savingMode ? 'Saving…' : 'Use mode'}
                 </button>
               </div>
             );

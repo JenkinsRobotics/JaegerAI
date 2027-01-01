@@ -216,6 +216,7 @@ export type AutoReviewConfig = {
 export type AutoReviewConfigPatch = Partial<AutoReviewConfig>;
 
 export type ExecutionModeOption = {
+  disabled?: boolean;
   id: string;
   label: string;
   description: string;
