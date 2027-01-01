@@ -169,6 +169,9 @@ def test_command_key(
     # the command's exit status. Keep rejecting pipelines and file redirects.
     command = _SAME_DIRECTORY.sub("", command, count=1)
     command = _MERGE_STDERR.sub("", command, count=1)
+    # Jaeger already sets this in workspace_shell_env. Accept the exact redundant
+    # assignment, never arbitrary environment overrides or a shell wrapper.
+    command = re.sub(r"^PYTHONDONTWRITEBYTECODE=1[ \t]+", "", command, count=1)
     if not command or any(char in command for char in "\n\r;&|<>()`$"):
         return None
     try:

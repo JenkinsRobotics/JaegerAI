@@ -432,3 +432,15 @@ def test_test_execution_receipt_matches_the_active_turn(tmp_path, monkeypatch, o
     monkeypatch.setattr(gateway, "stream", events)
     result = gateway.run_turn("fixture", "run the tests", str(tmp_path))
     assert result["test_run_confirmed"] is (outcome == "confirmed")
+
+
+@pytest.mark.parametrize(("prefix", "confirmed"), [
+    ("PYTHONDONTWRITEBYTECODE=1 ", True),
+    ("PYTHONPATH=elsewhere ", False),
+    ("PYTHONDONTWRITEBYTECODE=1 echo ok && ", False),
+    ("PYTHONDONTWRITEBYTECODE=1 OTHER=value ", False),
+])
+def test_cache_free_environment_prefix_only(tmp_path, prefix, confirmed):
+    args = {"command": prefix + "python3 -m unittest test_calc.py -v"}
+    data = {"ok": True, "output": "-" * 70 + "\nRan 1 test in 0.001s\n\nOK"}
+    assert gateway._confirmed_python_suite(args, data, tmp_path) is confirmed
