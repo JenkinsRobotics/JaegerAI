@@ -13,6 +13,7 @@ import { parseCoordinationMetadata } from './coordination-model.ts';
 import { summarize } from './format.ts';
 import { extractToolFiles, formatToolArgs, formatToolDuration, hasDisplayArgs } from './tool-card-model.ts';
 import type { Gateway, MessageReactionEntry, RequestDecision, SessionDiffInfo, SubagentRun } from '../gateway/index.ts';
+import { activitySummary } from './activity-summary.ts';
 import { AgentBlobAvatar } from './AgentBlobAvatar.tsx';
 import { GroupTypingStrip } from './GroupRoomControls.tsx';
 import { AlertPillRow, CheckpointPill, CopyMeta, ModelReceipt } from './ReplyDetails.tsx';
@@ -454,7 +455,6 @@ const RowView = memo(function RowView({
       agentName;
     const rowRole =
       typeof meta?.sender_role === 'string' && meta.sender_role.trim() ? meta.sender_role.trim() : '';
-    const isGroupMsg = isGroup || meta?.kind === 'group_reply' || Boolean(senderId);
     const coreMessageId = typeof meta?.core_message_id === 'string' ? meta.core_message_id : undefined;
     const reactions = Array.isArray(meta?.reactions) ? (meta.reactions as MessageReactionEntry[]) : [];
     const replyMeta = meta?.reply_to && typeof meta.reply_to === 'object' ? (meta.reply_to as Record<string, unknown>) : null;
@@ -469,16 +469,7 @@ const RowView = memo(function RowView({
     return (
       <div className="nx-chat-row nx-chat-row-assistant" data-message-id={row.id}>
         <div className="nx-chat-assistant-head">
-          {isGroupMsg ? (
-            <AgentBlobAvatar
-              agentId={senderId || rowSpeaker}
-              name={rowSpeaker}
-              isPrimary={!senderId || senderId === 'jaeger'}
-              size={24}
-            />
-          ) : (
-            <img className="nx-chat-assistant-avatar" src="jaeger-mark.svg" alt="" width={24} height={24} />
-          )}
+          <AgentBlobAvatar agentId={senderId || rowSpeaker} name={rowSpeaker} size={28} />
           <span className="nx-chat-assistant-name">{rowSpeaker}</span>
           <ModelReceipt value={meta?.model_receipt} />
           {rowRole ? <span className="nx-chat-meta-time">{rowRole}</span> : null}
@@ -526,9 +517,7 @@ const RowView = memo(function RowView({
         {row.error && row.error !== row.content ? <div className="nx-chat-inline-error">{row.error}</div> : null}
         {row.thinking ? <Reasoning text={row.thinking} /> : null}
         {row.tools?.length ? (
-          <div className="nx-chat-tools">
-            {row.tools.map((tool) => <ToolCard key={tool.callId} tool={tool} onOpenReview={onOpenReview} />)}
-          </div>
+          <ActivityCard tools={row.tools} onOpenReview={onOpenReview} />
         ) : null}
         {row.content ? <Markdown text={row.content} onPopOut={onPopOutCode} /> : null}
         {reactionPickerOpen && onToggleReaction ? (
@@ -663,15 +652,13 @@ function ReplyView({
       data-message-id={reply.id}
     >
       <div className="nx-chat-assistant-head">
-        <img className="nx-chat-assistant-avatar" src="jaeger-mark.svg" alt="" width={24} height={24} />
+        <AgentBlobAvatar name={agentName} size={28} />
         <span className="nx-chat-assistant-name">{agentName}</span>
         <ModelReceipt value={reply.modelReceipt} />
       </div>
       {reply.reasoning ? <Reasoning text={reply.reasoning} open={streaming && !reply.answer} /> : null}
       {reply.tools.length ? (
-        <div className="nx-chat-tools">
-          {reply.tools.map((tool) => <ToolCard key={tool.callId} tool={tool} onOpenReview={onOpenReview} />)}
-        </div>
+        <ActivityCard tools={reply.tools} onOpenReview={onOpenReview} />
       ) : null}
       {reply.answer && reply.answer !== reply.error ? <Markdown text={reply.answer} streaming={streaming} onPopOut={onPopOutCode} /> : null}
       {streaming ? <span className="nx-chat-caret" aria-hidden="true" /> : null}
@@ -687,6 +674,21 @@ function ReplyView({
   );
 }
 
+
+function ActivityCard({ tools, onOpenReview }: { tools: ToolCall[]; onOpenReview?: () => void }) {
+  const cards = <div className="nx-chat-tools">
+    {tools.map(tool => <ToolCard key={tool.callId} tool={tool} onOpenReview={onOpenReview} />)}
+  </div>;
+  if (tools.length === 1 || tools.some(t => t.status === 'running' ||
+      t.tool === 'supervised_browser' || t.tool === 'open_in_browser')) return cards;
+  const states = tools.map(tool => tool.status);
+  return (
+    <details className="nx-activity" data-failed={states.includes('error')}>
+      <summary><span aria-live="polite">{activitySummary(states)}</span></summary>
+      {cards}
+    </details>
+  );
+}
 
 export function ToolCard({ tool, onOpenReview }: { tool: ToolCall; onOpenReview?: () => void }) {
   const [expanded, setExpanded] = useState(false);
