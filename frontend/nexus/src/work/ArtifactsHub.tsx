@@ -24,6 +24,7 @@ import {
   type CreatedArtifactItem,
   type KnowledgeEntryItem,
 } from './artifactsModel.ts';
+import { assetKey, type WorkItem } from './workNavigation.ts';
 import './artifacts-hub.css';
 
 type HubFilter = 'all' | 'creating' | 'created' | 'knowledge';
@@ -36,6 +37,7 @@ function isArtifactRow(x: unknown): x is CreatedArtifactItem {
     !!row &&
     (row.kind === 'image' || row.kind === 'file' || row.kind === 'link') &&
     typeof row.id === 'string' &&
+    typeof row.sessionId === 'string' &&
     typeof row.label === 'string'
   );
 }
@@ -62,8 +64,8 @@ function groupKindLabel(kind: 'goal' | 'project' | 'session' | 'unlinked'): stri
 
 export function ArtifactsHub({
   gateway,
-  onOpenTab,
-  onFindAsset,
+  onBrowse,
+  onOpenWork,
   filters: { filter, query },
   onFiltersChange,
   onOpenChat,
@@ -72,9 +74,9 @@ export function ArtifactsHub({
   gateway: Gateway;
   filters: ArtifactFilters;
   onFiltersChange: (next: ArtifactFilters) => void;
-  onOpenTab: (tab: 'library' | 'live' | 'board' | 'plans') => void;
+  onBrowse: (tab: 'library' | 'live' | 'board' | 'plans') => void;
   onOpenChat: (sessionId?: string) => void;
-  onFindAsset: (label: string) => void;
+  onOpenWork: (item: WorkItem) => void;
   onNavigate: (dest: string) => void;
 }) {
   const [revision, setRevision] = useState(0);
@@ -196,8 +198,8 @@ export function ArtifactsHub({
                 onClick={() => onFiltersChange({ filter: 'all', query: '' })}>Clear filters</button>
             ) : (
               <>
-                <button type="button" className="jg-art-link-btn" onClick={() => onOpenTab('plans')}>View plans</button>
-                <button type="button" className="jg-art-link-btn" onClick={() => onOpenTab('library')}>Open library</button>
+                <button type="button" className="jg-art-link-btn" onClick={() => onBrowse('plans')}>View plans</button>
+                <button type="button" className="jg-art-link-btn" onClick={() => onBrowse('library')}>Open library</button>
               </>
             )}
           </div>
@@ -236,14 +238,14 @@ export function ArtifactsHub({
                     <div className="jg-art-track is-creating">
                       <div className="jg-art-track-head">
                         <span>In progress ({group.inFlight.length})</span>
-                        <button type="button" className="jg-art-inline-btn" onClick={() => onOpenTab('board')}>
+                        <button type="button" className="jg-art-inline-btn" onClick={() => onBrowse('board')}>
                           Board →
                         </button>
                       </div>
                       <ul>
                         {group.inFlight.slice(0, 4).map((w) => (
                           <li key={w.id}>
-                            <button type="button" className="jg-art-row-btn" onClick={() => onOpenTab('live')}>
+                            <button type="button" className="jg-art-row-btn" onClick={() => onOpenWork({ kind: 'task', id: w.id, label: w.title })}>
                               <span className="jg-art-row-title">{w.title}</span>
                               <span className="jg-art-row-tags">
                                 <span className="jg-art-state-pill">{w.state.replaceAll('_', ' ')}</span>
@@ -266,17 +268,17 @@ export function ArtifactsHub({
                     <div className="jg-art-track is-created">
                       <div className="jg-art-track-head">
                         <span>Created ({group.created.length})</span>
-                        <button type="button" className="jg-art-inline-btn" onClick={() => onOpenTab('library')}>
+                        <button type="button" className="jg-art-inline-btn" onClick={() => onBrowse('library')}>
                           Library →
                         </button>
                       </div>
                       <ul>
                         {group.created.slice(0, 4).map((asset) => (
-                          <li key={asset.id}>
+                          <li key={assetKey(asset)}>
                             <button
                               type="button"
                               className="jg-art-row-btn"
-                              onClick={() => onFindAsset(asset.label)}
+                              onClick={() => onOpenWork({ kind: 'asset', id: asset.id, label: asset.label, sessionId: asset.sessionId })}
                             >
                               <span className="jg-art-asset-label">
                                 {assetIcon(asset.kind)}
@@ -304,7 +306,7 @@ export function ArtifactsHub({
               <BookOpen size={15} /> Knowledge ({visibleKnowledge.length})
             </h3>
             <div className="jg-art-section-actions">
-              <button type="button" className="jg-art-inline-btn" onClick={() => onOpenTab('library')}>
+              <button type="button" className="jg-art-inline-btn" onClick={() => onBrowse('library')}>
                 Library →
               </button>
             </div>

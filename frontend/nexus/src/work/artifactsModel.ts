@@ -3,6 +3,7 @@
 // back to the objective, work item, agent, or session that produced it.
 
 import type { AutonomyBoardState, Goal } from '../Work.tsx';
+import { assetKey } from './workNavigation.ts';
 import type { ProjectRecord } from '../gateway/projectsPlans.ts';
 
 type AutonomyBoardItem = NonNullable<AutonomyBoardState['items']>[number];
@@ -123,15 +124,15 @@ export function buildArtifactRelationships(input: {
       });
 
     const matchingCreated = created.filter((asset) => {
-      if (claimedCreatedIds.has(asset.id)) return false;
+      if (claimedCreatedIds.has(assetKey(asset))) return false;
       if (asset.goalId && asset.goalId === goal.goal_id) {
-        claimedCreatedIds.add(asset.id);
+        claimedCreatedIds.add(assetKey(asset));
         return true;
       }
       if (!goalKey || goalKey.length < 3) return false;
       const hay = normalizeToken(`${asset.label} ${asset.sessionTitle} ${asset.value}`);
       if (hay.includes(goalKey)) {
-        claimedCreatedIds.add(asset.id);
+        claimedCreatedIds.add(assetKey(asset));
         return true;
       }
       return false;
@@ -155,14 +156,14 @@ export function buildArtifactRelationships(input: {
     const projKey = normalizeToken(proj.name);
     if (!projKey || projKey.length < 3) continue;
     const matchingCreated = created.filter((asset) => {
-      if (claimedCreatedIds.has(asset.id)) return false;
+      if (claimedCreatedIds.has(assetKey(asset))) return false;
       if (asset.projectId && asset.projectId === proj.id) {
-        claimedCreatedIds.add(asset.id);
+        claimedCreatedIds.add(assetKey(asset));
         return true;
       }
       const hay = normalizeToken(`${asset.label} ${asset.sessionTitle} ${asset.value}`);
       if (hay.includes(projKey)) {
-        claimedCreatedIds.add(asset.id);
+        claimedCreatedIds.add(assetKey(asset));
         return true;
       }
       return false;
@@ -206,7 +207,7 @@ export function buildArtifactRelationships(input: {
   // 4. Remaining created artifacts grouped by originating Session (Session -> Created Assets)
   const bySession = new Map<string, { title: string; items: CreatedArtifactItem[] }>();
   for (const asset of created) {
-    if (claimedCreatedIds.has(asset.id)) continue;
+    if (claimedCreatedIds.has(assetKey(asset))) continue;
     const entry = bySession.get(asset.sessionId) ?? {
       title: asset.sessionTitle || 'Conversation Outputs',
       items: [],

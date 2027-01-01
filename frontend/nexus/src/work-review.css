@@ -8,12 +8,10 @@
   min-width: 0; max-width: 100%; color: inherit; font: inherit; padding: 6px 8px; border-radius: 7px;
   border: 1px solid var(--aether-color-border-control); background: var(--aether-color-bg-rail);
 }
-.review-controls, .review-capture, .review-import, .review-views, .review-actions, .review-log, .focus-meta {
+.review-controls, .review-capture, .review-import, .review-actions, .review-log, .focus-meta {
   display: flex; align-items: center; flex-wrap: wrap; gap: 7px;
 }
 .review-controls { justify-content: space-between; align-items: flex-start; }
-.review-views button { padding: 4px 7px; border: 1px solid transparent; border-radius: 7px; background: transparent; font-size: 12px; }
-.review-views button[aria-pressed="true"] { border-color: var(--aether-color-border-control); background: var(--aether-color-bg-hover); }
 .review-capture { margin-block: 12px; align-items: stretch; }
 .review-capture input { flex: 1 1 160px; }
 .review-capture button, .focus-meta button { display: inline-flex; align-items: center; gap: 4px; }

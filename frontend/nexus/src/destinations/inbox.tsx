@@ -26,7 +26,6 @@ import { ArrowLeft, LoaderCircle, RefreshCw } from 'lucide-react';
 import type { ChannelDraft } from '../gateway/types';
 import type { PageProps } from './shared';
 import './inbox.css';
-import { TabBar } from '../ui/TabBar.tsx';
 
 // Active profile, display-safe scheduled results only, not notifications.
 // read('inbox') -> {items: Item[]} newest first, delivered_at in Unix seconds.
@@ -284,19 +283,16 @@ export default function Page({ gateway, go, back }: PageProps) {
           {activeBusy ? <LoaderCircle size={16}/> : <RefreshCw size={16}/>}
         </button>
         {canDrafts && !selected && !selectedDraft && (
-          <TabBar
-            tabs={[
-              { id: 'results', label: 'Results' },
-              { id: 'drafts', label: 'Drafts', count: pendingDraftCount },
-            ]}
-            active={tab}
-            onSelect={(nextTab) => {
-              setTab(nextTab as 'results' | 'drafts');
-              if (nextTab === 'results') setDraftNotice('');
+          <select className="jg-work-filter" aria-label="Inbox sections" value={tab}
+            onChange={event => {
+              const next = event.target.value as 'results' | 'drafts';
+              setTab(next);
+              if (next === 'results') setDraftNotice('');
               else setDraftError('');
-            }}
-            ariaLabel="Inbox sections"
-          />
+            }}>
+            <option value="results">Results</option>
+            <option value="drafts">Drafts ({pendingDraftCount})</option>
+          </select>
         )}
         {tab === 'results'
           ? (selected

@@ -96,8 +96,8 @@
 .work-autonomy-title h2 { margin: 0; font-size: 15px; }
 .work-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .work-board-toolbar, .work-log-toolbar { margin-bottom: 16px; }
-.work-board-toolbar select { margin-inline-end: auto; }
-.work-board-toolbar select, .work-feed-filter {
+.work-board-toolbar { justify-content: flex-end; }
+.work-feed-filter {
   min-height: var(--page-control);
   max-width: 100%;
   border: 1px solid var(--border-subtle);
@@ -125,9 +125,6 @@
 .work-pill { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; background: var(--aether-color-bg-panel); border: 1px solid var(--aether-color-border-subtle); color: var(--aether-color-text-dim); text-transform: capitalize; }
 .work-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .work-section-head h2 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 7px; }
-.work-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
-.work-tab { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--aether-color-border-subtle); background: transparent; color: var(--aether-color-text-dim); font-size: 11.5px; cursor: pointer; }
-.work-tab.on { background: var(--aether-color-bg-panel); color: var(--aether-color-text); border-color: var(--aether-color-border-control); font-weight: 600; }
 .work-mini-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--aether-color-border-control); background: var(--aether-color-bg-panel); color: var(--aether-color-text-soft, var(--aether-color-text)); font-size: 11.5px; cursor: pointer; }
 .work-run-btn { border-color: var(--aether-color-accent); color: var(--aether-color-accent); font-weight: 600; }
 .work-flag { font-size: 12px; color: var(--aether-color-warning, var(--aether-color-accent)); font-weight: 500; }

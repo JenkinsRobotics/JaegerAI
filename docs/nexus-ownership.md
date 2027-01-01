@@ -5,7 +5,7 @@ Frontend paths relative to frontend/nexus/src. Gateway paths relative to package
 | Domain | Authoritative interface | Consumers and conflict rule |
 |---|---|---|
 | Navigation | registry/destinations.ts | Both shells, palette, Market and overlapping panels derive labels. Panel geometry belongs to registry/panels.ts. |
-| Artifacts | work/WorkView.tsx | The work destination owns one row of views. The selected view restores from `#/work/<id>`. Board modes and Library filters stay local to their views. |
+| Artifacts | work/WorkView.tsx | Work sections use Chat’s secondary sidebar and narrow drawer. Only opened records get closable tabs. Reload restores the section from `#/work/<id>`. Open records stay in memory. |
 | Pins and capabilities | routes_market_sidebar.py; plugin_runtime.py | Pins are not installs. app-shell/useMarketTabs.ts caches locally; server list wins on successful reload. Old mac/creator keys map to System/Studio. Device tab order belongs to registry/PhoneTabs.tsx. |
 | Agent profiles | routes_agent_profiles.py | A profile is not a running agent. |
 | Chats | routes_sessions.py and session_repo.py | Session ID, not visible title or tab, identifies a conversation. |

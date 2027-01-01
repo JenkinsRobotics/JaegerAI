@@ -21,7 +21,9 @@ test('TabBar.tsx implements role=tablist, role=tab, roving tabIndex, and Arrow/H
   assert.match(tabBarSrc, /role="tablist"/);
   assert.match(tabBarSrc, /role="tab"/);
   assert.match(tabBarSrc, /aria-selected=\{selected\}/);
-  assert.match(tabBarSrc, /tabIndex=\{selected \? 0 : -1\}/);
+  // Browsing a section leaves no selected record. Keep one keyboard entry point.
+  assert.match(tabBarSrc, /const hasSelection = tabs\.some\(tab => tab\.id === active\)/);
+  assert.match(tabBarSrc, /tabIndex=\{selected \|\| \(!hasSelection && index === 0\) \? 0 : -1\}/);
   assert.match(tabBarSrc, /event\.key === 'Home'/);
   assert.match(tabBarSrc, /event\.key === 'End'/);
   assert.match(tabBarSrc, /event\.key === 'ArrowRight'/);

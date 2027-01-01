@@ -32,8 +32,6 @@ import { nativeThemeToNotify } from './shell/nativeThemeGate.ts';
 import { applyMacSceneBudget, installSceneBudgetScheduler } from './shell/sceneBudget.ts';
 import './shell/scene-budget.css';
 import { composerDraftStore } from './chat/composer-store.ts';
-import { appendReviewDraft } from './work/reviewDraft.ts';
-import { WorkReviewBridge } from './work/WorkReviewBridge.tsx';
 import { Workbench } from './workbench/Workbench.tsx';
 import { LayoutsDrawer } from './workbench/LayoutsDrawer.tsx';
 import { AvatarPanel } from './workbench/AvatarPanel.tsx';
@@ -54,8 +52,8 @@ import { StatusBar } from './status/StatusBar.tsx';
 import { StatusSheet, type StatusSheetSection } from './status/StatusSheet.tsx';
 import { onOpenStatusSheet } from './status/statusEvents.ts';
 import { openStatusSheetView } from './status/status-sheet-state.ts';
-import { WorkView, workTabFromHash, type WorkTabId } from './work/WorkView.tsx';
-import type { ArtifactFilters } from './work/ArtifactsHub.tsx';
+import { WorkView, useWorkNavigation } from './work/WorkView.tsx';
+import { workSectionFromHash } from './work/workNavigation.ts';
 import { TabBar } from './ui/TabBar.tsx';
 import { ShortcutHelpModal } from './ui/ShortcutHelpModal.tsx';
 import { matchNavigationShortcut } from './ui/keyboardShortcuts.ts';
@@ -78,7 +76,6 @@ import NavNotifications from './destinations/notifications.tsx';
 const SettingsHome = lazy(() => import('./settings/SettingsHome.tsx').then(m => ({ default: m.SettingsHome })));
 const LazyWorldviewPane = lazy(() => import('./worldview/WorldviewPane.tsx').then((m) => ({ default: m.WorldviewPane })));
 const LazyLiveOffice = lazy(() => import('./LiveOffice.tsx').then((m) => ({ default: m.LiveOffice })));
-const LazyWork = lazy(() => import('./Work.tsx').then((m) => ({ default: m.Work })));
 const LazyShell = lazy(() => import('./Shell.tsx').then((m) => ({ default: m.Shell })));
 const LazyShellSettings = lazy(() => import('./Shell.tsx').then((m) => ({ default: m.Settings })));
 const LazyLogs = lazy(() => import('./Logs.tsx').then((m) => ({ default: m.Logs })));
@@ -165,8 +162,9 @@ function App() {
   const [chatRequest, setChatRequest] = useState<{ sid?: string } | undefined>(undefined);
   const [settingsRequest, setSettingsRequest] = useState<{ tab: string }>({ tab: '' });
   const [footerTarget, setFooterTarget] = useState<Target | null>(null);
-  const [workTab, setWorkTab] = useState<WorkTabId>(() => workTabFromHash(location.hash) ?? 'artifacts');
-  const [artifactFilters, setArtifactFilters] = useState<ArtifactFilters>({ filter: 'all', query: '' });
+  const work = useWorkNavigation(workSectionFromHash(location.hash));
+  const dockedWork = useWorkNavigation('board');
+  const { select: selectWork, toggle: toggleWork } = work;
   const [statusSheetOpen, setStatusSheetOpen] = useState(false);
   const [statusSheetSection, setStatusSheetSection] = useState<StatusSheetSection>('overview');
   const [macTab, setMacTab] = useState<'monitor' | 'droid' | 'stack'>('monitor');
@@ -201,7 +199,7 @@ function App() {
     const disposeSizeClass = installViewportSizeClass();
     const disposeObstruction = installHardwareObstructionSensor();
     runtime.start();
-    if (workTabFromHash(location.hash)) runtime.navigate('work');
+    if (workSectionFromHash(location.hash)) runtime.navigate('work');
     if (location.hash.startsWith('#/settings')) {
       const tab = location.hash.slice('#/settings'.length).replace(/^\//, '');
       setSettingsRequest({ tab });
@@ -355,7 +353,7 @@ function App() {
         else if (nav === 'help.closeShortcuts') setShortcutsOpen(false);
         else if (nav === 'nav.chat') runtime.navigate('chat');
         else if (nav === 'nav.work') runtime.navigate('work');
-        else if (nav === 'nav.liveWork') { setWorkTab('live'); runtime.navigate('work'); }
+        else if (nav === 'nav.liveWork') { selectWork('live'); runtime.navigate('work'); }
         else if (nav === 'nav.agents') runtime.navigate('agents');
         else if (nav === 'nav.settings') runtime.navigate('settings');
         return;
@@ -400,22 +398,22 @@ function App() {
       return;
     }
     if (rawId === 'library' || rawId === 'research') {
-      setWorkTab('library');
+      selectWork('library');
       runtime.navigate('work');
       return;
     }
     if (rawId === 'artifacts') {
-      setWorkTab('artifacts');
+      selectWork('artifacts');
       runtime.navigate('work');
       return;
     }
     if (rawId === 'routines' || rawId === 'automations') {
-      setWorkTab('routines');
+      selectWork('routines');
       runtime.navigate('work');
       return;
     }
     if (rawId === 'inbox') {
-      setWorkTab('inbox');
+      selectWork('inbox');
       runtime.navigate('work');
       return;
     }
@@ -439,6 +437,10 @@ function App() {
       });
       return;
     }
+    if (rawId === 'work' && pageRef.current === 'work') {
+      toggleWork();
+      return;
+    }
     const target = resolveDestinationId(rawId);
     if (target === 'chat' && sid) {
       setChatRequest({ sid });
@@ -448,12 +450,12 @@ function App() {
       return;
     }
     runtime.navigate(target);
-  }, []);
+  }, [toggleWork, selectWork]);
 
   const openBoard = useCallback(() => {
-    setWorkTab('board');
-    navigate('work');
-  }, [navigate]);
+    selectWork('board');
+    runtime.navigate('work');
+  }, [selectWork]);
 
   const handleSessionChange = useCallback((sid: string | null) => {
     runtime.setSession(sid);
@@ -468,16 +470,16 @@ function App() {
   const page = snap.activePage;
   useEffect(() => {
     if (page === 'work') {
-      history.replaceState(history.state, '', '#/work/' + workTab);
-    } else if (workTabFromHash(location.hash)) {
+      history.replaceState(history.state, '', '#/work/' + work.state.section);
+    } else if (workSectionFromHash(location.hash)) {
       history.replaceState(history.state, '', location.pathname + location.search);
     }
-  }, [page, workTab]);
+  }, [page, work.state.section]);
 
   const Popup = footerTarget?.panel === 'account' ? NavAccount : footerTarget?.panel === 'notifications' ? NavNotifications : null;
 
   function renderSecondaryPage() {
-    if (page === 'chat') return null;
+    if (page === 'chat' || page === 'work') return null;
 
     if (page === 'settings') {
       return <Suspense fallback={<p role="status">Loading Settings…</p>}>
@@ -527,21 +529,6 @@ function App() {
             toggle={(id) => void marketTabs.toggle(id)}
           />
         </div>
-      );
-    }
-
-    if (page === 'work') {
-      return (
-        <WorkView
-          tab={workTab}
-          onTabChange={setWorkTab}
-          filters={artifactFilters}
-          onFiltersChange={setArtifactFilters}
-          gateway={gateway}
-          sessionId={snap.activeSessionId ?? undefined}
-          onOpenChat={(sid) => navigate('chat', sid)}
-          onNavigate={navigate}
-        />
       );
     }
 
@@ -643,7 +630,7 @@ function App() {
           statusBar={
             <StatusBar
               page={page}
-              showWork={() => { setWorkTab('live'); navigate('work'); }}
+              showWork={() => { selectWork('live'); runtime.navigate('work'); }}
               bar={bar}
               sid={snap.activeSessionId}
               api={gateway.footer}
@@ -727,13 +714,10 @@ function App() {
                   <LazyLiveOffice onOpenChat={() => navigate('chat')} onOpenWork={openBoard} onOpenLogs={() => navigate('logs')} />
                 </Suspense>
               }
-              work={
-                <div className="nx-settings-scroll">
-                  <Suspense fallback={<p className="nx-zone-empty">Loading Work &amp; Queue…</p>}>
-                    <WorkReviewBridge sessionId={snap.activeSessionId ?? undefined} openChat={() => navigate('chat')}><LazyWork session={snap.activeSessionId ?? undefined} canJump={() => false} onCoachDraft={(text) => { appendReviewDraft(composerDraftStore, runtime.getSnapshot().activeSessionId, text); navigate('chat'); }} onJump={() => navigate('chat')} /></WorkReviewBridge>
-                  </Suspense>
-                </div>
-              }
+              work={page === 'chat' && (
+                <WorkView navigation={dockedWork} sessionId={snap.activeSessionId ?? undefined}
+                  gateway={gateway} onNavigate={navigate} onOpenChat={sid => navigate('chat', sid)} />
+              )}
               machine={
                 <div className="nx-settings-scroll">
                   <Suspense fallback={<p className="nx-zone-empty">Loading Machine &amp; Droid…</p>}>
@@ -743,6 +727,14 @@ function App() {
               }
             />
           </div>
+          <WorkView
+            foreground={page === 'work'}
+            navigation={work}
+            gateway={gateway}
+            sessionId={snap.activeSessionId ?? undefined}
+            onOpenChat={(sid) => navigate('chat', sid)}
+            onNavigate={navigate}
+          />
           {renderSecondaryPage()}
         </AppShell>
       </BesideChat.Provider>

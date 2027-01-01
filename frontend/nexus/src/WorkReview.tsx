@@ -126,9 +126,10 @@ export function WorkReview({sources, onCoachDraft, sessionId}: {sources: WorkSou
     <div className="review-board">
       <section className="review-queue" aria-label="Work inbox and actions">
         <div className="review-controls">
-          <div className="review-views" aria-label="Work view">
-            {views.map(([id, name]) => <button type="button" key={id} aria-pressed={view === id} onClick={() => {setView(id); setTier('');}}>{name}</button>)}
-          </div>
+          <select className="jg-work-filter" aria-label="Work view" value={view}
+            onChange={event => { setView(event.target.value); setTier(''); }}>
+            {views.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
           <select aria-label="Filter by life area" value={area} onChange={event => setArea(event.target.value)}>
             <option value="">All life areas</option>
             {[...new Set([...(coaching?.areas ?? []), ...items.flatMap(item => item.area ? [item.area] : [])])].map(name =>

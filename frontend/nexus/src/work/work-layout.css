@@ -1,5 +1,6 @@
 /* Only the Artifacts destination owns this frame. Office also uses jg-work-shell. */
 .jg-artifacts {
+  flex: 1 1 0;
   container: artifacts / inline-size;
   background: var(--workspace-background);
   --jg-surface-canvas: var(--workspace-background);
@@ -17,55 +18,89 @@
   --work-top: 16px;
 }
 
+.jg-work-space { flex: 1 1 0; }
+.jg-work-space[hidden] { display: none; }
+.nx-edge-sheet .nx-rail:has(.jg-work-sections) .nx-rail-head {
+  display: flex;
+  padding-top: calc(12px + var(--safe-top, 0px));
+}
+.nx-edge-sheet:has(.jg-work-sections) .nx-edge-close { width: 44px; height: 44px; }
+.nx-chat .jg-work-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 12px 16px;
+}
+.nx-chat .jg-work-sections h2 {
+  margin: 0 10px 6px;
+  font: 600 .78rem/1.5 var(--font-sans);
+  color: var(--ink-secondary);
+}
+.nx-chat .jg-work-sections button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--ink-secondary);
+  background: transparent;
+  font: 500 .875rem/1.4 var(--font-sans);
+  text-align: start;
+  cursor: pointer;
+}
+.nx-chat .jg-work-sections button:hover,
+.jg-work-header .nx-open-rail:hover { background: var(--control-hover); }
+.nx-chat .jg-work-sections button[aria-current] {
+  background: var(--control-background);
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+.nx-chat .jg-work-sections button:focus-visible { outline: 2px solid var(--border-focus); }
 .jg-work-header {
   display: flex;
   flex: none;
-  align-items: stretch;
+  align-items: center;
+  min-height: 46px;
+  gap: 8px;
+  padding-inline: 8px;
   border-bottom: 1px solid var(--border-hairline);
 }
-
-.jg-work-header .jg-tab-bar {
-  flex: 1;
-  padding-inline: max(4px, var(--work-gutter) - 12px);
+.jg-work-header > strong {
+  margin-inline: 8px;
+  font: 600 .875rem/1.4 var(--font-sans);
+  white-space: nowrap;
+}
+.jg-work-header .nx-open-rail {
+  display: grid;
+  place-items: center;
+  margin-inline-start: auto;
+  flex: none;
+  width: 34px;
+  height: 34px;
   border: none;
   background: transparent;
+  color: var(--ink-secondary);
+  border-radius: var(--radius-md);
+  cursor: pointer;
 }
-
-.jg-work-header .jg-tab-btn {
-  min-height: 46px;
-  font-size: .875rem;
-  max-width: none;
-}
-
-.jg-work-header .jg-tab-btn svg {
-  width: 1rem;
-  height: 1rem;
-  stroke-width: 1.8;
-}
-
-.jg-work-header .jg-tab-btn[aria-selected="true"] { color: var(--accent-text); }
-.jg-work-jump { display: none; }
-
-@container artifacts (width < 56rem) {
-  .jg-work-jump {
-    display: grid;
-    place-items: center;
-    position: relative;
-    flex: 0 0 44px;
-    border-inline-start: 1px solid var(--border-hairline);
-    color: var(--ink-secondary);
+.jg-work-header .jg-tab-bar { padding: 0; border: none; }
+.jg-work-header .jg-tab-item-wrap { max-width: min(220px, 100%); }
+.jg-work-header .jg-tab-item-wrap .jg-tab-btn { flex: 1 1 auto; min-width: 0; }
+.jg-work-header .jg-tab-btn span { overflow: hidden; text-overflow: ellipsis; }
+.jg-work-header .jg-tab-close { color: var(--ink-secondary); width: 30px; }
+@container artifacts (width < 36rem) {
+  .jg-work-header:has(.nx-session-tabs) > strong {
+    margin-inline: 0;
+    max-width: 38%;
+    flex: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-
-  .jg-work-jump select {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    opacity: 0;
-    cursor: pointer;
-  }
-
-  .jg-work-jump:focus-within { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 }
 
 .jg-main .jg-artifacts :is(.jg-art-hub, .jg-plans-wrap, .jg-live-host, .work-view,
@@ -93,12 +128,30 @@
   .jg-artifacts .nd-library .library-search { flex-basis: 100%; max-width: none; }
   .jg-artifacts :is(.work-feed-filter, .portal-page-sticky-bar select) { flex: 1; min-width: 0; }
 }
-.jg-artifacts .nd-inbox header .jg-tab-bar { grid-column: 1 / -1; }
-.jg-artifacts .jg-work-body .jg-tab-bar {
-  padding-inline: 0;
-  margin-block: 8px 16px;
-  background: transparent;
+.jg-work-body[hidden] { display: none; }
+.jg-work-body[data-work-view="project"] .jg-plans-wrap { grid-template-columns: minmax(0, 1fr); }
+.jg-work-filter {
+  min-height: var(--page-control);
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--control-background);
+  color: var(--ink-primary);
 }
+.jg-work-file { overflow-wrap: anywhere; }
+.jg-work-task {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+.jg-work-task:hover { text-decoration: underline; }
 
 .jg-artifacts :is(.work-view .ghost, .jg-plans-btn, .jg-live-action-btn) {
   min-height: var(--page-control);
@@ -128,6 +181,8 @@
 .jg-artifacts .work-fleet-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
 
 @media (pointer: coarse) {
+  .nx-chat .jg-work-sections button { min-height: 44px; }
+  .jg-artifacts .jg-work-header button { min-height: 44px; min-width: 44px; }
   .jg-artifacts .jg-work-body :is(button, select, input:not([type=checkbox], [type=radio])) {
     min-height: 44px;
     min-width: 44px;

@@ -17,43 +17,6 @@
   flex-wrap: wrap;
 }
 
-.jg-live-switcher {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px;
-  border-radius: var(--jg-radius-md, 10px);
-  background: var(--jg-surface-sunken);
-  border: 1px solid var(--jg-border-default);
-}
-
-.jg-live-switch-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: calc(var(--jg-radius-md, 10px) - 3px);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--jg-text-secondary);
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.jg-live-switch-btn:hover {
-  color: var(--jg-text-primary);
-  background: var(--jg-surface-subtle);
-}
-
-.jg-live-switch-btn[aria-pressed="true"] {
-  background: var(--jg-surface-elevated);
-  color: var(--jg-text-primary);
-  border-color: var(--jg-border-default);
-  font-weight: 600;
-}
-
-.jg-live-switch-btn:focus-visible,
 .jg-live-health-toggle:focus-visible,
 .jg-live-step-expand:focus-visible,
 .jg-live-action-btn:focus-visible {

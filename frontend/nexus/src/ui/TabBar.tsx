@@ -38,6 +38,7 @@ export function TabBar<T extends string = string>({
   revealActive = false,
 }: TabBarProps<T>) {
   const nav = useRef<HTMLElement>(null);
+  const hasSelection = tabs.some(tab => tab.id === active);
   useLayoutEffect(() => {
     const bar = nav.current;
     if (!revealActive || !bar) return;
@@ -45,7 +46,7 @@ export function TabBar<T extends string = string>({
       const selected = bar.querySelector<HTMLElement>('[aria-selected="true"]');
       if (!selected || bar.scrollWidth <= bar.clientWidth) return;
       const bounds = bar.getBoundingClientRect();
-      const item = selected.getBoundingClientRect();
+      const item = (selected.closest('.jg-tab-item-wrap') ?? selected).getBoundingClientRect();
       if (item.left < bounds.left || item.right > bounds.right) {
         bar.scrollLeft += item.left - bounds.left - (bounds.width - item.width) / 2;
       }
@@ -69,7 +70,7 @@ export function TabBar<T extends string = string>({
             title={tab.title}
             aria-label={tab.ariaLabel}
             aria-selected={selected}
-            tabIndex={selected ? 0 : -1}
+            tabIndex={selected || (!hasSelection && index === 0) ? 0 : -1}
             onContextMenu={tab.onContextMenu}
             onKeyDown={(event) => {
               if (tabs.length === 0) return;

@@ -17,6 +17,7 @@ import {
   Target,
   Zap,
 } from 'lucide-react';
+import { BoardQueue } from './work/BoardQueue.tsx';
 import { WorkReview } from './WorkReview.tsx';
 import './work.css';
 
@@ -333,10 +334,12 @@ function DossierPanel({ dossier }: { dossier?: GoalDossier }) {
   </details>;
 }
 
-export function Work({ session, canJump, onJump, onCoachDraft }: {
+export function Work({ session, canJump, onJump, onCoachDraft, section, taskId, onOpenTask }: {
+  section: 'mission' | 'autonomy' | 'jobs';
+  taskId?: string;
+  onOpenTask: (id: string, label: string) => void;
   session?: string; canJump: (id: number) => boolean; onJump: (id: number) => void; onCoachDraft: (text: string) => void;
 }) {
-  const [section, setSection] = useState<'mission' | 'autonomy' | 'jobs'>('mission');
   const [goals, setGoals] = useState<Goal[]>([]);
   const [goalFilter, setGoalFilter] = useState<'active' | 'paused' | 'completed' | 'all'>('active');
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -382,6 +385,20 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
     const init = { signal: controller.signal };
     const query = session ? '?session_id=' + encodeURIComponent(session) : '';
     const poll = async () => {
+      if (taskId) {
+        try {
+          const board = await workRequest<AutonomyBoardState>(workSources.board, init);
+          if (controller.signal.aborted) return;
+          setBoardState(board);
+          setFailures([]);
+        } catch {
+          if (controller.signal.aborted) return;
+          setFailures(['Task board']);
+        }
+        setLoaded(true);
+        timer = setTimeout(poll, 4000);
+        return;
+      }
       const [g, t, w, j, board, cog, dream, subs, eff, dig, dagBoard] = await Promise.allSettled([
         workRequest<{ goals: Goal[] }>(workSources.goals, init),
         workRequest<{ running: Task[]; recent: Task[] }>('/v1/live/tasks' + query, init),
@@ -419,7 +436,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
     };
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [session, jobsPath, refresh]);
+  }, [session, jobsPath, refresh, taskId]);
 
   async function addGoal() {
     if (!title.trim() || saving) return;
@@ -694,13 +711,16 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
   const needsDecisionCount = (digest?.needs_decision_cards?.length || 0) + (digest?.pending_approvals?.length || 0);
   const standingGrants = digest?.standing_grants || [];
 
+  const queue = <BoardQueue boardState={boardState} taskId={taskId} onOpenTask={onOpenTask}
+    answerDrafts={answerDrafts} setAnswerDrafts={setAnswerDrafts} moveBoardTask={moveBoardTask} />;
+
+  if (taskId) return <div className="work-view">
+    {autoNotice && <p className="work-banner" role="status">{autoNotice}</p>}
+    {failures.length ? <p role="alert">Unable to refresh task.</p> : loaded ? queue : <p role="status">Loading task…</p>}
+  </div>;
+
   return <div className="work-view">
     <div className="work-actions work-board-toolbar">
-      <select aria-label="Board view" value={section} onChange={e => setSection(e.target.value as typeof section)}>
-        <option value="mission">Mission control ({runningWorkers} running)</option>
-        <option value="autonomy">Autonomy &amp; grants ({needsDecisionCount} pending)</option>
-        <option value="jobs">Jobs &amp; review ({pendingJobs.length} pending)</option>
-      </select>
       {cfg && (
         <button type="button" className="ghost" disabled={autoBusy} onClick={() => void updateAutonomy({ enabled: !cfg.enabled }, cfg.enabled ? "Autonomy paused." : "Autonomy enabled.")}>
           {cfg.enabled ? <><Pause size={13} aria-hidden="true" /> Pause Engine</> : <><Play size={13} aria-hidden="true" /> Resume Engine</>}
@@ -761,94 +781,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
           </button>
         </form>
 
-        {(() => {
-          const allItems = boardState?.items || [];
-          const needsYou = allItems.filter(it => it.state === 'needs_person');
-          const openItems = allItems.filter(it => it.state === 'working' || it.state === 'ready' || it.state === 'waiting');
-          const settledItems = allItems.filter(it => it.state === 'done' || it.state === 'failed' || it.state === 'cancelled');
-          return (
-            <>
-              {needsYou.map(it => (
-                <article key={it.item_id} className="work-queue-row needs-you">
-                  <div className="work-queue-top">
-                    <span className="work-status" data-status="needs_person">Needs you</span>
-                    <strong>{it.title}</strong>
-                    {it.holder ? <span className="work-pill">{it.holder}</span> : null}
-                  </div>
-                  {it.question && <p className="work-queue-note">{it.question}</p>}
-                  <form
-                    className="work-steer-bar"
-                    onSubmit={e => {
-                      e.preventDefault();
-                      if ((answerDrafts[it.item_id] || '').trim()) void moveBoardTask(it.item_id, 'answer', answerDrafts[it.item_id]);
-                    }}
-                  >
-                    <input
-                      aria-label={`Answer ${it.title}`}
-                      placeholder="Reply to unblock and resume this worker immediately…"
-                      value={answerDrafts[it.item_id] || ''}
-                      onChange={e => setAnswerDrafts(prev => ({ ...prev, [it.item_id]: e.target.value }))}
-                    />
-                    <button type="submit" className="work-mini-btn" disabled={!(answerDrafts[it.item_id] || '').trim()}>
-                      <Send size={11} aria-hidden="true" /> Answer &amp; Resume
-                    </button>
-                    <button type="button" className="work-mini-btn" onClick={() => void moveBoardTask(it.item_id, 'cancel')}>Cancel</button>
-                  </form>
-                </article>
-              ))}
-
-              {openItems.length > 0 && (
-                <div className="work-queue-list">
-                  {openItems.map(it => (
-                    <div key={it.item_id} className={`work-queue-row${it.state === 'working' && !it.later_at ? ' live' : ''}`}>
-                      <div className="work-queue-top">
-                        <span className="work-status" data-status={it.state}>{it.human_status || it.state}</span>
-                        <strong>{it.title}</strong>
-                        {it.holder || it.for_bot ? <span className="work-pill">{it.holder || it.for_bot}</span> : null}
-                        {(it.needs?.length ?? 0) > 0 && it.state === 'waiting' ? <span className="work-pill">waiting on {it.needs!.length}</span> : null}
-                        <div className="work-actions" style={{ marginInlineStart: 'auto' }}>
-                          <button type="button" className="work-mini-btn" onClick={() => void moveBoardTask(it.item_id, 'done', 'Marked done by owner')}>Done</button>
-                          <button type="button" className="work-mini-btn" onClick={() => void moveBoardTask(it.item_id, 'cancel')}>Stop</button>
-                        </div>
-                      </div>
-                      {it.needs?.map(id => {
-                        const dep = allItems.find(row => row.item_id === id);
-                        return <p key={id} className="work-queue-note" style={{overflowWrap:'anywhere'}}>
-                          Depends on: {dep ? `${dep.title} · ${dep.holder || dep.for_bot || 'Unassigned'} · ${dep.human_status || dep.state}` : id}
-                        </p>;
-                      })}
-                      {it.later_note && <p className="work-queue-note">Check-back note: {it.later_note}</p>}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {openItems.length === 0 && needsYou.length === 0 && (
-                <p className="work-empty" style={{ margin: '4px 0 6px' }}>
-                  Queue is clear. Add a task above or tell Jaeger in chat to split a project across specialists.
-                </p>
-              )}
-
-              {settledItems.length > 0 && (
-                <details className="work-subblock" style={{ marginTop: 8 }}>
-                  <summary>Settled tasks ({settledItems.length})</summary>
-                  <div className="work-queue-list" style={{ marginTop: 6 }}>
-                    {settledItems.slice(0, 12).map(it => (
-                      <div key={it.item_id} className="work-queue-row">
-                        <div className="work-queue-top">
-                          <span className="work-status" data-status={it.state}>{it.human_status || it.state}</span>
-                          <strong>{it.title}</strong>
-                          <button type="button" className="work-mini-btn" style={{ marginInlineStart: 'auto' }} onClick={() => void moveBoardTask(it.item_id, 'reopen')}>Reopen</button>
-                        </div>
-                        {it.result && <p className="work-queue-note">{it.result.slice(0, 260)}</p>}
-                      </div>
-                    ))}
-                  </div>
-                </details>
-              )}
-            </>
-          );
-        })()}
+        {queue}
 
         {(boardState?.check_backs?.length ?? 0) > 0 && (
           <div className="work-subblock" style={{ marginTop: 8 }}>
@@ -1013,24 +946,13 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
         <section aria-labelledby="work-goals">
           <div className="work-section-head">
             <h2 id="work-goals"><Target size={18} aria-hidden="true" /> Persistent Goals</h2>
-            <div className="work-tabs" role="group" aria-label="Filter goals">
-              {([
-                ['active', `Active (${activeGoalCount})`],
-                ['paused', `Paused (${pausedGoalCount})`],
-                ['completed', `Done (${completedGoalCount})`],
-                ['all', `All (${goals.length})`],
-              ] as const).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={goalFilter === key}
-                  className={`work-tab${goalFilter === key ? ' on' : ''}`}
-                  onClick={() => setGoalFilter(key)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <select className="jg-work-filter" aria-label="Filter goals" value={goalFilter}
+              onChange={event => setGoalFilter(event.target.value as typeof goalFilter)}>
+              <option value="active">Active ({activeGoalCount})</option>
+              <option value="paused">Paused ({pausedGoalCount})</option>
+              <option value="completed">Done ({completedGoalCount})</option>
+              <option value="all">All ({goals.length})</option>
+            </select>
           </div>
           <form className="work-add" onSubmit={event => { event.preventDefault(); void addGoal(); }}>
             <input value={title} onChange={event => setTitle(event.target.value)} maxLength={400} placeholder="Add a persistent autonomous goal…" aria-label="Goal outcome" />

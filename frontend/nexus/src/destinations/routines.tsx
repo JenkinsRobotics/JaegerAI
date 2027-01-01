@@ -109,7 +109,11 @@ function matches(query:string, text:string) {
   return query.toLowerCase().trim().split(/\s+/).every(word=>text.toLowerCase().includes(word));
 }
 
-export default function Page({gateway,go,back}:PageProps) {
+export default function Page({gateway,go,back,routineId,onOpenRoutine,onReturn}:PageProps & {
+  routineId?: string;
+  onOpenRoutine?: (id: string, label: string) => void;
+  onReturn?: () => void;
+}) {
   const api = (gateway as PageProps['gateway'] & Extra).destinations;
   const [rows,setRows] = useState<Routine[]|null>(null);
   const [infos,setInfos] = useState(new Map<string,Info>());
@@ -117,7 +121,8 @@ export default function Page({gateway,go,back}:PageProps) {
   const [incidents,setIncidents] = useState<RoutineIncident[]>([]);
   const [catchUp,setCatchUp] = useState<RoutineCatchUpStatus|null>(null);
   const [eventSources,setEventSources] = useState<RoutineEventSource[]>([]);
-  const [id,select] = useState('');
+  const [id,select] = useState(routineId ?? '');
+  const showList = () => onReturn ? onReturn() : select('');
   const [query,search] = useState('');
   const [sheet,open] = useState<'new'|'edit'|null>(null);
   const [busy,setBusy] = useState(true);
@@ -187,10 +192,10 @@ export default function Page({gateway,go,back}:PageProps) {
   const visible=rows?.filter(x=>!searching || matches(query,[x.name,infos.get(x.id)?.agent,infos.get(x.id)?.schedule,infos.get(x.id)?.cron].join(' ')));
   return <div className="nd-routines" onKeyDown={e=>{
     if(e.key!=='Escape'||sheet||e.defaultPrevented) return;
-    e.stopPropagation(); if(id) select(''); else if(query) search(''); else back();
+    e.stopPropagation(); if(id) showList(); else if(query) search(''); else back();
   }}>
     <div className="stage" key={row?.id??'list'}>
-      {row && <nav><button onClick={()=>select('')}>Routines</button> / <span>{row.name}</span></nav>}
+      {row && <nav><button onClick={showList}>Routines</button> / <span>{row.name}</span></nav>}
       <header><div><div className="title"><h1>{row?.name??'Routines'}</h1>
         {row && <span className={row.lifecycleStatus==='expired'?'chip bad':(row.lifecycleStatus==='paused'||row.lifecycleStatus==='outside_window'||row.lifecycleStatus==='cooldown')?'chip warn':'chip'}>{lifecycleLabel(row,info)}</span>}</div>
         {!row && !!rows?.length && <p>{description}</p>}</div>
@@ -280,7 +285,7 @@ export default function Page({gateway,go,back}:PageProps) {
               const meta=infos.get(x.id);
               const badge = meta?.status ? labels[meta.status] : (x.lifecycleStatus && x.lifecycleStatus !== 'active' && x.lifecycleStatus !== 'disabled' ? LIFECYCLE_LABELS[x.lifecycleStatus] : '');
               const timing = formatTimingWindow(x);
-              return <button key={x.id} className="row" onClick={()=>select(x.id)}>
+              return <button key={x.id} className="row" onClick={()=>onOpenRoutine ? onOpenRoutine(x.id, x.name) : select(x.id)}>
                 <span className="copy"><span>{x.name}</span><small>{formatTrigger(x,meta)}{timing ? ' · ' + timing : ''}</small></span>
                 {badge && index!==3 && <span className={x.lifecycleStatus==='expired'?'chip bad':(x.lifecycleStatus==='paused'||x.lifecycleStatus==='outside_window'||x.lifecycleStatus==='cooldown')?'chip warn':'chip'}>{badge}</span>}
                 {meta?.agent && <code>{meta.agent}</code>}<ChevronRight size={16}/>
