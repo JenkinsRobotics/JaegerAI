@@ -483,6 +483,7 @@ class PluginRuntime:
                 try:
                     pack.attach(host)
                 except Exception as exc:
+                    logger.debug("Workflow tool attachment failed for %s", key, exc_info=True)
                     self._unload_plugin(key)
                     self._health[key] = (False, str(exc))
 

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import secrets
+import subprocess
 import threading
 import time
 from datetime import date, datetime, timezone
@@ -277,7 +278,7 @@ def register_publisher(ctx):
                 return handler(args)
             except ValueError as exc:
                 return {"ok": False, "error": str(exc)}
-            except Exception:
+            except (OSError, HTTPException, subprocess.SubprocessError, RuntimeError):
                 return {
                     "ok": False,
                     "error": "Check local media, FFprobe and the YouTube connection.",
