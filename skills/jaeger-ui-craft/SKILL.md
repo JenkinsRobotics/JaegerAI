@@ -83,5 +83,6 @@ Every library below is verified **MIT**, **Apache-2.0**, or **ISC** (zero paid s
 5. **Honest Demos & Clean Execution Budget:**
    - Clearly label recorded execution replays, conceptual architecture maps, simulated telemetry, and `Available Prototype` vs. `Future Concept` hardware. Never fabricate live metrics or add unrequested email/waitlist forms.
    - Structure standalone static deliverables cleanly into **2–3 concise, modular files** (`index.html`, `styles.css`, `app.js`) so you build, verify, and finish well within turn/time budgets without leaving unused temp files.
+   - Verify the delivered page directly. Use the local browser checker’s ordered click selectors and visible text assertion when available. Keep checks in memory. Avoid temporary HTML clones, diagnostic scripts on disk and cleanup commands that require approval. Report any untested behavior.
 6. **Accessibility & Responsive Verification Floor:**
    - Every deliverable must pass WCAG 2.2 AA contrast (`>= 4.5:1` body, `>= 3:1` UI), `<html lang="en">`, visible `:focus-visible` outlines, accessible button/image names, `tabular-nums` on live telemetry, real `loading`/`empty`/`error`/`populated` states where applicable, and `0px` horizontal overflow across `1440px`, `1024px`, and `390px`.

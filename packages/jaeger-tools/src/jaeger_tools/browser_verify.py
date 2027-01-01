@@ -35,7 +35,7 @@ cfg = json.loads(sys.argv[1])
 url = cfg["url"]
 viewports = cfg["viewports"]
 wait_ms = int(cfg.get("wait_ms") or 300)
-click_selector = str(cfg.get("click_selector") or "").strip()
+clicks = cfg.get("clicks") or []
 assert_text = str(cfg.get("assert_text") or "").strip()
 screenshot_dir = str(cfg.get("screenshot_dir") or "").strip()
 timeout_ms = int(cfg.get("timeout_ms") or 12000)
@@ -79,8 +79,10 @@ with sync_playwright() as p:
                 page.wait_for_load_state("networkidle", timeout=min(4000, timeout_ms))
             except Exception:
                 pass
-            if click_selector:
-                page.locator(click_selector).first.click(timeout=min(4000, timeout_ms))
+            for selector in clicks:
+                if len(clicks) > 1 and page.url.split("#")[0] != url.split("#")[0]:
+                    raise ValueError("Interaction left the original page. Stopping verification.")
+                page.locator(selector).first.click(timeout=min(4000, timeout_ms))
             if wait_ms > 0:
                 page.wait_for_timeout(wait_ms)
 
@@ -123,6 +125,7 @@ with sync_playwright() as p:
             http_status = resp.status if resp is not None else (200 if url.startswith("file://") else 0)
             results.append({
                 "viewport": label,
+                "clicks_completed": len(clicks),
                 "width": width,
                 "height": height,
                 "http_status": http_status,
@@ -219,6 +222,7 @@ def verify_local_page(
     viewport_height: int | None = None,
     wait_ms: int = 300,
     click_selector: str = "",
+    click_selectors: Sequence[str] | None = None,
     assert_text: str = "",
     save_screenshot: bool = False,
     timeout_s: float = 20.0,
@@ -231,11 +235,17 @@ def verify_local_page(
     bounded_timeout = max(4.0, min(float(timeout_s), 30.0))
     screenshot_dir = str(ws / ".jaeger" / "verify") if save_screenshot else ""
 
+    clicks = [click_selector.strip()] if click_selector.strip() else []
+    if click_selectors is not None:
+        if (clicks or not isinstance(click_selectors, (tuple, list)) or not 1 <= len(click_selectors) <= 6
+                or any(not isinstance(s, str) or not s.strip() or len(s) > 512 for s in click_selectors)):
+            raise ValueError("Use click_selector or click_selectors with 1–6 nonempty selectors up to 512 characters.")
+        clicks = list(click_selectors)
     payload = {
         "url": url,
         "viewports": vp_list,
         "wait_ms": bounded_wait,
-        "click_selector": (click_selector or "").strip(),
+        "clicks": clicks,
         "assert_text": (assert_text or "").strip(),
         "screenshot_dir": screenshot_dir,
         "timeout_ms": int(max(3000, (bounded_timeout - 2.0) * 1000)),

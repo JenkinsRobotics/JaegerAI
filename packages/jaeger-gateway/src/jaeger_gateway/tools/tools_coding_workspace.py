@@ -132,6 +132,11 @@ def register_workspace_skills(runtime: Any, reg: ToolRegFn, workspace: Path) -> 
                     "items": {"type": "string"},
                     "description": "Viewport labels ('desktop', 'mobile', or 'WxH'). Defaults to ['desktop', 'mobile'].",
                 },
+                "click_selectors": {
+                    "type": "array", "items": {"type": "string", "maxLength": 512}, "minItems": 1, "maxItems": 6,
+                    "description": "Click 1–6 selectors in order on the original page, then check assert_text. "
+                                   "Use instead of click_selector. No temporary HTML copy needed.",
+                },
                 "click_selector": {"type": "string", "description": "Optional CSS selector to click before measuring."},
                 "assert_text": {"type": "string", "description": "Optional visible substring required on the page."},
                 "wait_ms": {"type": "integer", "default": 300, "minimum": 0, "maximum": 3000},
@@ -144,6 +149,7 @@ def register_workspace_skills(runtime: Any, reg: ToolRegFn, workspace: Path) -> 
             str(args["url"]),
             workspace=workspace,
             viewports=args.get("viewports") if isinstance(args.get("viewports"), list) else None,
+            click_selectors=args.get("click_selectors"),
             click_selector=str(args.get("click_selector") or ""),
             assert_text=str(args.get("assert_text") or ""),
             wait_ms=int(args.get("wait_ms") if args.get("wait_ms") is not None else 300),
