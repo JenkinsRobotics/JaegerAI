@@ -1,5 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { View } from '../layout-editor/PanelActions.tsx';
+import { chooseSecondarySession, savedSecondarySession } from './splitSession.ts';
 import { openChatTabs } from './openChatTabs.ts';
 import {FooterIcon} from '../status/FooterIcon.tsx';
 import { usePaneController } from './usePaneController.ts';
@@ -15,7 +16,7 @@ import { useChatSetup } from './useChatSetup.ts';
 
 export function useChatPane({ gateway: hostGateway, initialSessionId, controller: provided, shortcuts = 'document', onReady, name = 'Jaeger', suggestions = [], simple, estopActive = false, startBlank, onRoutines, onTogglePane, onSessionChange, chatRequest, tourRequest, onOpenLayouts, onOpenSettings, isSplitChild = false, onCloseSplit }: ChatModuleProps) {
   const initialRequest = useRef(chatRequest);
-  const { controller, state, gateway } = usePaneController(hostGateway, {
+  const { controller, state, gateway, ready } = usePaneController(hostGateway, {
     initialSessionId, secondary: isSplitChild, startBlank: !!initialRequest.current || startBlank,
   }, provided, onReady);
   const [drawer, setDrawer] = useState<'chats'|'agent'|'tour'|'files'|'setup'|null>(null);
@@ -43,7 +44,7 @@ export function useChatPane({ gateway: hostGateway, initialSessionId, controller
     const ro = new ResizeObserver(syncClearance);
     ro.observe(composerEl);
     return () => { ro.disconnect(); };
-  }, []);
+  }, [ready]);
   const [rewindCheckpointId, setRewindCheckpointId] = useState<string>('');
   const [contextOpen, setContextOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -175,10 +176,7 @@ export function useChatPane({ gateway: hostGateway, initialSessionId, controller
 
   const splitSecondarySessionId = useMemo(() => {
     if (!splitOpen || isSplitChild) return undefined;
-    const tabs = openChatTabs.snapshot().filter((id) => id && id !== state.sessionId);
-    if (tabs.length > 0) return tabs[0];
-    const other = state.sessions.find((s) => s.sessionId !== state.sessionId);
-    return other?.sessionId;
+    return chooseSecondarySession(state.sessionId, state.sessions, openChatTabs.snapshot(), savedSecondarySession());
   }, [splitOpen, isSplitChild, state.sessionId, state.sessions]);
 
   useChatActivity(controller, state, group.activeSessionTitle, livePlan, isSplitChild);
@@ -203,7 +201,7 @@ export function useChatPane({ gateway: hostGateway, initialSessionId, controller
   const items = state.rows.flatMap(row => row.kind==='message' ? row.images ?? [] : []);
 
   return {
-    controller, state, gateway, root, composer, name, simple, status, offline, empty, showWelcome,
+    controller, state, gateway, ready, root, composer, name, simple, status, offline, empty, showWelcome,
     view, drawer, setDrawer, closeDrawer, suggest, openSetup, railOverlay, initialRequest,
     help, setHelp, rewindOpen, setRewindOpen, rewindCheckpointId, setRewindCheckpointId,
     tasksOpen, setTasksOpen, reviewOpen, setReviewOpen, contextOpen, setContextOpen,

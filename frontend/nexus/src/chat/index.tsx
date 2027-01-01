@@ -27,6 +27,7 @@ import { useMemo } from 'react';
 import { workerKeys } from './handoffs.ts';
 import { useChatPane } from './useChatPane.tsx';
 import { PaneHeader } from './PaneHeader.tsx';
+import { rememberSecondarySession } from './splitSession.ts';
 import { SplitBrowser } from './SplitBrowser.tsx';
 import { PaneConversation } from './PaneConversation.tsx';
 
@@ -163,18 +164,23 @@ export function ChatModule(props: ChatModuleProps) {
         </WelcomeOptions>
       )}
       <main className={`nx-chat-main${empty ? ' nx-chat-main-empty' : ''}`} data-empty={empty || undefined} ref={root}>
-        <PaneHeader pane={pane} />
-        <OfflineBanner state={state} onReconnect={() => void controller.reconnect()} />
-        {pane.group.groupControls}
-        {isSplitChild
-          ? <SplitBrowser key={state.sessionId} pane={pane}><PaneConversation pane={pane} /></SplitBrowser>
-          : <PaneConversation pane={pane} />}
+        {isSplitChild && !pane.ready ? (
+          <div role="status" className="nx-chat-empty">Opening conversation…</div>
+        ) : <>
+          <PaneHeader pane={pane} />
+          <OfflineBanner state={state} onReconnect={() => void controller.reconnect()} />
+          {pane.group.groupControls}
+          {isSplitChild
+            ? <SplitBrowser key={state.sessionId} pane={pane}><PaneConversation pane={pane} /></SplitBrowser>
+            : <PaneConversation pane={pane} />}
+        </>}
       </main>
-      {splitOpen && !isSplitChild && (
+      {splitOpen && !isSplitChild && pane.ready && state.sessionsLoaded && (
         <section className="nx-chat-split-secondary" aria-label="Secondary split chat session">
           <ChatModule
             gateway={gateway}
             initialSessionId={splitSecondarySessionId}
+            onSessionChange={rememberSecondarySession}
             startBlank={!splitSecondarySessionId}
             simple
             isSplitChild

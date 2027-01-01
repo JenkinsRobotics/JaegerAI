@@ -290,7 +290,7 @@ export class ChatController {
   async refreshSessions(): Promise<void> {
     const seq = ++this.sessionListSeq;
     try {
-      const sessions = openChatTabs.withOpenDirect(await this.gateway.listSessions());
+      const sessions = await openChatTabs.loadSessions(this.gateway, !this.state.sessionsLoaded && !this.options.secondary);
       if (seq !== this.sessionListSeq) return;
       const first = this.started && !this.state.sessionsLoaded;
       this.dispatch({ type: 'sessions.loaded', sessions });

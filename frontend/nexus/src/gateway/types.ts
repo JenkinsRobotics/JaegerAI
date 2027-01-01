@@ -311,6 +311,7 @@ export interface Gateway {
   send(sessionId: string, prompt: string, images?: string[], inputId?: string): Promise<string>; // returns requestId
   stop(sessionId: string): Promise<void>;
   respond(requestId: string, decision: RequestDecision, value?: string, selectedIds?: string[]): Promise<void>;
+  restoreDirectTabs?(ids: string[]): Promise<SessionSummary[]>;
   listSessions(opts?: SessionListOptions): Promise<SessionSummary[]>;
   createSession(title?: string): Promise<SessionSummary>;
   renameSession(sessionId: string, title: string): Promise<void>;

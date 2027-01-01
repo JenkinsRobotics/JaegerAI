@@ -5,7 +5,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Bell, Bot, ChevronDown, Mic, SlidersHorizontal, Sparkles, Square, VolumeX } from 'lucide-react';
 import type { Gateway } from '../gateway/types.ts';
-import type { Face } from '../agent.ts';
+import type { Face } from '../gateway/agent.ts';
 import type { RuntimeSnapshot } from '../runtime/types.ts';
 import type { LiveVowels, Playing } from '../voice.ts';
 import { Vrm } from '../Vrm.tsx';

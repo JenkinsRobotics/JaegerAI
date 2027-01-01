@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AvatarPerformanceDriver, type AvatarAction, type AvatarAffectEvent } from './avatarDriver.ts';
 import { VrmChar } from './vrm/render-vrm.js';
-import type { Face } from './agent.ts';
+import type { Face } from './gateway/agent.ts';
 import type { LiveVowels, Playing } from './voice.ts';
 
 export type { AvatarAction };

@@ -602,6 +602,8 @@ def _register_session_with_agent_route(app: web.Application, *, store: Any, bot_
             status=201,
         )
 
+    from .session_tab_restore import register_tab_restore
+    register_tab_restore(app, store, bot_roster)
     app.router.add_post("/v1/sessions/with-agent", create_session_with_agent)
 
 

@@ -4,43 +4,8 @@ import { Bot, Clock, RefreshCw, ScrollText, Terminal } from 'lucide-react';
 import './work.css';
 import { TabBar } from './ui/TabBar.tsx';
 
-type AgentSessionMsg = {
-  id?: number;
-  content: string;
-  metadata?: { sender?: string; kind?: string; headline?: string };
-  created_at?: number;
-};
-
-type SubagentRun = {
-  agent_id: string;
-  role: string;
-  title?: string;
-  task: string;
-  goal_id?: string;
-  status: string;
-  started_at?: number;
-  finished_at?: number | null;
-  steps?: number;
-  summary?: string;
-  error?: string;
-};
-
-type JournalAction = {
-  action_id?: string;
-  kind: string;
-  status: string;
-  reason?: string;
-  summary: string;
-  created_at?: number;
-};
-
-type CheckBackRow = {
-  check_id: string;
-  when_text: string;
-  due_at: number;
-  note: string;
-  status: string;
-};
+import { cancelScheduledCheck, readActivityLogs, type AgentSessionMsg, type CheckBackRow,
+  type JournalAction, type SubagentRun } from './gateway/activityLogs.ts';
 
 type LogFilter = 'all' | 'agent_bus' | 'workers' | 'journal' | 'check_backs';
 
@@ -74,14 +39,8 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    const init = { signal: controller.signal, cache: 'no-store' as RequestCache };
-
     const poll = async () => {
-      const [boardRes, subsRes, actRes] = await Promise.allSettled([
-        fetch('/v1/autonomy/board', init).then(r => r.json()),
-        fetch('/v1/autonomy/subagents', init).then(r => r.json()),
-        fetch('/v1/cognition/actions?limit=40', init).then(r => r.json()),
-      ]);
+      const [boardRes, subsRes, actRes] = await readActivityLogs(controller.signal);
       if (controller.signal.aborted) return;
       if (boardRes.status === 'fulfilled' && boardRes.value?.ok) {
         setAgentMsgs(Array.isArray(boardRes.value.agent_messages) ? boardRes.value.agent_messages : []);
@@ -105,8 +64,7 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
   async function cancelCheckBack(id: string) {
     try {
       setCancelError(false);
-      const response = await fetch(`/v1/autonomy/check-backs/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
-      if (!response.ok) throw new Error('Cancel failed');
+      await cancelScheduledCheck(id);
       setRefresh(n => n + 1);
     } catch {
       setCancelError(true);

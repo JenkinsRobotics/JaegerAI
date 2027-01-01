@@ -195,11 +195,12 @@ export function Workbench({
   const [canvasWidth, setCanvasWidth] = useState(0);
   const [dims, setDims] = useState({ width: 0, height: 0 });
   const [rail, selectRail] = useWindowChoice('chatList', ['open', 'closed'] as const, 'open');
-  const [splitOpen, setSplit] = useState(false);
-  const [splitEntry, setSplitEntry] = useState<WorkbenchState | null>(null);
+  const [splitChoice, setSplit] = useWindowChoice('chatSplit', ['open', 'closed'] as const, 'closed');
+  const splitOpen = splitChoice === 'open';
+  const [splitEntry, setSplitEntry] = useState<WorkbenchState | null>(() => splitOpen ? state : null);
   function setSplitOpen(open: boolean) {
     setSplitEntry(open ? stateRef.current : null);
-    setSplit(open);
+    setSplit(open ? 'open' : 'closed');
   }
   const [responsiveRatio, setResponsiveRatio] = useState<number | undefined>(undefined);
 

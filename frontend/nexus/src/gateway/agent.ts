@@ -1,5 +1,5 @@
 // The app's server (jaeger_ai/interfaces/nexus/serve.py): the Gateway as the agent, and the Mac shell's actions.
-import type { AgentEvent } from './chat.ts';
+import type { AgentEvent } from '../chat.ts';
 
 /** A face the avatar can wear (faces.py + /v1/characters): Core procedural, 3D VRM, or Living video/portrait. */
 export type AvatarCategory = 'core' | 'vrm' | 'living';
@@ -247,7 +247,7 @@ export const spellcheck = (text: string): Promise<SpellCheckResult> => post('she
 export const learnWord = (word: string): Promise<{ ok: boolean; learned: boolean; word: string }> =>
   post('shell/spellcheck/learn', { word }).then(ok);
 /** Fetch the next older page of master chat history directly from Gateway SQLite. */
-export const loadOlderHistory = (beforeId: number): Promise<{ ok: boolean; messages: import('./chat.ts').Message[]; hasOlder: boolean; oldestId: number | null }> =>
+export const loadOlderHistory = (beforeId: number): Promise<{ ok: boolean; messages: import('../chat.ts').Message[]; hasOlder: boolean; oldestId: number | null }> =>
   fetch(`agent/history?before_id=${encodeURIComponent(String(beforeId))}`, { cache: 'no-store' }).then(ok);
 /** Fetch persisted smart dynamic checkpoints for a session. */
 export const getCheckpoints = (session: string): Promise<CheckpointsResponse> =>

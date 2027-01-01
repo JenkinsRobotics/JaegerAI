@@ -15,15 +15,20 @@ export function usePaneController(
     return { client, controller: provided ?? new ChatController(client ?? host, options), onReady };
   });
   const { controller } = pane;
+  const [ready, setReady] = useState(false);
   const state = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState);
   useEffect(() => {
     let alive = true;
-    void controller.start().then(() => { if (alive) pane.onReady?.(controller); });
+    void controller.start().then(() => {
+      if (!alive) return;
+      setReady(true);
+      pane.onReady?.(controller);
+    });
     return () => {
       alive = false;
       void controller.dispose();
       pane.client?.close();
     };
   }, [controller, pane]);
-  return { controller, state, gateway: controller.gateway };
+  return { controller, state, ready, gateway: controller.gateway };
 }

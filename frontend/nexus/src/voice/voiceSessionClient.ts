@@ -1,4 +1,4 @@
-import { openRawWakeSocket, voiceFetchJson } from './gateway/voiceTransport.ts';
+import { openRawWakeSocket, voiceFetchJson } from '../gateway/voiceTransport.ts';
 
 export type VoiceDoor =
   | 'wake'

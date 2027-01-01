@@ -1,4 +1,4 @@
-import type { SessionSummary } from '../gateway/types.ts';
+import type { Gateway, SessionSummary } from '../gateway/types.ts';
 
 // One strip per browser window. Persist identifiers, never titles or transcripts.
 const key = 'nexus.chat.open.v1';
@@ -22,6 +22,17 @@ export function createChatTabs(storage: StoragePort | null = windowStorage()) {
     listeners.forEach(notify => notify());
   }
   return {
+    async loadSessions(gateway: Gateway, restore: boolean) {
+      const directIds = restore ? ids.filter(id => id.startsWith('sess_bot_') && !direct.has(id)) : [];
+      const [sessions, restored] = await Promise.all([
+        gateway.listSessions(),
+        directIds.length ? gateway.restoreDirectTabs?.(directIds).catch(() => []) : undefined,
+      ]);
+      for (const row of restored ?? []) {
+        if (ids.includes(row.sessionId) && directIds.includes(row.sessionId)) this.rememberDirect(row);
+      }
+      return this.withOpenDirect(sessions);
+    },
     rememberDirect(session: SessionSummary) {
       const { sessionId, agentId, canonicalSessionId, title, updatedAt, isHome } = session;
       if (!agentId || !isHome || sessionId !== canonicalSessionId || !sessionId.startsWith('sess_bot_')) return;

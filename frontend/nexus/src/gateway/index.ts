@@ -1,4 +1,5 @@
 import { isRecord, stringValue as text } from './wire-values.ts';
+import { restoreDirectTabs } from './restoreDirectTabs.ts';
 import { toHistoryMessage } from './history.ts';
 export { toHistoryMessage };
 import { fitPhotos } from './photo-budget.ts';
@@ -457,6 +458,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       if (!result.ok) throw new Error(`The gateway could not apply the decision (${result.status}).`);
     },
 
+    restoreDirectTabs: ids => restoreDirectTabs(origin, authTok, ids),
     listSessions: (opts) => rest.listSessions(opts),
 
     async createSession(title?: string): Promise<SessionSummary> {

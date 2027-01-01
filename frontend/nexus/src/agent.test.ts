@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { newTopic } from './agent.ts';
+import { newTopic } from './gateway/agent.ts';
 
 test('New topic resets working context on the same session', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async (_path: RequestInfo | URL, init?: RequestInit) => {

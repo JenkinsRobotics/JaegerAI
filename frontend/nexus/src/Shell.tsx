@@ -3,7 +3,8 @@
 // MacControlMenuController. Settings: hotkey, pause, launch at login, permissions, history consent, deep links, notify.
 // The window's menu-bar item (native.py) calls the same actions by the same names.
 import { useEffect, useState } from 'react';
-import { act, openLink, shellStatus, type ShellStatus, type SysMonPayload } from './agent.ts';
+import { systemMonitor, relievePressure } from './gateway/monitor.ts';
+import { act, openLink, shellStatus, type ShellStatus, type SysMonPayload } from './gateway/agent.ts';
 
 function useStatus() {
   const [s, setS] = useState<ShellStatus | null>(null);
@@ -35,8 +36,7 @@ function SystemMonitorPanel({ fallback, gatewayUp }: { fallback?: SysMonPayload;
   const [reliefMsg, setReliefMsg] = useState('');
 
   const refresh = () => {
-    fetch('/v1/system/monitor')
-      .then(r => (r.ok ? r.json() : null))
+    systemMonitor()
       .then((d: SysMonPayload | null) => { if (d?.current) setMon(d); })
       .catch(() => undefined);
   };
@@ -57,8 +57,7 @@ function SystemMonitorPanel({ fallback, gatewayUp }: { fallback?: SysMonPayload;
     setRelieving(true);
     setReliefMsg('');
     try {
-      const r = await fetch('/v1/system/monitor/relieve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-      const j = await r.json().catch(() => ({}));
+      const j = await relievePressure();
       if (j?.monitor?.current) setMon(j.monitor);
       const acts = Array.isArray(j?.actions) ? j.actions.join(', ') : 'Memory relieved';
       setReliefMsg(acts);
