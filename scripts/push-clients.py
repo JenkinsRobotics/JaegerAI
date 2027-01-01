@@ -13,11 +13,11 @@ from __future__ import annotations
 
 import argparse
 import os
-import plistlib
 import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -149,77 +149,24 @@ def push_ipad(
     bundle_id: str = "com.jenkinsrobotics.jaeger.ios",
     launch: bool = False,
     dry_run: bool = False,
-) -> Path | None:
+) -> None:
     """Build JaegerIOS.app with `gateway_url` and install to a paired iPad/iPhone via devicectl."""
     validated = validate_gateway_url(gateway_url)
-    ios_dir = REPO_ROOT / "apps" / "ios"
-    xcodeproj = ios_dir / "JaegerIOS.xcodeproj"
-    if not xcodeproj.is_dir():
-        xcodegen = shutil.which("xcodegen")
-        if not xcodegen:
-            raise RuntimeError(
-                "apps/ios/JaegerIOS.xcodeproj does not exist and `xcodegen` is not installed. "
-                "Install it with `brew install xcodegen` or generate the Xcode project first."
-            )
-        subprocess.run([xcodegen, "generate"], cwd=str(ios_dir), check=True)
+    from scripts import ios_signing
 
-    if not team_id.strip():
-        raise RuntimeError(
-            "An Apple Developer Team ID is required for physical iOS/iPadOS install. "
-            "Pass --team-id <TEAM_ID> or set JAEGER_IOS_TEAM_ID."
-        )
-
+    if not team_id.strip() or not udid.strip():
+        raise RuntimeError("A device and Apple Developer Team ID are required.")
     if dry_run:
-        print(f"[ipad] DRY RUN: would build JaegerIOS for {udid} (team={team_id}, gateway={validated})")
-        return None
+        print("[ipad] DRY RUN: would build and install Jaeger for the selected device")
+        return
+    with tempfile.TemporaryDirectory(prefix="jaeger-ios-build-") as tmp:
+        bundle, expiry = ios_signing.build(REPO_ROOT, Path(tmp), udid, team_id.strip(), validated, bundle_id)
+        ios_signing.install(bundle, udid, bundle_id)
 
-    info_plist = ios_dir / "Sources" / "JaegerIOSApp" / "Info.plist"
-    original_plist = info_plist.read_bytes()
-    try:
-        plist_data = plistlib.loads(original_plist)
-        plist_data["JaegerGatewayURL"] = validated
-        info_plist.write_bytes(plistlib.dumps(plist_data))
-
-        with tempfile.TemporaryDirectory(prefix="jaeger-ios-build-") as tmp:
-            derived = Path(tmp) / "DerivedData"
-            build_cmd = [
-                "xcodebuild",
-                "-project",
-                str(xcodeproj),
-                "-scheme",
-                "JaegerIOS",
-                "-configuration",
-                "Debug",
-                "-destination",
-                f"id={udid}",
-                "-derivedDataPath",
-                str(derived),
-                f"DEVELOPMENT_TEAM={team_id.strip()}",
-                f"PRODUCT_BUNDLE_IDENTIFIER={bundle_id}",
-                "CODE_SIGN_STYLE=Automatic",
-                "-allowProvisioningUpdates",
-                "build",
-            ]
-            subprocess.run(build_cmd, cwd=str(ios_dir), check=True)
-            app_bundle = derived / "Build" / "Products" / "Debug-iphoneos" / "JaegerIOS.app"
-            if not app_bundle.is_dir():
-                raise RuntimeError(f"Built app not found at {app_bundle}")
-
-            subprocess.run(
-                ["xcrun", "devicectl", "device", "install", "app", "--device", udid, str(app_bundle)],
-                check=True,
-            )
-            print(f"[ipad] Installed JaegerIOS.app onto device {udid}")
-            if launch:
-                subprocess.run(
-                    ["xcrun", "devicectl", "device", "process", "launch", "--device", udid, bundle_id],
-                    check=True,
-                )
-                print(f"[ipad] Launched {bundle_id} on device {udid}")
-            return app_bundle
-    finally:
-        # Always restore Info.plist in the repo so git stays clean.
-        info_plist.write_bytes(original_plist)
+        print("[ipad] Installed Jaeger. Earliest profile expiry", datetime.fromtimestamp(min(expiry.values()), UTC))
+        if launch:
+            ios_signing.device_command(udid, "process", "launch", bundle_id)
+    return
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -245,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
         if not detected:
             parser.error("Could not auto-detect Tailscale Serve HTTPS URL; pass --gateway https://...")
         gateway_url = detected
-        print(f"[auto] Detected Tailscale Gateway URL: {gateway_url}")
+        print("[auto] Detected private Tailscale Gateway URL")
 
     if args.hub:
         push_hub(backend_only=args.backend_only)
