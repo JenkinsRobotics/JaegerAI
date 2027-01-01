@@ -109,15 +109,22 @@ function matches(query:string, text:string) {
   return query.toLowerCase().trim().split(/\s+/).every(word=>text.toLowerCase().includes(word));
 }
 
-export default function Page({gateway,go,back}:PageProps) {
+export default function Page({gateway,go,back,routineId,onOpenRoutine,onReturn,section,createRequest}:PageProps & {
+  section?: string; createRequest?: number;
+  routineId?: string;
+  onOpenRoutine?: (id: string, label: string) => void;
+  onReturn?: () => void;
+}) {
   const api = (gateway as PageProps['gateway'] & Extra).destinations;
   const [rows,setRows] = useState<Routine[]|null>(null);
   const [infos,setInfos] = useState(new Map<string,Info>());
+  const [template,setTemplate] = useState<Template>();
   const [templates,setTemplates] = useState<Template[]>([]);
   const [incidents,setIncidents] = useState<RoutineIncident[]>([]);
   const [catchUp,setCatchUp] = useState<RoutineCatchUpStatus|null>(null);
   const [eventSources,setEventSources] = useState<RoutineEventSource[]>([]);
-  const [id,select] = useState('');
+  const [id,select] = useState(routineId ?? '');
+  const showList = () => onReturn ? onReturn() : select('');
   const [query,search] = useState('');
   const [sheet,open] = useState<'new'|'edit'|null>(null);
   const [busy,setBusy] = useState(true);
@@ -125,6 +132,9 @@ export default function Page({gateway,go,back}:PageProps) {
   const [revision,reload] = useState(0);
   const [revealedToken,setRevealedToken] = useState<{routineId:string;routineName:string;token:string}|null>(null);
   const [copiedToken,setCopiedToken] = useState(false);
+  useEffect(() => {
+    if (createRequest && gateway.createRoutine) open('new');
+  }, [createRequest, gateway]);
   const [eventOpen,setEventOpen] = useState(false);
   const refresh = () => {setBusy(true); setError(''); reload(x=>x+1)};
   useEffect(()=>{
@@ -181,17 +191,29 @@ export default function Page({gateway,go,back}:PageProps) {
   const run=info?.status==='running'?'stop':'run';
   const toggle=row?.enabled?'Pause':'Resume';
   const edit=allow('edit') && info?.instruction && info.cron;
-  const create=<button className="primary" disabled={busy||!gateway.createRoutine} title={!gateway.createRoutine?'Creation unavailable':undefined} onClick={()=>{setError('');open('new')}}><Plus size={16}/>New routine</button>;
+  const create=<button className="primary" disabled={busy||!gateway.createRoutine} title={!gateway.createRoutine?'Creation unavailable':undefined} onClick={()=>{setTemplate(undefined);setError('');open('new')}}><Plus size={16}/>New automation</button>;
   const retry=<button aria-label="Refresh routines" title="Refresh routines" disabled={busy} onClick={refresh}><RefreshCw size={15}/></button>;
   const searching=(rows?.length??0)>=9;
-  const visible=rows?.filter(x=>!searching || matches(query,[x.name,infos.get(x.id)?.agent,infos.get(x.id)?.schedule,infos.get(x.id)?.cron].join(' ')));
+  const visible=rows?.filter(x => {
+    const paused = !x.enabled || x.lifecycleStatus === 'paused';
+    switch (section) {
+      case 'routines': return !paused && x.lifecycleStatus !== 'expired' && !['event','webhook'].includes(x.triggerType ?? '');
+      case 'schedules': return !['event','webhook'].includes(x.triggerType ?? '');
+      case 'events': return x.triggerType === 'event';
+      case 'webhooks': return x.triggerType === 'webhook';
+      case 'paused': return paused;
+      case 'missed': return [...(catchUp?.overdue ?? []), ...(catchUp?.planned ?? [])].some(r => r.routineKey === x.id);
+      case 'retry': return group(x,infos.get(x.id)) === 0 || incidents.some(i => i.routineKey === x.id);
+      default: return true;
+    }
+  }).filter(x=>!searching || matches(query,[x.name,infos.get(x.id)?.agent,infos.get(x.id)?.schedule,infos.get(x.id)?.cron].join(' ')));
   return <div className="nd-routines" onKeyDown={e=>{
     if(e.key!=='Escape'||sheet||e.defaultPrevented) return;
-    e.stopPropagation(); if(id) select(''); else if(query) search(''); else back();
+    e.stopPropagation(); if(id) showList(); else if(query) search(''); else back();
   }}>
     <div className="stage" key={row?.id??'list'}>
-      {row && <nav><button onClick={()=>select('')}>Routines</button> / <span>{row.name}</span></nav>}
-      <header><div><div className="title"><h1>{row?.name??'Routines'}</h1>
+      {row && <nav><button onClick={showList}>Routines</button> / <span>{row.name}</span></nav>}
+      <header><div><div className="title"><h1>{row?.name??'Automations'}</h1>
         {row && <span className={row.lifecycleStatus==='expired'?'chip bad':(row.lifecycleStatus==='paused'||row.lifecycleStatus==='outside_window'||row.lifecycleStatus==='cooldown')?'chip warn':'chip'}>{lifecycleLabel(row,info)}</span>}</div>
         {!row && !!rows?.length && <p>{description}</p>}</div>
         <div className="actions">{row ? <>
@@ -220,8 +242,17 @@ export default function Page({gateway,go,back}:PageProps) {
           if (res.webhookToken) setRevealedToken({routineId: res.routine.id, routineName: res.routine.name, token: res.webhookToken});
         }) : undefined}/> :
        !rows ? busy && <div className="card skeleton" role="status" aria-label="Loading routines">{[0,1,2,3].map(i=><i key={i}/>)}</div> :
+       section === 'templates' ? <div className="sections">
+          <h2>Automation templates</h2>
+          {!templates.length && <p>No templates available.</p>}
+          {templates.map(t => <button key={t.name} className="row" disabled={!gateway.createRoutine}
+            onClick={() => { setTemplate(t); open('new'); }}><span>{t.name}</span><small>{t.category}</small></button>)}
+        </div> :
        !rows.length ? <div className="empty"><h2>No routines yet</h2><p>{description}</p>{create}</div> :
        <div className="sections">
+        {section === 'runs' && <p>Select an automation to inspect its run history and open linked chats.</p>}
+        {section === 'retry' && <p>Review failed runs and open incidents. Select an automation to retry a failed run or adjust its cooldown.</p>}
+        {section === 'missed' && !catchUp && <p>Catch-up status unavailable.</p>}
         {catchUp && (catchUp.overdue.length > 0 || catchUp.planned.length > 0) && (
           <section className="card catchup-bar" aria-label="Missed-run catch-up">
             <div>
@@ -262,7 +293,7 @@ export default function Page({gateway,go,back}:PageProps) {
             </div>
           </section>
         )}
-        {gateway.activateEventRoutines && (
+        {section === 'events' && gateway.activateEventRoutines && (
           <EventActivator
             open={eventOpen}
             onToggle={()=>setEventOpen(v=>!v)}
@@ -272,7 +303,7 @@ export default function Page({gateway,go,back}:PageProps) {
           />
         )}
         {searching && <input type="search" aria-label="Search routines" placeholder="Search routines" value={query} onChange={e=>search(e.target.value)}/>}
-        {!visible?.length && <p>No routines match your search.</p>}
+        {!visible?.length && <p>No matching automations.</p>}
         {groups.map((name,index)=>{
           const items=visible?.filter(x=>group(x,infos.get(x.id))===index);
           return items?.length ? <section key={name}><h2>{name}<small>{items.length}</small></h2><div className="card">
@@ -280,7 +311,7 @@ export default function Page({gateway,go,back}:PageProps) {
               const meta=infos.get(x.id);
               const badge = meta?.status ? labels[meta.status] : (x.lifecycleStatus && x.lifecycleStatus !== 'active' && x.lifecycleStatus !== 'disabled' ? LIFECYCLE_LABELS[x.lifecycleStatus] : '');
               const timing = formatTimingWindow(x);
-              return <button key={x.id} className="row" onClick={()=>select(x.id)}>
+              return <button key={x.id} className="row" onClick={()=>onOpenRoutine ? onOpenRoutine(x.id, x.name) : select(x.id)}>
                 <span className="copy"><span>{x.name}</span><small>{formatTrigger(x,meta)}{timing ? ' · ' + timing : ''}</small></span>
                 {badge && index!==3 && <span className={x.lifecycleStatus==='expired'?'chip bad':(x.lifecycleStatus==='paused'||x.lifecycleStatus==='outside_window'||x.lifecycleStatus==='cooldown')?'chip warn':'chip'}>{badge}</span>}
                 {meta?.agent && <code>{meta.agent}</code>}<ChevronRight size={16}/>
@@ -290,8 +321,8 @@ export default function Page({gateway,go,back}:PageProps) {
         })}
        </div>}
     </div>
-    {sheet && <Sheet initial={sheet==='edit' && row?{name:row.name,instruction:info!.instruction!,cron:info!.cron!}:undefined}
-      templates={templates} eventSources={eventSources} busy={busy} error={error} close={()=>{open(null);setError('')}}
+    {sheet && <Sheet seed={template} initial={sheet==='edit' && row?{name:row.name,instruction:info!.instruction!,cron:info!.cron!}:undefined}
+      templates={templates} eventSources={eventSources} busy={busy} error={error} close={()=>{open(null);setTemplate(undefined);setError('')}}
       save={draft=>sheet==='edit'
         ? void act('edit',{name:draft.name,instruction:draft.instruction,cron:draft.cron})
         : void change(async()=>{
@@ -546,14 +577,14 @@ function EventActivator({open,onToggle,activate,eventSources,onActivated}:{
   </section>;
 }
 
-function Sheet({initial,templates,eventSources,busy,error,close,save}:{initial?:Draft;templates:Template[];eventSources:RoutineEventSource[];busy:boolean;error:string;close:()=>void;save:(draft:Draft)=>void}) {
+function Sheet({seed,initial,templates,eventSources,busy,error,close,save}:{seed?:Template;initial?:Draft;templates:Template[];eventSources:RoutineEventSource[];busy:boolean;error:string;close:()=>void;save:(draft:Draft)=>void}) {
   const dialog=useRef<HTMLDialogElement>(null);
-  const [draft,set]=useState(initial);
+  const [draft,set]=useState<Draft | undefined>(initial ?? seed);
   const [query,search]=useState('');
   const [triggerType,setTriggerType]=useState<RoutineTriggerType>(initial?.triggerType||'cron');
   const [eventSource,setEventSource]=useState(initial?.eventSource||'gmail');
   const [eventFilter,setEventFilter]=useState(initial?.eventFilter||'');
-  const [frequency,choose]=useState(initial?'Custom':'Daily');
+  const [frequency,choose]=useState(initial || seed ? 'Custom' : 'Daily');
   const [time,at]=useState('09:00');
   const [day,on]=useState('1');
   const [deliverTo,setDeliverTo]=useState<RoutineDeliverTo>(initial?.deliverTo||'bot_dm');

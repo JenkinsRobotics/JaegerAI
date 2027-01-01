@@ -15,7 +15,7 @@
 .jg-main :is(.nx-brief, .nd-agents .frame, .nd-market, .nd-routines .stage, .conn-page) { padding-top: 16px; }
 .jg-main .jg-page-header { padding-inline: var(--page-gutter); flex-wrap: wrap; gap: 8px; }
 .jg-main .nx-brief .jg-page-header { padding-inline: 0; }
-.jg-main :is(.jg-page-header-title, .nd-agents header h1, .nd-routines header h1, .nd-inbox header h1, .nd-market header h1, .nd-connections .conn-title, .work-hero h1, .ns-head h1) {
+.jg-main :is(.jg-page-header-title, .nd-agents header h1, .nd-routines header h1, .nd-inbox header h1, .nd-market header h1, .nd-connections .conn-title, .ns-head h1) {
   font: 600 var(--page-heading)/1.25 var(--font-sans);
   letter-spacing: -.02em;
   margin: 0;
@@ -45,7 +45,6 @@
 .jg-main .ns-content > section + section { margin-top: 20px; }
 .jg-main .ns-line > div { min-width: 0; }
 .jg-main .work-act-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.jg-main .work-hero input[type=search] { margin-top: 8px; max-width: 100%; min-height: var(--page-control); color: inherit; background: var(--control-background); border: 1px solid var(--border-subtle); border-radius: 8px; padding-inline: 10px; }
 @media (max-width: 768px), (pointer: coarse) {
   :root { --page-control: 44px; }
   .jg-main .nd-library .library-stage { padding-inline: 12px; scrollbar-gutter: auto; }

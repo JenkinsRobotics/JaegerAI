@@ -11,13 +11,16 @@ function readRel(rel: string): string {
   return readFileSync(path.join(srcRoot, rel), 'utf8');
 }
 
-test('Agents tab host has exactly 3 sections: Teammates, Worker history, Promotions', () => {
+test('Agents uses the shared secondary sidebar and keeps worker history and promotions', () => {
   const src = readRel('destinations/agents.tsx');
-  assert.match(src, /label:\s*'Teammates'/);
-  assert.match(src, /label:\s*'Worker history'/);
-  assert.match(src, /label:\s*'Promotions'/);
+  const registry = readRel('registry/sections.ts');
+  for (const label of ['Teammates', 'Active workers', 'Worker history', 'Save as teammate']) {
+    assert.ok(registry.includes("page: 'agents', title: '" + label + "'"));
+  }
   assert.match(src, /export default function Page/);
-  assert.match(src, /<TabBar/);
+  assert.match(src, /<PromotionProposals/);
+  assert.match(src, /<WorkerHistory/);
+  assert.doesNotMatch(src, /<TabBar/);
   // Removed duplicate sections must not return
   assert.doesNotMatch(src, /Machine profiles/);
   assert.doesNotMatch(src, /TaskLedgerSection/);

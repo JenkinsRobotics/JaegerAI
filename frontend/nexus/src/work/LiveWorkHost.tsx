@@ -1,4 +1,4 @@
-// Pluggable Live Work host: one-click view switcher over the shared useLiveWorkFeed() stream.
+// Pluggable Live Work host: view selector over the shared useLiveWorkFeed() stream.
 
 import { Suspense, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
@@ -9,12 +9,14 @@ import './live-work.css';
 
 export interface LiveWorkHostProps {
   projectId?: string;
+  planId?: string;
+  onOpenPlan?: (id: string, label: string) => void;
   initialViewId?: string;
   onOpenChat: (sessionId: string) => void;
 }
 
 export function LiveWorkHost({
-  projectId,
+  projectId, planId, onOpenPlan,
   initialViewId = 'checklist',
   onOpenChat,
 }: LiveWorkHostProps) {
@@ -33,20 +35,10 @@ export function LiveWorkHost({
   return (
     <div className="jg-live-host">
       <div className="jg-live-toolbar">
-        <div className="jg-live-switcher" role="group" aria-label="Live work view mode">
-          {views.map((plugin) => (
-            <button
-              key={plugin.id}
-              type="button"
-              className="jg-live-switch-btn"
-              aria-pressed={activePlugin?.id === plugin.id}
-              onClick={() => setActiveViewId(plugin.id)}
-            >
-              {plugin.icon}
-              <span>{plugin.label}</span>
-            </button>
-          ))}
-        </div>
+        <select className="jg-work-filter" aria-label="Live work view mode" value={activePlugin?.id}
+          onChange={event => setActiveViewId(event.target.value)}>
+          {views.map(plugin => <option key={plugin.id} value={plugin.id}>{plugin.label}</option>)}
+        </select>
 
         <div className="jg-live-toolbar-right">
           <span className={`jg-live-conn-pill jg-live-conn-pill--${connection}`}>
@@ -69,14 +61,20 @@ export function LiveWorkHost({
         <ViewErrorState compact title="Live feed connection issue" message={error} onRetry={refresh} />
       ) : null}
 
-      {ActiveComponent ? (
+      {error && !snapshot ? null : planId && snapshot && !snapshot.plans.some(plan => plan.plan_id === planId) ? (
+        <ViewEmptyState title="Plan no longer live" description="Open Live runs to choose another plan." />
+      ) : ActiveComponent ? (
         <Suspense fallback={<ViewLoadingState title="Loading live work view…" />}>
           <ActiveComponent
             snapshot={snapshot}
             connection={connection}
             error={error}
-            selectedPlanId={selectedPlanId}
-            onSelectPlan={setSelectedPlanId}
+            selectedPlanId={planId ?? selectedPlanId}
+            onSelectPlan={id => {
+              const plan = snapshot?.plans.find(row => row.plan_id === id);
+              if (plan && onOpenPlan) onOpenPlan(plan.plan_id, plan.title || plan.plan_id);
+              else setSelectedPlanId(id);
+            }}
             onOpenChat={onOpenChat}
           />
         </Suspense>

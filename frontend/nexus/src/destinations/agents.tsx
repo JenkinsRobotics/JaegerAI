@@ -1,7 +1,6 @@
-import { useWindowChoice } from '../ui/windowChoice.ts';
 import { useEffect, useState } from 'react';
 import type { PageProps } from './shared';
-import { TabBar, type TabItem } from '../ui/TabBar.tsx';
+import type { WorkSection } from '../registry/sections.ts';
 import { TeammateManager } from './agents-manage/TeammateManager.tsx';
 import { WorkerHistory } from './agents-manage/WorkerHistory.tsx';
 import { PromotionProposals } from './agents-manage/PromotionProposals.tsx';
@@ -9,16 +8,9 @@ import { AgentConversations } from './AgentConversations.tsx';
 import './agents.css';
 import './agents-manage/agents-manage.css';
 
-export type AgentsTabId = 'teammates' | 'worker-history' | 'promotions';
-
-export const AGENTS_TABS: readonly TabItem<AgentsTabId>[] = [
-  { id: 'teammates', label: 'Teammates' },
-  { id: 'worker-history', label: 'Worker history' },
-  { id: 'promotions', label: 'Promotions' },
-];
-
-export default function Page({ gateway, go, back }: PageProps) {
-  const [tab, setTab] = useWindowChoice<AgentsTabId>('agents', AGENTS_TABS.map(t => t.id), 'teammates');
+export default function Page({ gateway, go, section: tab, intent }: PageProps & {
+  section: WorkSection; intent: { id: string; serial: number };
+}) {
   const [machineName, setMachineName] = useState('Local machine');
   const [refreshSignal, setRefreshSignal] = useState(0);
 
@@ -46,34 +38,15 @@ export default function Page({ gateway, go, back }: PageProps) {
             Manage Teammates, inspect Worker history, and review promotions · {machineName}
           </p>
         </div>
-        <div className="jg-agents-actions">
-          <button type="button" className="jg-agents-btn" onClick={() => back()}>
-            ‹ Back
-          </button>
-          <button type="button" className="jg-agents-btn" onClick={() => go('work')}>
-            Work Board →
-          </button>
-          <button type="button" className="jg-agents-btn" onClick={() => go('settings:agents')}>
-            Settings
-          </button>
-        </div>
       </header>
-
-      <TabBar
-        tabs={AGENTS_TABS}
-        active={tab}
-        onSelect={setTab}
-        ariaLabel="Agents sections"
-      />
-
       <div className="jg-agents-body">
-        {tab === 'teammates' ? (
+        {tab === 'teammates' || tab === 'access' || tab === 'memory' ? (
           <>
-            <AgentConversations gateway={gateway} go={go} refresh={refreshSignal} />
-            <TeammateManager gateway={gateway} go={go} refreshSignal={refreshSignal} />
+            {tab === 'teammates' && <AgentConversations gateway={gateway} go={go} refresh={refreshSignal} />}
+            <TeammateManager control={tab === 'teammates' ? undefined : tab} intent={intent} gateway={gateway} go={go} refreshSignal={refreshSignal} />
           </>
-        ) : tab === 'worker-history' ? (
-          <WorkerHistory />
+        ) : tab === 'history' || tab === 'workers' ? (
+          <WorkerHistory running={tab === 'workers'} />
         ) : (
           <PromotionProposals onPromoted={() => setRefreshSignal((n) => n + 1)} />
         )}

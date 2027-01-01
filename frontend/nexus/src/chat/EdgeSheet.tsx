@@ -22,6 +22,6 @@ export function EdgeSheet({left=false,label,close,children}:{left?:boolean;label
     return()=>{document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',escape,true);};
   },[]);
   return createPortal(<div ref={ref} className="nx-edge-sheet nx-chat" data-narrow-overlay={left?'sessions':'files'} role="dialog" aria-label={label ?? (left?'chat list':'Files')} tabIndex={-1}>
-    <button className="nx-edge-close" aria-label={left?'Close chat list':'Close right sidebar'} onClick={close}><X size={15}/></button>{children}
+    <button className="nx-edge-close" aria-label={label ? 'Close ' + label : left?'Close chat list':'Close right sidebar'} onClick={close}><X size={15}/></button>{children}
   </div>,document.body);
 }

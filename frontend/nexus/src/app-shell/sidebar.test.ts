@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { countLabel, filterSections, matchesQuery, searchIsEmpty, visibleCount } from './sidebar.ts';
-import type { ShellItem, ShellSection } from './AppShell.tsx';
+import type { ShellItem, ShellSection } from './sidebar.ts';
 
 const item = (id: string, label: string, badge?: number): ShellItem => ({ id, label, icon: 'x', ...(badge !== undefined ? { badge } : {}) });
 const sections: ShellSection[] = [{ id: 'primary', items: [item('chat', 'Chats'), item('market', 'Jaeger Market'), item('inbox', 'Inbox', 0)] }];

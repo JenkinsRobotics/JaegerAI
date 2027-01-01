@@ -48,7 +48,7 @@
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
     /* Geometry & Concentric Radii (outer = inner + padding) */
-    --sidebar-expanded-w: clamp(160px, 9vw, 200px);
+    --sidebar-expanded-w: clamp(180px, 11vw, 208px);
     --sidebar-collapsed-w: 56px;
     --panel-bar-h: 44px;
     --status-bar-h: 28px;

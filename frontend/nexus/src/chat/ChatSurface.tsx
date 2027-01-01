@@ -5,9 +5,9 @@ import { ArrowUp, GitBranch, MessageSquare, Pin } from 'lucide-react';
 import { relativeTime } from './format.ts';
 import { formatWorktreeChip } from './rail-helpers.ts';
 
-export function RailFrame({ actions, children }: { actions?: ReactNode; children: ReactNode }) {
+export function RailFrame({ title = 'Chats', actions, children }: { title?: string; actions?: ReactNode; children: ReactNode }) {
   return (
-    <aside className="nx-chat-rail nx-rail" aria-label="Chats">
+    <aside className="nx-chat-rail nx-rail" aria-label={title}>
       <svg className="nx-rail-watermark" viewBox="0 0 240 240" fill="none" aria-hidden="true">
         <circle cx="112" cy="84" r="24" stroke="currentColor" strokeWidth="1.5" />
         <path d="M120 62v68M98 130h44l14 22H84l14-22z" stroke="currentColor" strokeWidth="1.5" />
@@ -16,7 +16,7 @@ export function RailFrame({ actions, children }: { actions?: ReactNode; children
         <rect x="158" y="176" width="38" height="24" rx="4" stroke="currentColor" strokeWidth="1.3" />
       </svg>
       <div className="nx-chat-rail-head nx-rail-head">
-        <h1 className="nx-chat-rail-heading nx-rail-wordmark">Chats</h1>
+        <h1 className="nx-chat-rail-heading nx-rail-wordmark">{title}</h1>
         <div className="nx-rail-head-actions">{actions}</div>
       </div>
       {children}
@@ -25,15 +25,22 @@ export function RailFrame({ actions, children }: { actions?: ReactNode; children
 }
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
-export function NewChat({ onNew, disabled, children, shortcuts, expanded }: {
+type ActionProps = {
+  label: string; icon: ReactNode; disabled?: boolean; onNew: () => void;
+  children?: ReactNode; shortcuts?: boolean; expanded?: boolean;
+};
+export function NewChat(props: {
   onNew: () => void; disabled: boolean; children?: ReactNode; shortcuts?: boolean; expanded?: boolean;
 }) {
+  return <RailAction {...props} label="New chat" icon={<MessageSquare size={16} className="nx-rail-new-icon" />} />;
+}
+export function RailAction({ label, icon, onNew, disabled, children, shortcuts, expanded }: ActionProps) {
   return (
-    <div className="nx-chat-new nx-rail-new" role="group" aria-label="New chat">
+    <div className="nx-chat-new nx-rail-new" role="group" aria-label={label}>
       <button type="button" className="nx-rail-new-main" aria-expanded={expanded} onClick={onNew} disabled={disabled}
-        title={shortcuts ? 'New chat (⌃⌘N / Ctrl+K)' : 'New chat'}>
-        <MessageSquare size={16} className="nx-rail-new-icon" />
-        <span className="nx-rail-new-label">New chat</span>
+        title={shortcuts ? 'New chat (⌃⌘N / Ctrl+K)' : label}>
+        {icon}
+        <span className="nx-rail-new-label">{label}</span>
         {expanded !== undefined && <span aria-hidden="true">{expanded ? '▴' : '▾'}</span>}
         {shortcuts && <span className="nx-rail-keys" aria-hidden="true">
           {MAC ? <><kbd>⌃</kbd><kbd>⌘</kbd><kbd>N</kbd></> : <><kbd>Ctrl</kbd><kbd>K</kbd></>}

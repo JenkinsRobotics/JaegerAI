@@ -1,50 +1,11 @@
 .work-view { container: nexus-main / inline-size; max-width: 1180px; margin-inline: auto; padding: clamp(16px, 3.5vw, 36px); }
 
-/* Hero header */
-.work-hero { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
-.work-hero h1 { margin: 0; font-size: 26px; letter-spacing: -.025em; }
-.work-hero p, .work-empty { color: var(--aether-color-text-dim); margin: 4px 0 0; font-size: 13px; }
+.work-empty { color: var(--aether-color-text-dim); margin: 4px 0 0; font-size: 13px; }
 .work-banner { margin: 0 0 14px; padding: 9px 12px; border-radius: 10px; background: var(--aether-color-bg-panel); border: 1px solid var(--aether-color-accent); font-size: 12.5px; color: var(--aether-color-text); }
-
-/* 4-card KPI telemetry strip */
-.work-kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 16px; }
-.work-kpi {
-  padding: 12px 14px;
-  border: 1px solid var(--aether-color-border-subtle);
-  border-radius: 12px;
-  background: var(--aether-color-bg-rail);
-  display: grid;
-  gap: 4px;
-}
-.work-kpi-label { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--aether-color-text-dim); text-transform: uppercase; letter-spacing: .04em; }
-.work-kpi-val { display: flex; align-items: center; gap: 7px; font-size: 17px; font-weight: 650; letter-spacing: -.015em; color: var(--aether-color-text); }
-.work-kpi-sub { font-size: 11.5px; color: var(--aether-color-text-dim); }
 
 /* Live status pulse dot */
 .work-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--aether-color-text-dim); opacity: .5; flex: none; }
 .work-dot.live { background: var(--aether-color-accent); opacity: 1; box-shadow: 0 0 0 3px var(--aether-color-bg-panel); }
-
-/* Top section navigation tabs */
-.work-nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; border-bottom: 1px solid var(--aether-color-border-subtle); padding-bottom: 10px; }
-.work-nav-tab {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 7px 13px; border-radius: 999px;
-  border: 1px solid var(--aether-color-border-subtle);
-  background: transparent; color: var(--aether-color-text-dim);
-  font: inherit; font-size: 13px; cursor: pointer;
-}
-.work-nav-tab.on {
-  background: var(--aether-color-bg-panel);
-  border-color: var(--aether-color-border-control);
-  color: var(--aether-color-text);
-  font-weight: 600;
-}
-.work-badge {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
-  background: var(--aether-color-accent); color: var(--aether-color-bg-canvas, var(--aether-color-bg-panel));
-  font-size: 11px; font-weight: 700;
-}
 
 /* Live Subagent Fleet Command Card */
 .work-fleet { margin-bottom: 16px; }
@@ -134,6 +95,19 @@
 .work-autonomy-title { display: flex; align-items: center; gap: 8px; }
 .work-autonomy-title h2 { margin: 0; font-size: 15px; }
 .work-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.work-board-toolbar, .work-log-toolbar { margin-bottom: 16px; }
+.work-board-toolbar { justify-content: flex-end; }
+.work-feed-filter {
+  min-height: var(--page-control);
+  max-width: 100%;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--control-background);
+  color: var(--ink-primary);
+  padding: 6px 10px;
+  font: 500 .875rem/1.35 var(--font-sans);
+  cursor: pointer;
+}
 .work-actions button { display: inline-flex; align-items: center; gap: 4px; }
 .work-cadence-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px; margin-bottom: 8px; }
 .work-field { display: grid; gap: 4px; font-size: 11.5px; color: var(--aether-color-text-dim); }
@@ -151,14 +125,11 @@
 .work-pill { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; background: var(--aether-color-bg-panel); border: 1px solid var(--aether-color-border-subtle); color: var(--aether-color-text-dim); text-transform: capitalize; }
 .work-section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .work-section-head h2 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 7px; }
-.work-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
-.work-tab { padding: 3px 9px; border-radius: 999px; border: 1px solid var(--aether-color-border-subtle); background: transparent; color: var(--aether-color-text-dim); font-size: 11.5px; cursor: pointer; }
-.work-tab.on { background: var(--aether-color-bg-panel); color: var(--aether-color-text); border-color: var(--aether-color-border-control); font-weight: 600; }
 .work-mini-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--aether-color-border-control); background: var(--aether-color-bg-panel); color: var(--aether-color-text-soft, var(--aether-color-text)); font-size: 11.5px; cursor: pointer; }
 .work-run-btn { border-color: var(--aether-color-accent); color: var(--aether-color-accent); font-weight: 600; }
 .work-flag { font-size: 12px; color: var(--aether-color-warning, var(--aether-color-accent)); font-weight: 500; }
 
-@container nexus-main (width < 760px) { .work-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; } }
+@container (width < 760px) { .work-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; } }
 
 /* Specialist roster & event-driven DAG task queue */
 .work-roster-strip { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; }

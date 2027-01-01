@@ -19,15 +19,15 @@ import {
 export type { WorkerStateFilter };
 
 export interface WorkerHistoryProps {
-  initialAssignmentId?: string;
+  initialAssignmentId?: string; running?: boolean;
 }
 
-export function WorkerHistory({ initialAssignmentId }: WorkerHistoryProps) {
+export function WorkerHistory({ initialAssignmentId, running }: WorkerHistoryProps) {
   const [assignments, setAssignments] = useState<AssignmentSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [stateFilter, setStateFilter] = useState<WorkerStateFilter>('all');
+  const [stateFilter, setStateFilter] = useState<WorkerStateFilter>(running ? 'running' : 'all');
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [selectedId, setSelectedId] = useState<string>(initialAssignmentId || '');
   const [history, setHistory] = useState<AssignmentHistory | null>(null);

@@ -1,5 +1,7 @@
-// The sidebar's pure logic, kept apart from AppShell.tsx so it can be tested without a DOM.
-import type { ShellItem, ShellSection } from './AppShell.tsx';
+import type { ReactNode } from 'react';
+export type ShellItem = { id: string; label: string; icon: string | ReactNode; alert?: boolean; badge?: number | string; href?: string; disabled?: boolean; pressed?: boolean; onSelect?: () => void };
+export type ShellSection = { id: string; title?: string; items: ShellItem[] };
+
 
 /** A count shows only when there is something to count: 0 (or a non-number) renders nothing. */
 export function visibleCount(badge: number | string | undefined | null): number | null {

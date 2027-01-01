@@ -1,5 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
-import type { HTMLAttributes, MouseEvent, ReactNode } from 'react';
+import { useLayoutEffect, useRef, type HTMLAttributes, type MouseEvent, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import './tab-bar.css';
 
@@ -25,6 +24,7 @@ export interface TabBarProps<T extends string = string> {
   ariaLabel?: string;
   className?: string;
   trailing?: ReactNode;
+  revealActive?: boolean;
 }
 
 export function TabBar<T extends string = string>({
@@ -35,26 +35,30 @@ export function TabBar<T extends string = string>({
   ariaLabel = 'Section tabs',
   className,
   trailing,
+  revealActive = false,
 }: TabBarProps<T>) {
-  const strip = useRef<HTMLElement>(null);
+  const nav = useRef<HTMLElement>(null);
+  const hasSelection = tabs.some(tab => tab.id === active);
   useLayoutEffect(() => {
-    const root = strip.current;
-    if (!root) return;
+    const bar = nav.current;
+    if (!revealActive || !bar) return;
     const reveal = () => {
-      const tab = root.querySelector<HTMLElement>('[aria-selected=true]');
-      if (!tab || root.scrollWidth <= root.clientWidth) return;
-      const parent = root.getBoundingClientRect();
-      const item = (tab.closest('.jg-tab-item-wrap') ?? tab).getBoundingClientRect();
-      if (item.right > parent.right) root.scrollLeft += item.right - parent.right;
-      if (item.left < parent.left) root.scrollLeft -= parent.left - item.left;
+      const selected = bar.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!selected || bar.scrollWidth <= bar.clientWidth) return;
+      const bounds = bar.getBoundingClientRect();
+      const item = (selected.closest('.jg-tab-item-wrap') ?? selected).getBoundingClientRect();
+      if (item.left < bounds.left || item.right > bounds.right) {
+        bar.scrollLeft += item.left - bounds.left - (bounds.width - item.width) / 2;
+      }
     };
     reveal();
     const observer = new ResizeObserver(reveal);
-    observer.observe(root);
+    observer.observe(bar);
     return () => observer.disconnect();
-  }, [active, tabs.length]);
+  }, [active, revealActive]);
+
   return (
-    <nav ref={strip} className={className ? 'jg-tab-bar ' + className : 'jg-tab-bar'} role="tablist" aria-label={ariaLabel}>
+    <nav ref={nav} className={className ? 'jg-tab-bar ' + className : 'jg-tab-bar'} role="tablist" aria-label={ariaLabel}>
       {tabs.map((tab, index) => {
         const selected = tab.id === active;
         const showClose = Boolean(onClose && tab.canClose);
@@ -66,7 +70,7 @@ export function TabBar<T extends string = string>({
             title={tab.title}
             aria-label={tab.ariaLabel}
             aria-selected={selected}
-            tabIndex={selected ? 0 : -1}
+            tabIndex={selected || (!hasSelection && index === 0) ? 0 : -1}
             onContextMenu={tab.onContextMenu}
             onKeyDown={(event) => {
               if (tabs.length === 0) return;

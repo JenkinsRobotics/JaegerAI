@@ -1,8 +1,11 @@
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { BoardView } from './useWork.tsx';
 import { WorkReview } from '../WorkReview.tsx';
 import { Activity, Bot, Check, CircleDot, ListChecks, Pause, Rocket, Send, ShieldCheck, Square, Target } from 'lucide-react';
 import { type Goal, type Task, Status, relTime, shortAgentTag, humanWorkerTitle, BackgroundJob, WorkflowRow, DossierPanel } from './boardRecords.tsx';
-export function Specialists({view}: {view: BoardView}) {
+export function Specialists({view, children, focusTask}: {view: BoardView; children: ReactNode; focusTask?: number}) {
+  const taskInput = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (focusTask) taskInput.current?.focus(); }, [focusTask]);
   const {
     section, tasks, title, boardState, boardTitle, setBoardTitle,
     boardBot, setBoardBot, answerDrafts, setAnswerDrafts, newBotName, setNewBotName,
@@ -12,7 +15,7 @@ export function Specialists({view}: {view: BoardView}) {
   return <>
       <section className="work-card work-fleet" aria-labelledby="work-board-title">
         <div className="work-section-head">
-          <h2 id="work-board-title"><ListChecks size={17} aria-hidden="true" /> Specialist Team &amp; Live Task Queue</h2>
+          <h2 id="work-board-title"><ListChecks size={17} aria-hidden="true" /> {view.advanced ? 'Specialist Team & Live Task Queue' : 'Task queue'}</h2>
 
         </div>
 
@@ -36,8 +39,8 @@ export function Specialists({view}: {view: BoardView}) {
           }}
         >
           <input
-            aria-label="Add task to live queue"
-            placeholder="Add a concrete task — dispatches immediately to a free specialist (no 5m wait)…"
+            ref={taskInput} aria-label="Add task to live queue"
+            placeholder="Describe a task to run now…"
             value={boardTitle}
             onChange={e => setBoardTitle(e.target.value)}
             maxLength={300}
@@ -53,95 +56,7 @@ export function Specialists({view}: {view: BoardView}) {
           </button>
         </form>
 
-        {(() => {
-          const allItems = boardState?.items || [];
-          const needsYou = allItems.filter(it => it.state === 'needs_person');
-          const openItems = allItems.filter(it => it.state === 'working' || it.state === 'ready' || it.state === 'waiting');
-          const settledItems = allItems.filter(it => it.state === 'done' || it.state === 'failed' || it.state === 'cancelled');
-          return (
-            <>
-              {needsYou.map(it => (
-                <article key={it.item_id} className="work-queue-row needs-you">
-                  <div className="work-queue-top">
-                    <span className="work-status" data-status="needs_person">Needs you</span>
-                    <strong>{it.title}</strong>
-                    {it.holder ? <span className="work-pill">{it.holder}</span> : null}
-                  </div>
-                  {it.question && <p className="work-queue-note">{it.question}</p>}
-                  <form
-                    className="work-steer-bar"
-                    onSubmit={e => {
-                      e.preventDefault();
-                      if ((answerDrafts[it.item_id] || '').trim()) void moveBoardTask(it.item_id, 'answer', answerDrafts[it.item_id]);
-                    }}
-                  >
-                    <input
-                      aria-label={`Answer ${it.title}`}
-                      placeholder="Reply to unblock and resume this worker immediately…"
-                      value={answerDrafts[it.item_id] || ''}
-                      onChange={e => setAnswerDrafts(prev => ({ ...prev, [it.item_id]: e.target.value }))}
-                    />
-                    <button type="submit" className="work-mini-btn" disabled={!(answerDrafts[it.item_id] || '').trim()}>
-                      <Send size={11} aria-hidden="true" /> Answer &amp; Resume
-                    </button>
-                    <button type="button" className="work-mini-btn" onClick={() => void moveBoardTask(it.item_id, 'cancel')}>Cancel</button>
-                  </form>
-                </article>
-              ))}
-
-              {openItems.length > 0 && (
-                <div className="work-queue-list">
-                  {openItems.map(it => (
-                    <div key={it.item_id} className={`work-queue-row${it.state === 'working' && !it.later_at ? ' live' : ''}`}>
-                      <div className="work-queue-top">
-                        <span className="work-status" data-status={it.state}>{it.human_status || it.state}</span>
-                        <strong>{it.title}</strong>
-                        {it.holder || it.for_bot ? <span className="work-pill">{it.holder || it.for_bot}</span> : null}
-                        {(it.needs?.length ?? 0) > 0 && it.state === 'waiting' ? <span className="work-pill">waiting on {it.needs!.length}</span> : null}
-                        <div className="work-actions" style={{ marginInlineStart: 'auto' }}>
-                          <button type="button" className="work-mini-btn" onClick={() => void moveBoardTask(it.item_id, 'done', 'Marked done by owner')}>Done</button>
-                          <button type="button" className="work-mini-btn" onClick={() => void moveBoardTask(it.item_id, 'cancel')}>Stop</button>
-                        </div>
-                      </div>
-                      {it.needs?.map(id => {
-                        const dep = allItems.find(row => row.item_id === id);
-                        return <p key={id} className="work-queue-note" style={{overflowWrap:'anywhere'}}>
-                          Depends on: {dep ? `${dep.title} · ${dep.holder || dep.for_bot || 'Unassigned'} · ${dep.human_status || dep.state}` : id}
-                        </p>;
-                      })}
-                      {it.later_note && <p className="work-queue-note">Check-back note: {it.later_note}</p>}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {boardState && openItems.length === 0 && needsYou.length === 0 && (
-                <p className="work-empty" style={{ margin: '4px 0 6px' }}>
-                  Specialist queue is clear. Add a task above or tell Jaeger in chat to split a project across specialists.
-                </p>
-              )}
-
-              {settledItems.length > 0 && (
-                <details className="work-subblock" style={{ marginTop: 8 }}>
-                  <summary>Settled tasks ({settledItems.length})</summary>
-                  <div className="work-queue-list" style={{ marginTop: 6 }}>
-                    {settledItems.slice(0, 12).map(it => (
-                      <div key={it.item_id} className="work-queue-row">
-                        <div className="work-queue-top">
-                          <span className="work-status" data-status={it.state}>{it.human_status || it.state}</span>
-                          <strong>{it.title}</strong>
-                          <button type="button" className="work-mini-btn" style={{ marginInlineStart: 'auto' }} onClick={() => void moveBoardTask(it.item_id, 'reopen')}>Reopen</button>
-                        </div>
-                        {it.result && <p className="work-queue-note">{it.result.slice(0, 260)}</p>}
-                      </div>
-                    ))}
-                  </div>
-                </details>
-              )}
-            </>
-          );
-        })()}
-
+        {children}
         {(boardState?.check_backs?.length ?? 0) > 0 && (
           <div className="work-subblock" style={{ marginTop: 8 }}>
             <div className="work-recent-label">Scheduled Check-Backs ({boardState!.check_backs.length})</div>
@@ -172,7 +87,7 @@ export function Specialists({view}: {view: BoardView}) {
           </details>
         )}
 
-        <details className="work-subblock" style={{ marginTop: 8 }}>
+        {view.advanced && <details className="work-subblock" style={{ marginTop: 8 }}>
           <summary>+ Add custom specialist to roster</summary>
           <form
             className="work-dispatch-bar"
@@ -183,7 +98,7 @@ export function Specialists({view}: {view: BoardView}) {
             <input aria-label="Specialist specialty" placeholder="Specialty (e.g. Wan 2.1, LTX-2.5 & ComfyUI renders)" value={newBotSpec} onChange={e => setNewBotSpec(e.target.value)} maxLength={200} />
             <button type="submit" className="ghost" disabled={!newBotName.trim() || !newBotSpec.trim()}>Add Specialist</button>
           </form>
-        </details>
+        </details>}
       </section>
   </>;
 }

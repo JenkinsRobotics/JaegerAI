@@ -2,7 +2,8 @@
 // Preserves ConversationRailProps, RailFrame (.nx-rail), message search, separate New thread / New group chat,
 // and uses role="group" on filter chips.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ListFilter, Plus, Search, Users, X } from 'lucide-react';
+import { RailSearchButton, RailSearch } from './RailSearch.tsx';
+import { ListFilter, Plus, Users } from 'lucide-react';
 import { RailFrame, NewChat } from './ChatSurface.tsx';
 import {
   AGE_BUCKETS,
@@ -24,6 +25,7 @@ function agentTitle(agent: NavigationAgent): string {
 }
 
 export type ConversationRailProps = {
+  details?: React.ReactNode;
   sessions: SessionSummary[];
   selectedId: string | null;
   loaded: boolean;
@@ -52,6 +54,7 @@ export type ConversationRailProps = {
 };
 
 export function ConversationRail({
+  details,
   api,
   onDirect,
   onStart,
@@ -225,15 +228,8 @@ export function ConversationRail({
       >
         <ListFilter size={15} aria-hidden="true" />
       </button>
-      <button
-        type="button"
-        className="nx-rail-icon-button"
-        aria-label="Search conversations"
-        aria-expanded={searchOpen}
-        onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
-      >
-        <Search size={15} aria-hidden="true" />
-      </button>
+      <RailSearchButton label="Search conversations" expanded={searchOpen}
+        toggle={() => searchOpen ? closeSearch() : setSearchOpen(true)} />
     </>
   );
 
@@ -260,22 +256,8 @@ export function ConversationRail({
         </div>
       ) : null}
 
-      {searchOpen ? (
-        <label className="nx-rail-search">
-          <Search size={13} aria-hidden="true" />
-          <input
-            type="search"
-            value={filter.query}
-            placeholder="Search chats…"
-            aria-label="Search chats"
-            autoFocus
-            onChange={(e) => setFilter((f) => ({ ...f, query: e.target.value }))}
-          />
-          <button type="button" className="nx-rail-icon-button" aria-label="Close search" onClick={closeSearch}>
-            <X size={14} aria-hidden="true" />
-          </button>
-        </label>
-      ) : null}
+      {searchOpen && <RailSearch label="Search chats" value={filter.query}
+        change={query => setFilter(f => ({ ...f, query }))} close={closeSearch} />}
 
       {messageQuery.length >= 2 ? (
         <section className="nx-rail-hits" aria-label="Messages matching the search" aria-live="polite">
@@ -356,6 +338,7 @@ export function ConversationRail({
           onLoadArchived={onLoadArchived}
           onNewGroup={onStart ? () => setSheetState({ open: true, mode: 'group' }) : undefined}
         />
+        {details}
       </div>
     </RailFrame>
   );

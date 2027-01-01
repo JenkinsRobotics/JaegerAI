@@ -1,12 +1,18 @@
 import { BoardDisabled, dispatcherJobs, workRequest, workSources } from '../gateway/work.ts';
-import { useEffect, useState } from 'react';
+import {InterfaceMode} from '../shell/InterfaceMode.tsx';
+import { useContext, useEffect, useState } from 'react';
 import { type Goal, type Task, type Workflow, type Job, type BoardCard, type Source, type CognitionState, type AutoDreamState, type SubagentsState, type StandingGrant, type EfficiencyState, type DecisionDigest, type AutonomyBoardState } from './boardRecords.tsx';
 export interface WorkProps {
+  section: 'mission' | 'autonomy' | 'jobs';
+  taskId?: string; taskFilter?: string; focusTask?: number;
+  onOpenTask: (id: string, label: string) => void;
   session?: string; canJump: (id: number) => boolean; onJump: (id: number) => void; onCoachDraft: (text: string) => void;
 }
 
-function useBoardState({session, canJump, onJump, onCoachDraft}: WorkProps) {
-  const [section, setSection] = useState<'mission' | 'autonomy' | 'jobs'>('mission');
+function useBoardState({section, taskId, taskFilter, session, canJump, onJump, onCoachDraft}: WorkProps) {
+  const advanced = useContext(InterfaceMode)?.mode === 'advanced';
+  const queueOnly = !!taskId || taskFilter === 'dependencies' || taskFilter === 'failures' ||
+    (!advanced && section === 'mission');
   const [goals, setGoals] = useState<Goal[]>([]);
   const [goalFilter, setGoalFilter] = useState<'active' | 'paused' | 'completed' | 'all'>('active');
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -50,6 +56,7 @@ function useBoardState({session, canJump, onJump, onCoachDraft}: WorkProps) {
   // Workspace cards have their own lifecycle. A slow workflow, jobs or
   // telemetry request must not block a settled board response or its refresh.
   useEffect(() => {
+    if (queueOnly) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -67,7 +74,7 @@ function useBoardState({session, canJump, onJump, onCoachDraft}: WorkProps) {
     };
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [refresh]);
+  }, [refresh, queueOnly]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -75,6 +82,21 @@ function useBoardState({session, canJump, onJump, onCoachDraft}: WorkProps) {
     const init = { signal: controller.signal };
     const query = session ? '?session_id=' + encodeURIComponent(session) : '';
     const poll = async () => {
+      if (queueOnly) {
+        try {
+          const board = await workRequest<AutonomyBoardState>(workSources.board, init);
+          if (controller.signal.aborted) return;
+          setBoardState(board);
+          setFailures([]);
+        } catch {
+          if (controller.signal.aborted) return;
+          setBoardState(null);
+          setFailures(['Specialist queue']);
+        }
+        setLoaded(true);
+        timer = setTimeout(poll, 4000);
+        return;
+      }
       const [g, t, w, j, cog, dream, subs, eff, dig, dagBoard] = await Promise.allSettled([
         workRequest<{ goals: Goal[] }>(workSources.goals, init),
         workRequest<{ running: Task[]; recent: Task[] }>('/v1/live/tasks' + query, init),
@@ -112,12 +134,12 @@ function useBoardState({session, canJump, onJump, onCoachDraft}: WorkProps) {
     };
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [session, refresh]);
+  }, [session, refresh, queueOnly]);
 
   return {
-    section, setSection, goals, setGoals, goalFilter, setGoalFilter,
+    section, advanced, goals, setGoals, goalFilter, setGoalFilter,
     tasks, setTasks, workflows, setWorkflows,
-    failures: boardStatus === 'error' ? [...failures, 'Task board'] : failures,
+    failures: !queueOnly && boardStatus === 'error' ? [...failures, 'Task board'] : failures,
     loaded, setLoaded, title, setTitle, domain, setDomain,
     priority, setPriority, saving, setSaving, saveError, setSaveError,
     cards, setCards, jobs, setJobs, autonomy, setAutonomy,

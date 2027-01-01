@@ -29,9 +29,13 @@ function stepDeliverableStatus(step: ProjectPlanStep): { label: string; kind: 'o
   return null;
 }
 
-export function ProjectsPlansTab() {
+export function ProjectsPlansTab({ projectsOnly, projectId, onOpenProject }: {
+  projectsOnly?: boolean;
+  projectId?: string;
+  onOpenProject: (id: string, label: string) => void;
+}) {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
-  const [selectedId, setSelectedId] = useState<string>('');
+  const selectedId = projectId ?? '';
   const [plansData, setPlansData] = useState<ProjectPlansResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -51,14 +55,13 @@ export function ProjectsPlansTab() {
   const [verifyingStepId, setVerifyingStepId] = useState<string | null>(null);
   const [verifySummary, setVerifySummary] = useState('');
 
-  async function refreshProjects(preferId?: string) {
+  async function refreshProjects() {
     setLoading(true);
     setError(null);
     try {
       const list = await listProjects();
       setProjects(list);
-      const target = preferId || selectedId || list[0]?.id || '';
-      setSelectedId(target);
+      const target = list.find(p => p.id === selectedId)?.id;
       if (target) {
         const res = await getProjectPlans(target);
         setPlansData(res);
@@ -78,7 +81,6 @@ export function ProjectsPlansTab() {
   }, []);
 
   async function selectProject(id: string) {
-    setSelectedId(id);
     setError(null);
     setNotice(null);
     setLoading(true);
@@ -106,7 +108,7 @@ export function ProjectsPlansTab() {
       setProjPath('');
       setShowNewProj(false);
       setNotice('Created project ' + created.name);
-      await refreshProjects(created.id);
+      onOpenProject(created.id, created.name);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to create project');
     } finally {
@@ -203,7 +205,7 @@ export function ProjectsPlansTab() {
 
   return (
     <div className="jg-plans-wrap">
-      <aside className="jg-plans-rail" aria-label="Projects">
+      {!projectId && <aside className="jg-plans-rail" aria-label="Projects">
         <div className="jg-plans-head">
           <h2>Projects ({projects.length})</h2>
           <button
@@ -250,7 +252,7 @@ export function ProjectsPlansTab() {
                 type="button"
                 className="jg-plans-proj-btn"
                 aria-current={p.id === selectedId ? 'true' : undefined}
-                onClick={() => void selectProject(p.id)}
+                onClick={() => onOpenProject(p.id, p.name)}
               >
                 <span>{p.name}</span>
                 {p.root_path ? <span className="jg-plans-muted">{p.root_path}</span> : null}
@@ -258,10 +260,10 @@ export function ProjectsPlansTab() {
             ))
           )}
         </div>
-      </aside>
+      </aside>}
 
-      <section className="jg-plans-main" aria-label="Project Plans and Goals">
-        <ActiveGoalsPanel />
+      {!projectsOnly && <section className="jg-plans-main" aria-label="Project Plans and Goals">
+        {!projectId && <ActiveGoalsPanel />}
 
         <div className="jg-plans-head">
           <div>
@@ -294,7 +296,7 @@ export function ProjectsPlansTab() {
             <button
               type="button"
               className="jg-plans-btn"
-              onClick={() => void refreshProjects(selectedId)}
+              onClick={() => void refreshProjects()}
               disabled={loading || busy}
             >
               <RefreshCw size={13} /> Refresh
@@ -345,7 +347,7 @@ export function ProjectsPlansTab() {
         {loading && !plansData ? (
           <p className="jg-plans-muted">Loading plans…</p>
         ) : !selectedProject ? (
-          <p className="jg-plans-muted">Select a project on the left to inspect or create multi-step plans.</p>
+          <p className="jg-plans-muted">{projectId ? 'Project unavailable.' : 'Select a project to view or create a plan.'}</p>
         ) : plans.length === 0 ? (
           <p className="jg-plans-muted">No plans for this project yet. Click &ldquo;New Plan&rdquo; to create one.</p>
         ) : (
@@ -476,7 +478,7 @@ export function ProjectsPlansTab() {
             );
           })
         )}
-      </section>
+      </section>}
     </div>
   );
 }

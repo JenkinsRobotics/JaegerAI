@@ -10,6 +10,7 @@ import type { Gateway } from '../gateway/index.ts';
 import { ChatController } from './controller.ts';
 import { matchShortcut } from './shortcuts.ts';
 import { currentModel } from './Composer.tsx';
+import { ConversationDetails } from './ConversationDetails.tsx';
 import { ConversationRail } from './ConversationRail.tsx';
 import { useLiveWorkFeed } from '../work/useLiveWorkFeed.ts';
 import { railActivity } from './rail-helpers.ts';
@@ -95,7 +96,8 @@ export function ChatModule(props: ChatModuleProps) {
   };
 
   const railNode = (
-      <ConversationRail api={controller.gateway.navigation} onDetails={()=>setDrawer('agent')}
+      <ConversationRail details={!simple && <ConversationDetails key={state.sessionId} state={state} controller={controller}
+          dismiss={closeDrawer} context={() => { closeDrawer(); pane.setContextOpen(true); }} />} api={controller.gateway.navigation} onDetails={()=>setDrawer('agent')}
         onDirect={async(id,title)=>{await controller.startDirectSession(id,title);if(railOverlay)closeDrawer();closeCoverTree();}}
         loadRoomModels={controller.gateway.listModels}
         onStart={async(ids,title,locks,mode)=>{await controller.startWithAgent(ids,title,locks,mode);if(railOverlay)closeDrawer();closeCoverTree();}}

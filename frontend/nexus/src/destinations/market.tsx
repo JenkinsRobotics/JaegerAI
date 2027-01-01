@@ -21,12 +21,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.*/
 import {useCallback, useEffect, useState} from 'react';
-import {ArrowLeft, Check, Cpu, LayoutGrid, List, Mail, Package, Plus, Search, SlidersHorizontal} from 'lucide-react';
+import {Check, Cpu, LayoutGrid, List, Mail, Package, Plus, Search, SlidersHorizontal} from 'lucide-react';
 import type {MailStewardStatusSnapshot, SystemModuleEntry, SystemModulesSnapshot} from '../gateway/types';
 import {deriveMarketAddonState, formatMailStewardError} from '../settings/mail-steward-model';
 import type {MarketProps} from './shared';
 import './market.css';
-import { TabBar } from '../ui/TabBar.tsx';
+import '../settings/settings.css';
+import PluginManager from '../settings/plugins.tsx';
+import type { WorkSection } from '../registry/sections.ts';
 
 const tabs = {tools: 'Jaeger tools', plugins: 'Plugins', skills: 'Skills'};
 type Tab = keyof typeof tabs;
@@ -356,32 +358,23 @@ function NoResults({clear}:{clear:()=>void}) {
   return <p role="status">No matches. <button onClick={clear}>Clear search</button></p>;
 }
 
-export default function Page({gateway,go,back,items,pinned,busy,note,toggle}:MarketProps) {
-  const [tab,setTab] = useState<Tab>('tools');
+export default function Page({gateway,go,items,pinned,busy,note,toggle,section}:MarketProps & {section: WorkSection}) {
+  const tab = section === 'skills' || section === 'plugins' ? section : 'tools';
   const [query,setQuery] = useState('');
   const [list,setList] = useState(false);
   const [onlyPinned,setOnlyPinned] = useState(false);
   const matches = (text:string)=>text.toLowerCase().includes(query.trim().toLowerCase());
   const tools = items.filter(item=>matches(item.label) && (!onlyPinned || pinned.includes(item.id)));
   function clear() { setQuery(''); setOnlyPinned(false); }
-  return <section className="nd-market" data-list={list} aria-label="Jaeger Market">
-    <header>
-      <button aria-label="Back" onClick={back}><ArrowLeft size={16}/></button>
-      <h1>Jaeger Market</h1>
-      <p>Pin a shortcut without enabling or installing an add-on.</p>
-    </header>
+  if (section === 'updates') return <PluginUpdates gateway={gateway} />;
+  if (section === 'installed' || (section === 'plugins' && gateway.listPluginCatalog && gateway.settings)) {
+    return <div className="ns jg-extension-manager">
+      <PluginManager gateway={gateway} open={tab => go('settings:' + tab)} installedOnly={section === 'installed'} />
+      {section === 'installed' && <button onClick={() => go('settings:skills')}>Manage installed skills</button>}
+    </div>;
+  }
+  return <section className="nd-market" data-list={list} aria-label="Extensions">
     <div className="nm-bar">
-      <TabBar
-        tabs={(Object.keys(tabs) as Tab[]).map((key) => ({ id: key, label: tabs[key] }))}
-        active={tab}
-        onSelect={(key) => {
-          if (tab !== key) {
-            clear();
-            setTab(key as Tab);
-          }
-        }}
-        ariaLabel="Market sections"
-      />
       <div className="nm-controls">
         <label><Search size={15}/><input type="search" aria-label={`Search ${tabs[tab]}`} placeholder={`Search ${tabs[tab]}`}
           value={query} onChange={e=>setQuery(e.target.value)}/></label>
@@ -411,5 +404,31 @@ export default function Page({gateway,go,back,items,pinned,busy,note,toggle}:Mar
         </article>;
       })}</div>
     </>}
+  </section>;
+}
+
+function PluginUpdates({ gateway }: Pick<MarketProps, 'gateway'>) {
+  const [rows, show] = useState<string[]>();
+  const [error, report] = useState(false);
+  useEffect(() => {
+    let active = true;
+    async function compare() {
+      if (!gateway.listPlugins || !gateway.listPluginCatalog) throw Error();
+      const [installed, available] = await Promise.all([gateway.listPlugins(), gateway.listPluginCatalog()]);
+      const versions = new Map(available.map(entry => [entry.id, entry.version]));
+      const changes = installed.plugins.flatMap(plugin => {
+        const next = versions.get(plugin.id);
+        return next && next.localeCompare(plugin.version, 'en', { numeric: true }) > 0
+          ? [plugin.name + ' · ' + plugin.version + ' → ' + next] : [];
+      });
+      if (active) show(changes);
+    }
+    void compare().catch(() => { if (active) report(true); });
+    return () => { active = false; };
+  }, [gateway]);
+  return <section className="nd-market"><h2>Plugin updates</h2>
+    {error ? <p role="alert">Could not compare installed plugins with the catalog.</p> :
+      !rows ? <p role="status">Checking catalog…</p> : !rows.length ? <p>No newer versions in the catalog.</p> :
+        rows.map(row => <p key={row}>{row}</p>)}
   </section>;
 }

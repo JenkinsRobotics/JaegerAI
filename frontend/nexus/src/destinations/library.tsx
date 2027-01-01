@@ -27,6 +27,9 @@ import { createContext, memo, useCallback, useContext, useDeferredValue, useEffe
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, FileText, History, Image, Loader, MessageSquare, Pencil, Pin, Plus, RefreshCw, Search, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { parseMarkdown, type MdInline } from '../chat/markdown'
 import type { LivePage, LivePageFormat, LivePageInput, LivePageRevision } from '../gateway'
+import { stars, type LibraryFolders } from '../work/libraryFolders.ts'
+import { SavedDiagram } from '../diagrams/SavedDiagram.tsx'
+import { assetKey, workKey, type WorkItem } from '../work/workNavigation.ts'
 import type { PageProps } from './shared'
 
 // destinations.read('library') => {items: ArtifactRecord[]} newest first, authorized
@@ -35,19 +38,19 @@ import type { PageProps } from './shared'
 // read('library',{id,sessionId,preview:'image'|'thumbnail'|'markdown'}) => {src: raster data URL} or {text:string}.
 // action('library','open'|'download',{id,sessionId}) => {ok:true} after the owning
 // client handles a checked file/link or save dialog. Never execute a supplied path here.
-const ARTIFACT_FILTERS = ['all','image','file','link'] as const
+const ARTIFACT_FILTERS = ['all','image','file','link','diagram'] as const
 type ArtifactFilter = typeof ARTIFACT_FILTERS[number]
 type LibraryTab = ArtifactFilter | 'pages' | 'learning'
 type LearningEntry = {
   id: string; kind: 'learning' | 'wiki'; title: string; summary: string; tags: string[]; updatedAt: number
 }
-function useLearningKnowledge(gateway: PageProps['gateway']) {
+function useLearningKnowledge(gateway: PageProps['gateway'], enabled: boolean) {
   const [items, setItems] = useState<LearningEntry[]>([])
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
   const [revision, reload] = useState(0)
   useEffect(() => {
-    if (!gateway.listLearningKnowledge) return
+    if (!enabled || !gateway.listLearningKnowledge) return
     let active = true
     setRefreshing(true)
     setError('')
@@ -56,7 +59,7 @@ function useLearningKnowledge(gateway: PageProps['gateway']) {
       .catch(() => { if (active) setError('Could not load learning & wiki knowledge.') })
       .finally(() => { if (active) setRefreshing(false) })
     return () => { active = false }
-  }, [gateway, revision])
+  }, [gateway, revision, enabled])
   return { items, refreshing, error, refresh: () => reload(r => r + 1) }
 }
 type ArtifactRecord = {
@@ -67,11 +70,11 @@ type API = PageProps['gateway']['destinations']
 const LibraryAPI = createContext<API>(undefined)
 function validItem(x:unknown): x is ArtifactRecord {
   const row = x as ArtifactRecord
-  return !!row && ['image','file','link'].includes(row.kind) &&
+  return !!row && (row.kind !== 'diagram' || /^diagram-\d+-\d+$/.test(row.id)) && ['image','file','link','diagram'].includes(row.kind) &&
     [row.id,row.label,row.value,row.sessionId].every(v => typeof v === 'string' && !!v.trim()) &&
     typeof row.sessionTitle === 'string' && Number.isFinite(row.timestamp) && Number.isFinite(new Date(row.timestamp).getTime())
 }
-function useItemIndex(api: API) {
+function useItemIndex(api: API, enabled: boolean) {
   const [items,setItems] = useState<ArtifactRecord[]>([])
   const [refreshing,setRefreshing] = useState(true)
   const [error,setError] = useState(false)
@@ -79,18 +82,19 @@ function useItemIndex(api: API) {
   useEffect(() => { setItems([]) }, [api])
   useEffect(() => {
     let active = true
+    if (!enabled) return
     setRefreshing(true)
     setError(false)
     async function load() {
       const result = await api?.read('library')
       const rows = result?.items
       if (result?.error || result?.ok === false || !Array.isArray(rows) || !rows.every(validItem) ||
-          new Set(rows.map(row => row.id)).size !== rows.length) throw Error()
+          new Set(rows.map(assetKey)).size !== rows.length) throw Error()
       if (active) setItems(rows)
     }
     load().catch(() => active && setError(true)).finally(() => active && setRefreshing(false))
     return () => { active = false }
-  }, [api,revision])
+  }, [api,revision,enabled])
   return {items, refreshing, error, refresh: () => reload(r => r+1)}
 }
 function usePreview(item: ArtifactRecord, preview:'image'|'thumbnail'|'markdown') {
@@ -197,14 +201,14 @@ interface LibraryCopy {
 
 const en: LibraryCopy = {
   summary: (items, time) => `${items} ${items === 1 ? 'item' : 'items'}${time ? ` · Updated ${time}` : ''}`,
-  tabs: { all: 'All', image: 'Images', file: 'Files', link: 'Links' },
-  search: { all: 'Search library', image: 'Search images', file: 'Search files', link: 'Search links' },
+  tabs: { all: 'All', image: 'Images', file: 'Files', link: 'Links', diagram: 'Diagrams' },
+  search: { all: 'Search library', image: 'Search images', file: 'Search files', link: 'Search links', diagram: 'Search diagrams' },
   refresh: 'Refresh',
   refreshing: 'Refreshing',
   viewAll: 'View all',
   columns: { name: 'Name', location: 'Location', path: 'Path', url: 'URL', chat: 'Chat' },
   range: (start, end, total, tab) =>
-    `${start}–${end} of ${total} ${{ all: 'items', image: 'images', file: 'files', link: 'links' }[tab]}`,
+    `${start}–${end} of ${total} ${{ all: 'items', image: 'images', file: 'files', link: 'links', diagram: 'diagrams' }[tab]}`,
   pages: 'Pages',
   page: page => `Page ${page}`,
   previousPage: 'Previous page',
@@ -224,7 +228,7 @@ const en: LibraryCopy = {
   imageSource: (type, chat, when) => `${type} · From “${chat}” · ${when}`,
   thumbnails: 'Images',
   emptyTitle: 'Nothing here yet',
-  emptyDescription: 'Images, files and links from your recent chats show up here.',
+  emptyDescription: 'Images, files, diagrams and links from your recent chats show up here.',
   noMatchesTitle: 'No matches',
   noMatchesDescription: query => `Nothing here matches “${query}”.`,
   errorTitle: 'The library could not load',
@@ -368,7 +372,7 @@ function ImageGrid({ items, onOpen }: ImageGridProps) {
   return (
     <div className="library-grid">
       {items.map(item => (
-        <ImageCard item={item} key={item.id} onOpen={onOpen} />
+        <ImageCard item={item} key={assetKey(item)} onOpen={onOpen} />
       ))}
     </div>
   )
@@ -442,7 +446,7 @@ function ItemTable({ filter, items, onOpen, onOpenChat }: ItemTableProps) {
             <ItemTableRow
               copyPathLabel={copy.copyPath}
               item={item}
-              key={item.id}
+              key={assetKey(item)}
               onOpen={onOpen}
               onOpenChat={onOpenChat}
             />
@@ -583,7 +587,7 @@ function ImagePreview(props: ImagePreviewProps) {
   const [zoom, setZoom] = useState<null | number>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
 
-  useEffect(() => setZoom(null), [item.id])
+  useEffect(() => setZoom(null), [item.id, item.sessionId])
   useEffect(() => titleRef.current?.focus({ preventScroll: true }), [])
 
   const zoomBy = (direction: 1 | -1) => {
@@ -914,9 +918,7 @@ const TABLE_PAGE = 100
 const ALL_IMAGES = 4
 const ALL_ROWS = 6
 /** All's table strips, each the head of its own tab. */
-const TABLE_KINDS = ['file', 'link'] as const
-
-// Filter tabs now render horizontally via Foundations 03.1 PageTabs (HADESK-265 §6).
+const TABLE_KINDS = ['file', 'link', 'diagram'] as const
 
 function matches(item: ArtifactRecord, query: string): boolean {
   return (
@@ -938,7 +940,7 @@ function findPreviewMarkdown(
     return null
   }
 
-  return rows.find(item => item.id === preview && isMarkdownItem(item)) ?? null
+  return rows.find(item => assetKey(item) === preview && isMarkdownItem(item)) ?? null
 }
 
 const isPreviewMissing = (preview: null | string, previewIndex: number, previewMarkdown: ArtifactRecord | null) =>
@@ -1096,7 +1098,7 @@ function fmtEpoch(seconds: number): string {
   return fmtDateTime.format(new Date(ms))
 }
 
-function useLivePages(gateway: PageProps['gateway']) {
+function useLivePages(gateway: PageProps['gateway'], enabled: boolean) {
   const [items, setItems] = useState<LivePage[]>([])
   const [refreshing, setRefreshing] = useState(Boolean(gateway.listPages))
   const [error, setError] = useState('')
@@ -1108,7 +1110,7 @@ function useLivePages(gateway: PageProps['gateway']) {
 
   useEffect(() => {
     const listPages = gateway.listPages
-    if (!listPages) {
+    if (!enabled || !listPages) {
       setRefreshing(false)
       setError('')
       return
@@ -1127,7 +1129,7 @@ function useLivePages(gateway: PageProps['gateway']) {
         if (active) setRefreshing(false)
       })
     return () => { active = false }
-  }, [gateway, revision])
+  }, [gateway, revision, enabled])
 
   return {
     items,
@@ -1473,35 +1475,57 @@ function LivePageDetailView({ page, gateway, onBack, onUpdated, onDeleted }: Liv
   )
 }
 
-export default function Page({gateway,go,back}:PageProps) {
+export default function Page({gateway,go,back,section,folders,intent,workItem,onOpenWork,onReturn,onRemove,active=true}: Omit<PageProps, 'back'> & {
+  back?: () => void
+  section?: string
+  folders?: LibraryFolders
+  intent?: { id: string; serial: number }
+  workItem?: WorkItem
+  onOpenWork?: (item: WorkItem) => void
+  onReturn?: () => void
+  onRemove?: () => void
+  active?: boolean
+}) {
   const copy = en
   const api = gateway.destinations
-  const index = useItemIndex(api)
-  const livePages = useLivePages(gateway)
-  const learning = useLearningKnowledge(gateway)
+  const index = useItemIndex(api, workItem?.kind !== 'page')
+  const livePages = useLivePages(gateway, workItem?.kind !== 'asset')
+  const learning = useLearningKnowledge(gateway, !workItem)
   const [notice,setNotice] = useState('')
-  const [tab,setTab] = useState<LibraryTab>('all')
-  const [queries, setQueries] = useState<Record<LibraryTab, string>>({ all: '', image: '', file: '', link: '', pages: '', learning: '' })
-  const [pages, setPages] = useState<Record<ArtifactFilter, number>>({ all: 1, image: 1, file: 1, link: 1 })
-  const [preview, setPreview] = useState<null | string>(null)
-  const [activePageSlug, setActivePageSlug] = useState<null | string>(null)
+  const [tab,setTab] = useState<LibraryTab>(workItem?.kind === 'page' || section === 'versions' ? 'pages' : 'all')
+  const [queries, setQueries] = useState<Record<LibraryTab, string>>({ all: '', image: '', file: '', link: '', diagram: '', pages: '', learning: '' })
+  const [pages, setPages] = useState<Record<ArtifactFilter, number>>({ all: 1, image: 1, file: 1, link: 1, diagram: 1 })
+  const [localPreview, setPreview] = useState<null | string>(null)
+  const target = workItem?.kind === 'asset'
+    ? index.items.find(row => row.id === workItem.id && row.sessionId === workItem.sessionId)
+    : undefined
+  const preview = target ? assetKey(target) : localPreview
+  const [activePageSlug, setActivePageSlug] = useState<null | string>(workItem?.kind === 'page' ? workItem.id : null)
+  function showPage(page: LivePage) {
+    if (onOpenWork) onOpenWork({ kind: 'page', id: page.slug, label: page.title || page.slug })
+    else setActivePageSlug(page.slug)
+  }
   const [creatingPage, setCreatingPage] = useState(false)
   const [createSaving, setCreateSaving] = useState(false)
   const [createError, setCreateError] = useState('')
   const [lightbox, setLightbox] = useState(false)
   const [scrollNode, setScrollNode] = useState<HTMLDivElement | null>(null)
-  const [stickyPinned,setPinned] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const enlargeRef = useRef<HTMLButtonElement>(null)
   // What opened the preview: its focus returns there when the preview closes.
   const openerRef = useRef<HTMLElement | null>(null)
-  const { items } = index
+  const folder = !workItem && folders?.folders.find(f => f.name === (section === 'starred' ? stars : section === 'all' ? intent?.id : ''))
+  const items = useMemo(() => {
+    if (folder) return index.items.filter(item => folder.keys.includes(assetKey(item)))
+    if (!workItem && section === 'library') return index.items.slice(0, 30)
+    return index.items
+  }, [index.items, folder, section, workItem])
 
   useRefreshHotkey(() => {
     if (tab === 'pages') void livePages.refresh()
     else if (tab === 'learning') void learning.refresh()
     else void index.refresh()
-  })
+  }, active)
 
   const deferredQuery = useDeferredValue(queries[tab])
   const query = deferredQuery.trim().toLowerCase()
@@ -1517,15 +1541,16 @@ export default function Page({gateway,go,back}:PageProps) {
   }, [items, query, artifactTab])
 
   const filteredLivePages = useMemo(() => {
-    if (!query) return livePages.items
-    return livePages.items.filter(p =>
+    const pages = folder ? livePages.items.filter(p => folder.keys.includes(workKey({ kind: 'page', id: p.slug, label: p.title }))) : livePages.items
+    if (!query) return pages
+    return pages.filter(p =>
       p.title.toLowerCase().includes(query) ||
       p.slug.toLowerCase().includes(query) ||
       p.summary.toLowerCase().includes(query) ||
       p.botId.toLowerCase().includes(query) ||
       p.content.toLowerCase().includes(query)
     )
-  }, [livePages.items, query])
+  }, [livePages.items, query, folder])
 
   const activeLivePage = useMemo(
     () => (activePageSlug ? livePages.items.find(p => p.slug === activePageSlug) ?? null : null),
@@ -1545,10 +1570,11 @@ export default function Page({gateway,go,back}:PageProps) {
   )
 
   const page = Math.min(pages[artifactTab], pageCount)
-  const previewIndex = preview ? images.findIndex(item => item.id === preview) : -1
+  const previewIndex = preview ? images.findIndex(item => assetKey(item) === preview) : -1
 
   // The full-window view lives inside a preview: closing the preview closes it too.
   const closePreview = useCallback(() => {
+    if (workItem && onReturn) return onReturn()
     setPreview(null)
     setLightbox(false)
     const opener = openerRef.current
@@ -1564,20 +1590,22 @@ export default function Page({gateway,go,back}:PageProps) {
 
       searchRef.current?.focus()
     })
-  }, [])
+  }, [workItem, onReturn])
 
   const openPreview = useCallback((item: ArtifactRecord) => {
+    if (onOpenWork) return onOpenWork({ kind: 'asset', id: item.id, sessionId: item.sessionId, label: item.label })
     openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setPreview(item.id)
-  }, [])
+    setPreview(assetKey(item))
+  }, [onOpenWork])
 
+  const previewDiagram = index.items.find(item => item.kind === 'diagram' && assetKey(item) === preview)
   const previewMarkdown = findPreviewMarkdown(preview, previewIndex, rows)
 
   // The previewed item left the list (a refresh dropped its chat): close it here, so neither view
   // reopens by itself should the item come back.
   useEffect(() => {
-    if (isPreviewMissing(preview, previewIndex, previewMarkdown)) closePreview()
-  }, [preview,previewIndex,previewMarkdown,closePreview])
+    if (!workItem && !previewDiagram && isPreviewMissing(preview, previewIndex, previewMarkdown)) closePreview()
+  }, [workItem,preview,previewIndex,previewMarkdown,previewDiagram,closePreview])
   useEffect(()=>{scrollNode?.scrollTo(0,0)},[scrollNode,tab,page,!!preview])
   useEffect(()=>{setNotice('')},[preview,tab])
   const selectTab = useCallback(
@@ -1598,7 +1626,7 @@ export default function Page({gateway,go,back}:PageProps) {
       const created = await gateway.savePage(input)
       livePages.setItems(curr => [created, ...curr.filter(p => p.slug !== created.slug)])
       setCreatingPage(false)
-      setActivePageSlug(created.slug)
+      showPage(created)
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : 'Failed to create page.')
     } finally {
@@ -1619,9 +1647,9 @@ export default function Page({gateway,go,back}:PageProps) {
   },[api])
   const download = (item:ArtifactRecord) => void perform('download',item)
   const openFileExternal = (item:ArtifactRecord) => void perform('open',item)
-  const openItem = (item:ArtifactRecord) => isMarkdownItem(item) ? openPreview(item) : openFileExternal(item)
+  const openItem = (item:ArtifactRecord) => onOpenWork || item.kind === 'diagram' || isMarkdownItem(item) ? openPreview(item) : openFileExternal(item)
   const loading = items.length === 0 && index.refreshing && !index.error
-  const isRefreshing = tab === 'pages' ? livePages.refreshing : index.refreshing
+  const isRefreshing = tab === 'pages' ? livePages.refreshing : tab === 'learning' ? learning.refreshing : index.refreshing
   const refresh = (
 
       <Button
@@ -1629,7 +1657,7 @@ export default function Page({gateway,go,back}:PageProps) {
         className="library-refresh"
         data-busy={isRefreshing || undefined}
         disabled={isRefreshing}
-        onClick={() => void (tab === 'pages' ? livePages.refresh() : index.refresh())}
+        onClick={() => void (tab === 'pages' ? livePages.refresh() : tab === 'learning' ? learning.refresh() : index.refresh())}
         size="icon"
         variant="secondary"
       >
@@ -1708,51 +1736,82 @@ export default function Page({gateway,go,back}:PageProps) {
     <LibraryAPI.Provider value={api}>
     <section aria-label="Library" className="nd-library library-page">
       {notice && <div className="lib-alert" role="alert">{notice}<Button variant="ghost" aria-label="Dismiss" onClick={()=>setNotice('')}><X/></Button></div>}
-      <div className="library-stage page-stage" ref={setScrollNode} onScroll={e=>setPinned(e.currentTarget.scrollTop>100)}>
-        {activeLivePage ? (
+      <div className="library-stage page-stage" ref={setScrollNode}>
+        {folders?.temporary && <p role="status">Collections and searches are available only for this visit.</p>}
+        {folder && <h2>{folder.name}</h2>}
+        {workItem && folders && <div className="jg-library-actions">
+          {folders.folders.map(f => <Button key={f.name} size="sm" variant="secondary"
+            aria-pressed={f.keys.includes(workKey(workItem))} onClick={() => folders.toggle(f.name, workKey(workItem))}>
+            {f.keys.includes(workKey(workItem)) ? '✓ ' : '+ '}{f.name}
+          </Button>)}
+        </div>}
+        {!workItem && section === 'saved' && folders && <div className="jg-library-actions">
+          <Button size="sm" disabled={!query} onClick={() => folders.search(query)}>
+            {folders.searches.includes(query) ? 'Remove search' : 'Save search'}
+          </Button>
+          {folders.searches.map(q => <Button key={q} size="sm" variant="secondary" onClick={() => setQueries(old => ({ ...old, [tab]: q }))}>{q}</Button>)}
+        </div>}
+        {!workItem && section === 'versions' && <p>Open a page and select its version number to see earlier revisions.</p>}
+        {workItem && !target && !activeLivePage ? (
+          isRefreshing ? <p role="status">Loading item…</p> :
+            <EmptyState title="Item unavailable" description="Refresh or return to the library." action={refresh} />
+        ) : activeLivePage ? (
           <LivePageDetailView
             page={activeLivePage}
             gateway={gateway}
-            onBack={() => setActivePageSlug(null)}
+            onBack={() => workItem ? onReturn?.() : setActivePageSlug(null)}
             onUpdated={updated => {
               livePages.setItems(curr => [updated, ...curr.filter(p => p.slug !== updated.slug)])
             }}
             onDeleted={slug => {
               livePages.setItems(curr => curr.filter(p => p.slug !== slug))
-              setActivePageSlug(null)
+              if (workItem) onRemove?.()
+              else setActivePageSlug(null)
             }}
           />
         ) : viewImage ? (
           <ImagePreview
             {...viewImage}
-            backLabel={copy.tabs[artifactTab]}
+            backLabel={workItem ? 'Library' : copy.tabs[artifactTab]}
             enlargeRef={enlargeRef}
             onBack={closePreview}
             onEnlarge={() => setLightbox(true)}
-            onIndex={next => setPreview(images[next]?.id ?? null)}
+            onIndex={next => images[next] && openPreview(images[next])}
           />
+        ) : previewDiagram ? (
+          <SavedDiagram key={assetKey(previewDiagram)} asset={previewDiagram} gateway={gateway} close={closePreview} />
         ) : previewMarkdown ? (
           <MarkdownPreviewView
-            backLabel={copy.tabs[artifactTab]}
+            backLabel={workItem ? 'Library' : copy.tabs[artifactTab]}
             item={previewMarkdown}
-            key={previewMarkdown.id}
+            key={assetKey(previewMarkdown)}
             onBack={closePreview}
             onDownload={download}
             onOpenChat={openChat}
             onOpenExternal={openFileExternal}
           />
+        ) : target ? (
+          <article className="jg-work-file">
+            <h2>{target.label}</h2>
+            <p>{target.value}</p>
+            <div className="jg-plans-actions">
+              <Button onClick={() => openFileExternal(target)}>Open {target.kind}</Button>
+              {target.kind === 'file' && <Button variant="secondary" onClick={() => download(target)}>Download</Button>}
+              <Button variant="secondary" onClick={() => openChat(target)}>Open chat</Button>
+            </div>
+          </article>
         ) : (
           <>
-            <header className="portal-page-header">
+            {back && <header className="portal-page-header">
               <Button variant="ghost" aria-label="Back" onClick={back}><ChevronLeft/>Back</Button>
-            </header>
+            </header>}
             <div className="portal-page-sticky-bar">
-              {stickyPinned && <strong>Library</strong>}
-              <nav aria-label="Library">
-                {tabItems.map(({id,label,meta})=><button key={id} aria-pressed={id===tab} onClick={()=>selectTab(id)}>
-                  {label} {meta !== null && <span>{meta}</span>}
-                </button>)}
-              </nav>
+              {search}
+              <select autoFocus={section === 'types'} aria-label="Library type" value={tab} onChange={event => selectTab(event.target.value as LibraryTab)}>
+                {tabItems.map(({id,label,meta}) => (
+                  <option key={id} value={id}>{label}{meta !== null ? ' (' + meta + ')' : ''}</option>
+                ))}
+              </select>
               <div className="lib-tools">
                 {tab === 'pages' && gateway.savePage && (
                   <Button
@@ -1763,7 +1822,6 @@ export default function Page({gateway,go,back}:PageProps) {
                     <Plus size={14} /> {creatingPage ? 'Close' : 'New page'}
                   </Button>
                 )}
-                {search}
                 {refresh}
               </div>
             </div>
@@ -1795,7 +1853,7 @@ export default function Page({gateway,go,back}:PageProps) {
                         key={p.pageId}
                         type="button"
                         className="lib-page-card"
-                        onClick={() => setActivePageSlug(p.slug)}
+                        onClick={() => showPage(p)}
                       >
                         <div className="lib-page-card-head">
                           <span className="library-tag">{p.format === 'html' ? 'HTML' : 'MD'}</span>
@@ -1888,7 +1946,7 @@ export default function Page({gateway,go,back}:PageProps) {
         <ImageLightbox
           {...viewImage}
           onClose={() => setLightbox(false)}
-          onIndex={next => setPreview(images[next]?.id ?? null)}
+          onIndex={next => images[next] && openPreview(images[next])}
           returnFocus={enlargeRef}
         />
       )}

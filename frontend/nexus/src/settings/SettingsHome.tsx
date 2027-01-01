@@ -40,6 +40,14 @@ import { openStatusSheet } from '../status/statusEvents.ts';
 
 const pages:Record<string,ComponentType<TabProps>>={billing:Billing,usage:Usage,sessions:Sessions,backup:Backup,models:Models,providers:Providers,appearance:Appearance,notifications:Notifications,keybinds:Keybinds,gateway:Gateway,system:System,about:About,plugins:Plugins,advanced:Advanced,approvals:Approvals,permissions:Permissions,pairing:Pairing,connectors:Connectors,'control-plane':ControlPlane,vault:Vault,browser:Browser,reliability:Reliability,worktrees:Worktrees,'subagent-resume':SubagentResume,'mail-steward':MailSteward,memory:Memory,general:General,integrations:Integrations,tools:Tools,skills:Skills,'sqlite-backups':SqliteBackupsSection};
 const docs='https://github.com/JenkinsRobotics/JaegerAI#readme';
+// Render the same settings control inside a destination without mounting another navigation stack.
+export function DestinationSetting({ id, gateway, open }: TabProps & { id: string }) {
+  const Page = pages[id];
+  return <section className="ns jg-extension-manager"><div className="ns-scroll"><div className="ns-content">
+    {Page && <Page gateway={gateway} open={open} />}
+  </div></div></section>;
+}
+
 type Props=Pick<TabProps,'gateway'> & {request:{tab:string};close:()=>void; layouts:()=>void; mac:ReactNode};
 export function SettingsHome({request,gateway,close,layouts,mac}:Props){
   const destination = (id:string) => id==='workspace' ? 'general' : id==='keys' ? 'providers' : id;

@@ -133,3 +133,15 @@ test('diagrams stay with the originating chat even when a goal title matches', (
   assert.equal(result.groups[0].sessionId, 'original');
   assert.equal(result.groups[0].created[0].id, 'diagram-7-0');
 });
+
+test('overview counts reflect the same search as the visible rows', () => {
+  const result = buildArtifactRelationships({
+    query: 'references',
+    boardItems: [{ item_id: '1', title: 'Check references', state: 'working', brief: '' }],
+    created: [{ id: 'a', kind: 'file', label: 'notes.md', sessionTitle: 'Draft', sessionId: 's', value: 'notes.md', timestamp: 1 }],
+    knowledge: [{ id: 'k', kind: 'wiki', title: 'Design', summary: '', tags: ['layout'], updatedAt: 1 }],
+  });
+  assert.equal(result.beingCreatedCount, 1);
+  assert.equal(result.createdCount, 0);
+  assert.equal(result.knowledgeCount, 0);
+});

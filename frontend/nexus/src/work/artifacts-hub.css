@@ -1,115 +1,65 @@
 @layer components {
   .jg-art-hub {
-    padding: 16px var(--jg-pad-page, 20px) 32px;
-    max-width: 76rem;
-    width: 100%;
-    min-width: 0;
-    box-sizing: border-box;
-    margin-inline: auto;
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: 16px;
+    overflow-wrap: anywhere;
     color: var(--ink-primary);
   }
 
   .jg-art-controls {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    gap: 8px;
     flex-wrap: wrap;
   }
 
-  .jg-art-filters {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-
-  .jg-art-filter-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 7px 12px;
-    min-height: 36px;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--border-subtle);
-    background: var(--control-background);
-    color: var(--ink-secondary);
-    font: inherit;
-    font-size: 0.82rem;
-    font-weight: 500;
-    cursor: pointer;
-  }
-
-  .jg-art-filter-btn:hover {
-    background: var(--control-hover);
-    color: var(--ink-primary);
-  }
-
-  .jg-art-filter-btn.is-active {
-    background: var(--accent-soft);
-    border-color: var(--accent-border);
-    color: var(--accent-text);
-  }
-
-  .jg-art-count {
-    padding: 1px 6px;
-    border-radius: var(--radius-pill);
-    background: var(--recessed-background);
-    font-size: 0.72rem;
-    color: var(--ink-secondary);
-  }
-
-  .jg-art-search-wrap {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex: 1 1 180px;
-    max-width: 340px;
-    min-width: 0;
-    width: 100%;
-  }
-
-  .jg-art-search {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 11px;
-    min-height: 36px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border-subtle);
-    background: var(--recessed-background);
-    color: var(--ink-tertiary);
-  }
-
-  .jg-art-search input {
-    flex: 1;
-    border: 0;
-    background: transparent;
-    color: var(--ink-primary);
-    font: inherit;
-    font-size: 0.84rem;
-    outline: none;
-  }
-
+  .jg-art-search,
+  .jg-art-filter,
   .jg-art-refresh-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 36px;
-    height: 36px;
-    border-radius: var(--radius-md);
+    gap: 8px;
+    min-height: var(--page-control);
+    box-sizing: border-box;
+    padding: 0 10px;
     border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
     background: var(--control-background);
     color: var(--ink-primary);
+    font: inherit;
+    font-size: 0.875rem;
     cursor: pointer;
   }
 
-  .jg-art-refresh-btn:hover:not(:disabled) {
-    background: var(--control-hover);
+  .jg-art-search {
+    flex: 1 1 16rem;
+    min-width: 0;
+    max-width: 30rem;
+    margin-inline-end: auto;
+    background: var(--recessed-background);
+    color: var(--ink-secondary);
+    cursor: text;
+  }
+
+  .jg-art-search input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ink-primary);
+    font: inherit;
+  }
+
+  .jg-art-filter { max-width: 100%; }
+  .jg-art-refresh-btn { width: var(--page-control); padding: 0; color: var(--ink-secondary); }
+  .jg-art-refresh-btn:hover:not(:disabled), .jg-art-filter:hover { background: var(--control-hover); }
+
+  @container artifacts (width < 40rem) {
+    .jg-art-search { flex-basis: 100%; max-width: none; }
+    .jg-art-filter { flex: 1; min-width: 0; }
+    .jg-art-row-btn, .jg-art-row-tags, .jg-art-card-meta, .jg-art-track-head { flex-wrap: wrap; }
   }
 
   .jg-art-grid {
@@ -121,7 +71,7 @@
   .jg-art-card {
     border-radius: var(--radius-card-outer);
     border: 1px solid var(--border-subtle);
-    background: var(--workspace-background);
+    background: var(--inspector-background);
     padding: 14px 16px;
     display: flex;
     flex-direction: column;
@@ -192,7 +142,7 @@
     display: none;
   }
 
-  @media (min-width: 820px) {
+  @container artifacts (width >= 46rem) {
     .jg-art-tracks:has(.jg-art-connector) {
       grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
       align-items: center;
@@ -279,6 +229,7 @@
   }
 
   .jg-art-row-tags {
+    max-width: 100%;
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -288,6 +239,9 @@
   .jg-art-state-pill,
   .jg-art-owner-pill,
   .jg-art-meta-pill {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     padding: 2px 7px;
     border-radius: var(--radius-pill);
     font-size: 0.7rem;
@@ -324,31 +278,31 @@
 
   .jg-art-empty,
   .jg-art-empty-card {
-    padding: 20px;
-    border-radius: var(--radius-card-outer);
-    border: 1px dashed var(--border-subtle);
+    padding: clamp(24px, 10cqw, 96px) 12px;
     color: var(--ink-secondary);
-    font-size: 0.86rem;
+    font-size: 0.9rem;
+    text-align: center;
   }
 
   .jg-art-empty-card {
     display: flex;
-    align-items: flex-start;
-    gap: 12px;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
   }
 
-  .jg-art-empty-card p {
-    margin: 4px 0 10px;
-    line-height: 1.5;
-  }
+  .jg-art-empty-card strong { font-size: 1.1rem; color: var(--ink-primary); }
+  .jg-art-empty-card p { margin: 0 0 6px; max-width: 45ch; line-height: 1.5; }
 
   .jg-art-empty-actions {
+    justify-content: center;
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
   }
 
   .jg-art-link-btn {
+    min-height: var(--page-control);
     padding: 6px 12px;
     border-radius: var(--radius-md);
     border: 1px solid var(--border-subtle);
@@ -403,7 +357,7 @@
     padding: 12px;
     border-radius: var(--radius-card-inner);
     border: 1px solid var(--border-subtle);
-    background: var(--workspace-background);
+    background: var(--inspector-background);
     display: flex;
     flex-direction: column;
     gap: 6px;

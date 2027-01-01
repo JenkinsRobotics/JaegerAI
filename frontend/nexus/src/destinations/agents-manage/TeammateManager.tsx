@@ -9,7 +9,6 @@ import {
   type TeammateRecord,
 } from '../../gateway/agentsManageClient.ts';
 import { useLiveWorkFeed } from '../../work/useLiveWorkFeed.ts';
-import { TabBar, type TabItem } from '../../ui/TabBar.tsx';
 import { ViewEmptyState, ViewErrorState, ViewLoadingState } from '../../ui/ViewState.tsx';
 import { IdentityEditor } from '../native-identity.tsx';
 import { AgentCharacterPicker } from '../AgentCharacterPicker.tsx';
@@ -26,7 +25,7 @@ import {
 export type { TeammateFilter, TeammateStatus };
 type DetailTabId = 'identity' | 'settings' | 'permissions' | 'history' | 'memory' | 'activity' | 'tasks' | 'skills' | 'files' | 'routines' | 'connections';
 
-const DETAIL_TABS: readonly TabItem<DetailTabId>[] = [
+const DETAILS: readonly { id: DetailTabId; label: string }[] = [
   { id: 'identity', label: 'Identity' },
   { id: 'settings', label: 'Settings' },
   { id: 'permissions', label: 'Permissions' },
@@ -40,6 +39,8 @@ const DETAIL_TABS: readonly TabItem<DetailTabId>[] = [
 ];
 
 export interface TeammateManagerProps {
+  control?: 'access' | 'memory';
+  intent?: { id: string; serial: number };
   gateway: Gateway;
   go: (dest: string, sessionId?: string) => void;
   refreshSignal?: number;
@@ -51,7 +52,7 @@ function formatTs(ts: number): string {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-export function TeammateManager({ gateway, go, refreshSignal = 0 }: TeammateManagerProps) {
+export function TeammateManager({ gateway, go, control, intent, refreshSignal = 0 }: TeammateManagerProps) {
   const [teammates, setTeammates] = useState<TeammateRecord[]>([]);
   const [botStatusMap, setBotStatusMap] = useState<Map<string, BotProfileRecord>>(new Map());
   const [loading, setLoading] = useState(true);
@@ -66,6 +67,11 @@ export function TeammateManager({ gateway, go, refreshSignal = 0 }: TeammateMana
 
   // Single Create Teammate flow state
   const [showCreate, setShowCreate] = useState(false);
+  useEffect(() => {
+    setShowCreate(intent?.id === 'new');
+    if (control) setDetailTab(control === 'access' ? 'permissions' : 'memory');
+    else if (intent?.id && intent.id !== 'new') { setDetailTab('identity'); selectTeammate(intent.id); }
+  }, [intent, control]);
   const [newName, setNewName] = useState('');
   const [newRole, setNewRole] = useState('');
   const [newInstructions, setNewInstructions] = useState('');
@@ -535,12 +541,10 @@ export function TeammateManager({ gateway, go, refreshSignal = 0 }: TeammateMana
                 </div>
               </div>
 
-              <TabBar
-                tabs={DETAIL_TABS}
-                active={detailTab}
-                onSelect={setDetailTab}
-                ariaLabel="Teammate detail sections"
-              />
+              <select aria-label="Teammate detail" value={detailTab}
+                onChange={e => setDetailTab(e.target.value as DetailTabId)}>
+                {DETAILS.map(detail => <option key={detail.id} value={detail.id}>{detail.label}</option>)}
+              </select>
 
               {detailTab === 'identity' ? (
                 <>

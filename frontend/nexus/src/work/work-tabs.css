@@ -21,7 +21,6 @@
 }
 
 .jg-plans-wrap {
-  padding: var(--jg-pad-page, 20px);
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
   gap: 16px;
@@ -30,6 +29,7 @@
 
 .jg-plans-rail,
 .jg-plans-main {
+  min-width: 0;
   background: var(--jg-surface-elevated, var(--card));
   border: 1px solid var(--jg-border-subtle, var(--border-subtle));
   border-radius: var(--jg-radius-md, 8px);
@@ -40,6 +40,7 @@
 }
 
 .jg-plans-head {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -160,6 +161,7 @@
   padding: 7px 10px;
   border-radius: var(--jg-radius-sm, 6px);
   border: 1px solid var(--jg-border-default, var(--border));
+  min-width: 0;
   background: var(--jg-surface-elevated, var(--card));
   color: var(--jg-text-primary, var(--foreground));
   font-size: 12.5px;
@@ -172,13 +174,6 @@
   background: var(--jg-surface-subtle, var(--muted));
   border: 1px solid var(--jg-border-default, var(--border));
   font-size: 12.5px;
-}
-
-@media (max-width: 839px) {
-  .jg-plans-wrap {
-    grid-template-columns: 1fr;
-    padding: 12px;
-  }
 }
 
 .jg-plans-progress {
@@ -312,9 +307,6 @@
   font-size: 12.5px;
 }
 
-@media (max-width: 760px) {
-  .jg-plans-wrap {
-    grid-template-columns: minmax(0, 1fr);
-    padding: var(--jg-pad-panel, 12px);
-  }
+@container artifacts (width < 46rem) {
+  .jg-plans-wrap { grid-template-columns: minmax(0, 1fr); }
 }

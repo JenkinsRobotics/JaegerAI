@@ -80,7 +80,7 @@ function statusLabel(plugin: InstalledPlugin): string {
   return 'Disabled'
 }
 
-export default function Page({ gateway, open }: TabProps) {
+export default function Page({ gateway, open, installedOnly }: TabProps & { installedOnly?: boolean }) {
   type PluginClient = {
     read(tab: string): Promise<Row>
     action(tab: string, action: string, input?: Row): Promise<Row>
@@ -257,7 +257,7 @@ export default function Page({ gateway, open }: TabProps) {
       {message && <div className="ns-line"><p role="alert">{message}</p>{!data && <button onClick={() => setRetry(x => x + 1)}>Retry</button>}</div>}
 
       {!page && data?.plugins.length === 0 && (
-        <p>No plugins are installed yet. Pick one from the curated catalog below.</p>
+        <p>No plugins are installed yet.</p>
       )}
 
       {!page && data?.plugins.map(({ key, pages }) => {
@@ -343,7 +343,7 @@ export default function Page({ gateway, open }: TabProps) {
       })}
     </div>
 
-    {!page && hasRuntimeApi && <div className="ns-card" style={{ marginTop: '1rem' }}>
+    {!page && !installedOnly && hasRuntimeApi && <div className="ns-card" style={{ marginTop: '1rem' }}>
       <div className="ns-line">
         <div>
           <strong>Curated plugin catalog</strong>
