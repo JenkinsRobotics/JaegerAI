@@ -1,4 +1,5 @@
 import { persistentSession, refreshIdentities, chooseStartupSession, reloadSessionId } from './startup-session.ts';
+import { updatePreview, type TabPreview } from './tabPreview.ts';
 import {openChatTabs} from './openChatTabs.ts';
 // The chat controller: the one place the chat module talks to the gateway client. It subscribes to events, feeds them to
 // the pure reducer, and exposes the actions the screen needs (send, stop, retry, sessions, models, routing, health).
@@ -25,8 +26,7 @@ export class ChatController {
   private pendingNotify = false;
   private sessionSeq = 0; // only the latest openSession result may become the transcript
   private historySeq = 0;
-  // Only passive display state crosses tab switches. Prompts and routing come from the gateway.
-  private previews = new Map<string, Pick<ChatState, 'rows'|'pending'|'turnState'|'todoSteps'|'todoRequestId'> & {unread: boolean}>();
+  private previews = new Map<string, TabPreview>();
   private unsubscribeBackground?: () => void;
 
   tabStatus(sid: string) {
@@ -39,10 +39,7 @@ export class ChatController {
     const view = this.previews.get(sid);
     if (!view || sid === this.state.sessionId) return;
     const before = this.tabStatus(sid);
-    const next = reduce({...emptyState(), ...view, sessionId: sid}, {...event, sessionId: sid} as ChatAction);
-    const {pending, turnState, todoSteps, todoRequestId} = next;
-    this.previews.set(sid, {rows: next.rows.slice(-100), pending, turnState, todoSteps, todoRequestId,
-      unread: event.type !== 'history' && (view.unread || event.type === 'message.complete' || event.type === 'error')});
+    this.previews.set(sid, updatePreview(sid, view, event));
     if (before !== this.tabStatus(sid)) {
       this.state = {...this.state};
       this.pendingNotify = true;
@@ -62,7 +59,6 @@ export class ChatController {
     this.state = { ...this.state, sessionId: options.initialSessionId ?? null };
   }
 
-  /** Explicit shared-default action, separate from the chat-bar picker. */
   async setGlobalDefault(modelId: string): Promise<RoutingInfo> {
     return this.gateway.setRouting({primary:modelId});
   }
@@ -87,6 +83,10 @@ export class ChatController {
     this.pendingNotify = false;
     const current = this.state;
     for (const listener of this.listeners) listener(current);
+  }
+
+  browserHandled(sessionId: string, actionId: string): void {
+    this.dispatch({ type: 'browser.handled', sessionId, actionId });
   }
 
   /**
@@ -290,7 +290,7 @@ export class ChatController {
   async refreshSessions(): Promise<void> {
     const seq = ++this.sessionListSeq;
     try {
-      const sessions = await this.gateway.listSessions();
+      const sessions = openChatTabs.withOpenDirect(await this.gateway.listSessions());
       if (seq !== this.sessionListSeq) return;
       const first = this.started && !this.state.sessionsLoaded;
       this.dispatch({ type: 'sessions.loaded', sessions });
@@ -501,6 +501,7 @@ export class ChatController {
     if (nav?.openPersistent) {
       try {
         const session = await nav.openPersistent(agentId);
+        openChatTabs.rememberDirect(session);
         if (!this.state.sessions.some((s) => s.sessionId === session.sessionId)) {
           this.dispatch({ type: 'session.added', session });
         }
@@ -760,26 +761,26 @@ export class ChatController {
   /** Stop the reply in progress. The draft is closed at once; a late final message still lands in its row. */
   async stop(): Promise<void> {
     const sessionId = this.state.sessionId;
-    if (!sessionId || !isStreaming(this.state)) return;
+    if (!sessionId || (!isStreaming(this.state) && !this.state.openRequest && this.state.turnState !== 'waiting_approval')) return;
     try {
       await this.gateway.stop(sessionId);
     } catch (e) {
-      this.dispatch({ type: 'error', message: `Could not stop: ${errorMessage(e)}` });
+      return this.dispatch({ type: 'control.failed', sessionId, message: `Could not stop: ${errorMessage(e)}` });
     }
     this.dispatch({ type: 'stopped', sessionId });
   }
 
-  /** Answer an approval or question the agent raised. */
   async respond(requestId: string, decision: RequestDecision, value?: string, selectedIds?: string[]): Promise<void> {
+    if (!this.state.sessionId || this.state.openRequest?.requestId !== requestId) return;
+    const sessionId = this.state.sessionId;
     try {
       await this.gateway.respond(requestId, decision, value, selectedIds);
       this.dispatch({ type: 'request.answered', requestId });
     } catch (e) {
-      this.dispatch({ type: 'error', message: `Could not send the decision: ${errorMessage(e)}` });
+      this.dispatch({ type: 'control.failed', sessionId, message: `Could not send the decision: ${errorMessage(e)}` });
     }
   }
 
-  /** The models for the picker, loading them once on demand. */
   async models(): Promise<ModelInfo[]> {
     if (!this.state.models.length) await this.refreshModels();
     return this.state.models;
@@ -796,5 +797,4 @@ export class ChatController {
       return false;
     }
   }
-
 }

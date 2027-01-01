@@ -20,6 +20,6 @@
 .nx-rail-agent-head[data-pulse=working] .nx-rail-orb svg { animation:session-focus 1.6s ease-in-out infinite }
 .nx-rail-agent-head[data-pulse=attention] .nx-rail-orb { outline:1px solid var(--session-color) }
 @media (prefers-reduced-motion:reduce) {
-  .nx-chat .nx-rail :is(.nx-run-dots,.nx-rail-orb svg) { animation:none!important }
+  .nx-chat .nx-rail :is(.nx-run-dots,.nx-rail-orb svg) { animation:none }
 }
-:root[data-nexus-reduce] .nx-rail :is(.nx-run-dots,.nx-rail-orb svg) { animation:none!important }
+:root[data-nexus-reduce] .nx-rail :is(.nx-run-dots,.nx-rail-orb svg) { animation:none }

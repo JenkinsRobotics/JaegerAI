@@ -29,6 +29,9 @@ export function toHistoryMessage(row: unknown): HistoryMessage | null {
     const entry: HistoryToolCall = { callId, tool: toolName, status };
     if (part.arguments !== undefined) entry.args = part.arguments;
     else if (part.args !== undefined) entry.args = part.args;
+    else if (isRecord(part.fileChange) && typeof part.fileChange.path === 'string') {
+      entry.args = { path: part.fileChange.path };
+    }
     const output = text(part.output) || text(part.output_preview);
     if (output) entry.output = output;
     const err = text(part.error);

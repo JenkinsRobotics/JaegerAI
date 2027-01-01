@@ -170,20 +170,43 @@ export type TurnCheckpointBadge = {
   changedFilesCount: number;
 };
 
-/** Return real checkpoint/diff metadata for the latest settled assistant row, or null when none exists. */
+const editTools = new Set(['write_file', 'edit_file', 'apply_patch', 'delete_file']);
+
+/** The gateway retains a session diff across later read-only and interrupted turns. */
+export function latestEditRowId(rows: readonly ChatRow[], diff?: SessionDiffInfo | null): string | null {
+  if (!diff?.changedFiles.length) return null;
+  const relative = (path: string) => path.startsWith(diff.workspace + '/')
+    ? path.slice(diff.workspace.length + 1) : path.replace(/^\.\//, '');
+  const changed = new Set(diff.changedFiles.map(relative));
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row.kind === 'failed' || row.error) continue;
+    if (row.kind === 'reply' ? row.status !== 'complete' : row.role !== 'assistant' || row.classification === 'alert') continue;
+    const edits = row.tools?.filter(t => editTools.has(t.tool) && t.status === 'complete' && !t.error);
+    if (!edits?.length) continue;
+    const matches = edits.some(({ args }) => {
+      if (!args || typeof args !== 'object' || !('path' in args) || typeof args.path !== 'string') return false;
+      return changed.has(relative(args.path));
+    });
+    return matches ? row.id : null;
+  }
+  return null;
+}
+
+/** Workspace snapshots are newest first and can belong to a different conversation. */
 export function resolveTurnCheckpointBadge(
   row: ChatRow,
-  isLatestAssistant: boolean,
+  isEditRow: boolean,
   sessionDiff: SessionDiffInfo | null | undefined,
 ): TurnCheckpointBadge | null {
-  if (!isLatestAssistant || !sessionDiff) return null;
+  if (!isEditRow || !sessionDiff) return null;
   if (row.kind === 'failed') return null;
   if (row.kind === 'message' && row.role !== 'assistant') return null;
   const changedFilesCount = Array.isArray(sessionDiff.changedFiles) ? sessionDiff.changedFiles.length : 0;
-  const latestCp = Array.isArray(sessionDiff.checkpoints) && sessionDiff.checkpoints.length > 0
-    ? sessionDiff.checkpoints[sessionDiff.checkpoints.length - 1]
-    : null;
-  if (changedFilesCount === 0 && !latestCp) return null;
+  const newest = sessionDiff.checkpoints?.[0];
+  const latestCp = newest?.label?.startsWith('turn:' + sessionDiff.sessionId + ':step')
+    && newest.workspace === sessionDiff.workspace ? newest : null;
+  if (!changedFilesCount || (row.kind === 'reply' && row.status !== 'complete')) return null;
   return {
     ...(latestCp?.checkpointId ? { checkpointId: latestCp.checkpointId } : {}),
     changedFilesCount,

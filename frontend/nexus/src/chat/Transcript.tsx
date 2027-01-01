@@ -1,5 +1,6 @@
 // The transcript: history, the reply being streamed (reasoning collapsed, tool cards, markdown), failed rows with Retry,
 // a thinking indicator while the first token is awaited, auto-follow near the bottom and a "Jump to latest" button.
+import { useLocalBrowser } from './SplitBrowser.tsx';
 import { View } from '../layout-editor/PanelActions.tsx';
 import { memo, useContext, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
 import { ChevronDown, ChevronRight, CornerUpLeft, PanelRight, RotateCw, SmilePlus, Wrench } from 'lucide-react';
@@ -16,7 +17,7 @@ import { GroupTypingStrip } from './GroupRoomControls.tsx';
 import { AlertPillRow, CheckpointPill, CopyMeta, ModelReceipt } from './ReplyDetails.tsx';
 import { groupTranscriptRows } from './handoffs.ts';
 import { GroupedHandoffPill, LiveWorkingPill, SingleHandoffPill } from './HandoffIndicators.tsx';
-import { isWorkspaceFileTool, resolveTurnCheckpointBadge, type TurnCheckpointBadge } from './live-plan.ts';
+import { isWorkspaceFileTool, latestEditRowId, resolveTurnCheckpointBadge, type TurnCheckpointBadge } from './live-plan.ts';
 import type { ChatRow, ChatState, MessageRow, OpenRequest, ReplyDraft, ReplyRow, ToolCall } from './state.ts';
 
 const NEAR_BOTTOM = 2;
@@ -289,16 +290,8 @@ export function Transcript({
 
   const thinking = state.pending && !state.pending.answer && !state.pending.reasoning && state.pending.tools.length === 0;
   const segments = groupTranscriptRows(state.rows);
-  let latestAssistantRowId: string | null = null;
-  if (!state.pending) {
-    for (let i = state.rows.length - 1; i >= 0; i--) {
-      const r = state.rows[i];
-      if (r.kind === 'reply' || (r.kind === 'message' && r.role === 'assistant' && r.classification !== 'alert')) {
-        latestAssistantRowId = r.id;
-        break;
-      }
-    }
-  }
+  const editRowId = !state.pending && sessionDiff?.sessionId === state.sessionId
+    ? latestEditRowId(state.rows, sessionDiff) : null;
 
   return (
     <div className="nx-chat-transcript-wrap">
@@ -317,7 +310,7 @@ export function Transcript({
             }
             const checkpoint = resolveTurnCheckpointBadge(
               seg.row,
-              seg.row.id === latestAssistantRowId,
+              seg.row.id === editRowId,
               sessionDiff,
             );
             return (
@@ -686,7 +679,9 @@ export function ToolCard({ tool, onOpenReview }: { tool: ToolCall; onOpenReview?
   const [expanded, setExpanded] = useState(false);
   const label = tool.status === 'running' ? 'Running' : tool.status === 'error' ? 'Failed' : 'Done';
   const view = useContext(View);
-  const watch = view?.openPanel && ['open_in_browser','supervised_browser'].includes(tool.tool);
+  const localBrowser = useLocalBrowser();
+  const watch = ['open_in_browser', 'supervised_browser'].includes(tool.tool)
+    ? localBrowser ?? (view?.openPanel ? () => view.openPanel?.('browser') : undefined) : undefined;
   const showPopOut = Boolean(onOpenReview && isWorkspaceFileTool(tool.tool));
   const argsSummary = hasDisplayArgs(tool.args)
     ? summarize(tool.args)
@@ -720,7 +715,7 @@ export function ToolCard({ tool, onOpenReview }: { tool: ToolCall; onOpenReview?
           {tool.status !== 'running' && tool.output ? <span className="nx-chat-tool-detail">{summarize(tool.output)}</span> : null}
           {tool.status !== 'running' && !tool.output && tool.error ? <span className="nx-chat-tool-detail nx-chat-tool-error-inline">{summarize(tool.error)}</span> : null}
         </button>
-        {watch && <button type="button" className="jg-popout-btn" onClick={() => view.openPanel?.('browser')}>
+        {watch && <button type="button" className="jg-popout-btn" onClick={watch}>
           <PanelRight size={11} aria-hidden="true" /> Watch browser
         </button>}
         {showPopOut ? (

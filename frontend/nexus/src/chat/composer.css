@@ -1,4 +1,4 @@
-/* Floating Liquid Glass Composer Lens — Machined Obsidian & Optical Glass (ZERO !important) */
+/* Floating Liquid Glass Composer Lens — Machined Obsidian & Optical Glass */
 @layer legacy {
   .nx-chat .nx-chat-composer {
     container-type: inline-size;
@@ -254,7 +254,7 @@
   .nx-mention-chip[aria-selected="true"] { border-color: var(--accent-primary); background: var(--accent-soft); }
 }
 
-/* Dynamic @container composer adaptation (ZERO !important, ZERO 1-char vertical crush):
+/* Dynamic @container composer adaptation (ZERO 1-char vertical crush):
    Below 430px inline composer width (External Cover, Short Landscape, or narrow Split Pane),
    Model, Effort, and Voice dropdowns live cleanly inside the '+' attach popover (Reference 2).
    At >= 431px inline composer width (Internal Unfolded Studio & Desktop), they show inline (Screenshot 3). */

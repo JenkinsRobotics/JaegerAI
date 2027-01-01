@@ -209,7 +209,7 @@ DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
         ),
         prefixes=("browser_", "mcp__chrome-devtools__", "mcp__chrome_devtools__"),
         patterns=_rx(
-            r"\b(?:chrome[\s_-]?devtools|supervised[\s_-]?browser|playwright|headless\s+browser|dom\s+snapshot|console\s+errors?|network\s+requests?|devtools|browser\s+automation)\b",
+            r"\b(?:chrome[\s_-]?devtools|supervised[\s_-]?browser|open_in_browser|playwright|headless\s+browser|dom\s+snapshot|console\s+errors?|network\s+requests?|devtools|browser\s+automation)\b",
             r"\b(?:open|navigate|inspect|click|screenshot|verify)\b.{0,40}\b(?:web\s*page|webpage|browser\s+tab|localhost:\d+|127\.0\.0\.1:\d+|live\s+ui|live\s+page)\b",
         ),
     ),
@@ -572,7 +572,7 @@ class DomainToolsetRouter:
             _add(name)
 
         # Prioritize authorized room history before engineering tools fill the cap.
-        if re.search(r"\b(?:group[ -]?chats?|channel history|room history)\b", prompt_text or "", re.I):
+        if re.search(r"\b(?:group[ -]?chats?|channel history|room history)\b", prompt_text or "", re.IGNORECASE):
             _add("channel_recall")
 
         # Project-plan requests also match the coding domain ("create ... project"),

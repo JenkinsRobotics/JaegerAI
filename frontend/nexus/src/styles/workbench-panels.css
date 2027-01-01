@@ -1,0 +1,431 @@
+@layer components {
+  /* Chat & Session Rail integration inside Workbench */
+  .nx-live-chat,
+  .nx-live-chat-host {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+    background: var(--workspace-background);
+  }
+
+  /* Settings full-width container fix inside .jg-main flex column */
+  .jg-main > main.ns,
+  .jg-main > .ns-shell,
+  .jg-main .ns {
+    width: 100%;
+    min-width: 0;
+    flex: 1 1 0;
+    box-sizing: border-box;
+  }
+
+  /* Chat top bar & single-line session tabs */
+  .nx-session-tabs {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+  }
+
+  .nx-session-tabs [role="tablist"] {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .nx-session-tabs [role="tab"] {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    max-width: min(210px, 100%);
+    height: 32px;
+    padding: 0 8px;
+    border-radius: var(--radius-sm);
+    color: var(--ink-secondary);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .nx-session-tabs [role="tab"] span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .nx-session-tabs [role="tab"]:hover {
+    background: var(--control-background);
+    color: var(--ink-primary);
+  }
+
+  .nx-session-tabs [role="tab"][aria-selected="true"] {
+    color: var(--ink-primary);
+    background: var(--control-hover);
+    font-weight: 600;
+  }
+
+  .nx-session-tabs [role="tab"] button {
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--motion-ease);
+  }
+
+  .nx-session-tabs [role="tab"][aria-selected="true"] button,
+  .nx-session-tabs [role="tab"]:hover button,
+  .nx-session-tabs [role="tab"]:focus-within button {
+    opacity: 1;
+  }
+
+  @media (hover: none) {
+    .nx-session-tabs [role="tab"] button {
+      opacity: 1;
+    }
+  }
+
+  .nx-chat-bar {
+    flex-wrap: nowrap;
+    min-height: 44px;
+  }
+
+  .nx-chat-bar [data-slot="portal-chat-bar-tools"] {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+  }
+
+  .nx-chat-tab-menu {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    width: min(236px, 100vw - 12px);
+    box-sizing: border-box;
+    max-height: calc(100dvh - 64px);
+    overflow: auto;
+    border-radius: var(--radius-pop-outer);
+    border: 0;
+    padding: 6px;
+    background: var(--glass-fill-strong);
+    background-image: var(--glass-sheen);
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    color: var(--ink-primary);
+    box-shadow: var(--glass-rim-top), var(--glass-rim-bottom), var(--glass-rim-outer), var(--shadow-popover);
+    font: 500 13.5px/1.4 var(--font-sans);
+    animation: pop-in var(--motion-base) var(--motion-ease);
+    z-index: 95;
+  }
+
+  .nx-chat-tab-menu :is(button, input) {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    padding: 6px 9px;
+    cursor: pointer;
+  }
+
+  .nx-chat-tab-menu button:hover {
+    background: var(--control-hover);
+  }
+
+  /* EdgeSheet overlay drawers (narrow/mobile Chat List & Files) */
+  .nx-edge-sheet.nx-chat {
+    position: fixed;
+    display: flex;
+    flex-direction: column;
+    inset: 0 0 0 auto;
+    width: min(360px, 100vw);
+    height: 100dvh;
+    box-sizing: border-box;
+    z-index: 80;
+    background: var(--inspector-background);
+    color: var(--ink-primary);
+    border-left: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-popover);
+    outline: none;
+    overflow: auto;
+    font: 500 14px var(--font-sans);
+  }
+
+  .nx-edge-sheet[data-narrow-overlay="sessions"] {
+    inset: 0 auto 0 0;
+    width: min(340px, 90vw);
+    border-left: 0;
+    border-right: 1px solid var(--border-subtle);
+    padding-top: var(--safe-top);
+    padding-bottom: var(--safe-bottom);
+    padding-left: var(--safe-left);
+  }
+
+  .nx-edge-sheet.nx-chat > .nx-chat-rail {
+    display: flex;
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    height: 100%;
+    background: transparent;
+    padding: 0;
+    box-sizing: border-box;
+  }
+
+  .nx-edge-close {
+    position: absolute;
+    right: 8px;
+    top: 8px;
+    border: 0;
+    background: transparent;
+    color: var(--ink-secondary);
+    cursor: pointer;
+    padding: 4px;
+    z-index: 2;
+  }
+
+  dialog.nx-agent-dialog {
+    position: fixed;
+    inset: 0 0 0 auto;
+    margin: 0;
+    box-sizing: border-box;
+    width: min(400px, 100vw);
+    height: 100dvh;
+    max-height: none;
+    overflow: auto;
+    padding: 16px;
+    border: 0;
+    border-left: 1px solid var(--border-subtle);
+    background: var(--inspector-background);
+    color: var(--ink-primary);
+    font: 400 13px/1.45 var(--font-sans);
+    outline: none;
+  }
+
+  dialog.nx-agent-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.5);
+  }
+
+  /* Workbench Code Lines, LSP Diagnostics, and Branch Pill (Tools.tsx) */
+  .nx-tool-crumb { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .nx-tool-mention { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 2px 7px; border-radius: var(--jg-radius-pill); }
+  .nx-tool-branch { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-family: var(--font-mono); color: var(--accent-text); padding: 1px 6px; border-radius: 999px; background: var(--control-background); }
+  .nx-lsp-bar { display: flex; align-items: center; gap: 6px; font-size: 11px; padding: 4px 8px; border-radius: var(--radius-sm); background: var(--control-background); color: var(--status-warn); }
+  .nx-lsp-bar[data-ok] { color: var(--status-ok); }
+  .nx-lsp-list { margin: 4px 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: 11px; }
+  .nx-lsp-list li { padding: 3px 6px; border-radius: 4px; background: var(--control-background); color: var(--ink-secondary); }
+  .nx-lsp-list li[data-sev="error"] { color: var(--status-danger); }
+  .nx-code-lines { margin: 6px 0 0; padding: 0; list-style: none; font-family: var(--font-mono); font-size: 12px; line-height: 1.45; overflow: auto; }
+  .nx-code-lines li { display: flex; gap: 10px; padding: 0 6px; white-space: pre; }
+  .nx-code-lines li[data-diag="error"] { background: rgba(255, 107, 107, 0.14); }
+  .nx-code-lines li[data-diag="warning"] { background: rgba(232, 169, 64, 0.12); }
+  .nx-code-ln { min-width: 32px; text-align: right; color: var(--ink-muted); user-select: none; }
+
+  .nx-session-host {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  /* Agent Overview Inspector Panel (Hermes right-panel hero + routines) */
+  .nx-overview-pane {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    background: var(--inspector-background);
+    color: var(--ink-primary);
+  }
+
+  .nx-overview-scroll {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 24px 18px 20px;
+    scrollbar-width: thin;
+  }
+
+  .nx-overview-hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    margin-bottom: 24px;
+  }
+
+  .nx-overview-avatar-wrap {
+    width: 84px;
+    height: 84px;
+    border-radius: 50%;
+    padding: 3px;
+    background: var(--avatar-ring-gradient);
+    box-shadow: 0 8px 26px rgba(35, 35, 240, 0.35);
+    display: grid;
+    place-items: center;
+  }
+
+  .nx-overview-avatar-wrap .nx-agent-photo {
+    width: 78px;
+    height: 78px;
+    border-radius: 50%;
+    object-fit: cover;
+    background: var(--elevated-background);
+  }
+
+  .nx-overview-name {
+    font: 400 32px/36px var(--font-display);
+    letter-spacing: -0.02em;
+    color: var(--ink-primary);
+    margin: 14px 0 6px;
+  }
+
+  .nx-overview-hero .nx-agent-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink-secondary);
+    font-size: 13px;
+  }
+
+  .nx-overview-hero .nx-agent-status::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ink-muted);
+  }
+
+  .nx-overview-hero .nx-agent-status[data-online="true"]::before {
+    background: var(--status-ok);
+  }
+
+  .nx-routines {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .nx-routines header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px;
+    min-height: 28px;
+  }
+
+  .nx-routines-link {
+    color: var(--accent-text);
+    font: 600 13.5px var(--font-sans);
+    padding: 0;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+
+  .nx-routines-link:hover {
+    text-decoration: underline;
+  }
+
+  .nx-routines-add {
+    color: var(--ink-secondary);
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-sm);
+    padding: 0;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+
+  .nx-routines-add:hover {
+    background: var(--control-hover);
+    color: var(--ink-primary);
+  }
+
+  .nx-routines-card {
+    background: var(--control-background);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-lg);
+    padding: 6px 12px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .nx-routines-empty {
+    margin: 10px 4px;
+    font-size: 13px;
+    color: var(--ink-muted);
+  }
+
+  .nx-routines-card .nx-routine {
+    display: flex;
+    align-items: center;
+    min-height: 38px;
+    gap: 10px;
+    border-bottom: 1px solid var(--border-hairline);
+  }
+
+  .nx-routines-card .nx-routine:last-child {
+    border-bottom: 0;
+  }
+
+  .nx-routine-icon {
+    flex: none;
+    color: var(--ink-muted);
+  }
+
+  .nx-routines-card .nx-routine span {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-primary);
+  }
+
+  .nx-routines-card .nx-routine button[role="switch"] {
+    position: relative;
+    flex: none;
+    width: 34px;
+    height: 20px;
+    border: 0;
+    border-radius: 999px;
+    padding: 2px;
+    background: var(--control-active);
+    cursor: pointer;
+    transition: background-color var(--motion-fast);
+  }
+
+  .nx-routines-card .nx-routine button[role="switch"][aria-checked="true"] {
+    background: var(--accent-primary);
+  }
+
+  .nx-routines-card .nx-routine button[role="switch"]::after {
+    content: "";
+    display: block;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--jg-on-accent);
+    transition: transform var(--motion-fast);
+  }
+
+  .nx-routines-card .nx-routine button[role="switch"][aria-checked="true"]::after {
+    transform: translateX(14px);
+  }
+}

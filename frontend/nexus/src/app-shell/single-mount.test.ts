@@ -36,6 +36,7 @@ test('main.tsx actually imports jaeger-tokens-bridge.css and mobile-unified.css 
     'src/jaeger-tokens-bridge.css',
     'src/styles/shell.css',
     'src/layout/mobile-unified.css',
+    'src/layout/adaptive-shell.css',
   ];
   const combinedCss = importedCssFiles
     .map((rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8'))
@@ -62,4 +63,14 @@ test('main.tsx actually imports jaeger-tokens-bridge.css and mobile-unified.css 
   assert.equal(bridgeCss.includes('[data-theme="light"]'), true, 'Must support data-theme="light"');
   assert.equal(bridgeCss.includes('[data-light="true"]'), true, 'Must support legacy data-light="true"');
   assert.equal(bridgeCss.includes('prefers-color-scheme: light'), true, 'Must support @media (prefers-color-scheme: light)');
+});
+
+test('component styles do not bypass the CSS cascade', () => {
+  const root = path.join(ROOT, 'src');
+  const files = fs.readdirSync(root, {recursive:true,encoding:'utf8'}).filter(f => f.endsWith('.css'));
+  assert.ok(files.length);
+  for (const file of files) {
+    const css = fs.readFileSync(path.join(root, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.doesNotMatch(css, /!\s*important\b/i, file);
+  }
 });

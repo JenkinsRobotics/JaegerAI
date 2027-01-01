@@ -742,7 +742,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
             <Mic size={16} aria-hidden="true" />
             <ChevronDown size={12} aria-hidden="true" />
           </button>
-          {streaming ? (
+          {streaming || awaitingApproval ? (
             <button
               className="nx-chat-send nx-chat-stop"
               aria-label="Stop the reply"

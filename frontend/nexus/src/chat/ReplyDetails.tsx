@@ -101,7 +101,7 @@ export function CheckpointPill({
           <span>{diffLabel}</span>
         </button>
       ) : null}
-      {onOpenRewind ? (
+      {onOpenRewind && badge.checkpointId ? (
         <button type="button" className="jg-ckpt-btn jg-ckpt-warn" onClick={() => onOpenRewind(badge.checkpointId)}>
           <RotateCcw size={12} aria-hidden="true" />
           <span>{revertLabel}</span>

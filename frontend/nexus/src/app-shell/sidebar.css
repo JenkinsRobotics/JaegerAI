@@ -72,9 +72,9 @@
 }
 .nx-app.nx-app .nx-row:hover:not(:disabled):not([aria-current="page"]) { background: rgba(242, 242, 242, 0.05); color: rgba(242, 242, 242, 0.9); }
 .nx-app.nx-app .nx-row[aria-current="page"], .nx-app.nx-app .nx-row[aria-current="page"]:hover {
-  background: rgba(242, 242, 242, 0.1) !important; color: rgba(242, 242, 242, 0.9) !important; font-weight: 600; outline: none !important; box-shadow: none !important; border-color: transparent !important;
+  background: rgba(242, 242, 242, 0.1); color: rgba(242, 242, 242, 0.9); font-weight: 600; box-shadow: none; border-color: transparent;
 }
-.nx-app.nx-app .nx-row[aria-current="page"] .nx-icon, .nx-app.nx-app .nx-row[aria-current="page"] .nx-count { color: inherit !important; }
+.nx-app.nx-app .nx-row[aria-current="page"] .nx-icon, .nx-app.nx-app .nx-row[aria-current="page"] .nx-count { color: inherit; }
 .nx-app.nx-app .nx-row[aria-pressed="true"] { background: rgba(242, 242, 242, 0.05); }
 .nx-app.nx-app .nx-row:disabled { opacity: .5; cursor: default; }
 .nx-app.nx-app .nx-row:focus-visible { outline: 2px solid var(--aether-color-border-focus, rgba(60, 60, 255, 0.6)); outline-offset: -2px; }
@@ -94,7 +94,7 @@
 
 /* The separated "Jaeger" entry: under the main list, after a top border. */
 /* The top border is a hairline drawn by a pseudo-element just above the row, so it survives the layout
-   files' `box-shadow: none !important` on current rows and stays clear of the row's own 8 px corners. */
+   files' current-row shadow reset on current rows and stays clear of the row's own 8 px corners. */
 .nx-app.nx-app .nx-jaeger { position: relative; width: 100%; flex: none; margin: 8px 0 0; border: 0; box-shadow: none; }
 .nx-app.nx-app .nx-jaeger::before { content: ""; position: absolute; inset: -8px 0 auto 0; height: 1px; background: var(--aether-color-border, rgba(242, 242, 242, 0.1)); pointer-events: none; }
 
@@ -120,7 +120,6 @@
 .nx-app.nx-app .nx-collapsed .nx-mark { width: 32px; height: 32px; }
 .nx-app.nx-app .nx-collapsed .nx-brand { padding: 0; }
 .nx-app.nx-app .nx-collapsed .nx-search { display: none; }
-.nx-app.nx-app .nx-collapsed .nx-section-items[hidden] { display: flex !important; }
 .nx-app.nx-app .nx-collapsed .nx-profile { justify-content: center; padding: 0; }
 
 @media (max-width: 680px) { .nx-app.nx-app .nx-sidebar { width: min(200px, 65vw); } }

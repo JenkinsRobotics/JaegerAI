@@ -71,10 +71,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .jg-live-host *,
-  .jg-diff-review *,
-  .jg-artifact-review * {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
+  #root .jg-live-host *,
+  #root .jg-diff-review *,
+  #root .jg-artifact-review * {
+    transition-duration: 0.01ms;
+    animation-duration: 0.01ms;
   }
 }

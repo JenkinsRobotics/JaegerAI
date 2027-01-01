@@ -7,6 +7,7 @@ import './styles/tokens.css';
 import './jaeger-tokens-bridge.css';
 import './styles/shell.css';
 import './layout/mobile-unified.css';
+import './layout/adaptive-shell.css';
 import './layout/responsive-regions.css';
 import './styles/workbench.css';
 import './styles/components-compat.css';
@@ -55,6 +56,7 @@ import { StatusBar } from './status/StatusBar.tsx';
 import { StatusSheet, type StatusSheetSection } from './status/StatusSheet.tsx';
 import { onOpenStatusSheet } from './status/statusEvents.ts';
 import { openStatusSheetView } from './status/status-sheet-state.ts';
+import { usePrimaryName } from './chat/usePrimaryName.ts';
 import { useWindowChoice } from './ui/windowChoice.ts';
 import { WorkView, WORK_TABS } from './work/WorkView.tsx';
 import { PageHeader } from './ui/PageHeader.tsx';
@@ -154,6 +156,7 @@ function applyDocumentTheme(): void {
 function App() {
   const snap = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot);
   const bar = useStatusBar(gateway);
+  const primaryName = usePrimaryName(gateway);
   const marketTabs = useMarketTabs(gateway.sidebarTabs ?? { list: async () => [], set: async () => {} });
 
   const [workbench, setWorkbenchState] = useState<WorkbenchState>(() => loadWorkbenchState(window.localStorage));
@@ -222,7 +225,7 @@ function App() {
     };
     window.addEventListener('message', onMessage);
     const disposeIOSBridge = installIOSBridgeListeners({
-      onIntent: ({ action, prompt }) => {
+      onIntent: ({ action, prompt, sessionId, requestId }) => {
         if (action === 'search') {
           setSearchOpen(true);
         } else if (action === 'work') {
@@ -239,8 +242,10 @@ function App() {
           triggerIOSHaptic('warning');
           void gateway.setEstop?.(true, 'iOS Action / Siri E-Stop').catch(() => undefined);
         } else if (action === 'approve') {
-          triggerIOSHaptic('success');
-          window.dispatchEvent(new CustomEvent('jaeger:ios-approve-pending'));
+          runtime.navigate('chat');
+          if (sessionId && requestId) {
+            window.dispatchEvent(new CustomEvent('jaeger:ios-approve-pending', { detail: { sessionId, requestId } }));
+          }
         } else if (action === 'ask' || action === 'routine') {
           runtime.navigate('chat');
           if (prompt) {
@@ -691,7 +696,7 @@ function App() {
                   onSessionChange={handleSessionChange}
                   gateway={gateway}
                   shortcuts="root"
-                  name="Jaeger"
+                  name={primaryName}
                   simple={workbench.mode === 'simple'}
                   estopActive={snap.estop.active}
                   startBlank={new URLSearchParams(location.search).has('welcome')}
@@ -704,7 +709,7 @@ function App() {
               overview={
                 <AgentOverviewPane
                   gateway={gateway}
-                  name="Jaeger"
+                  name={primaryName}
                   online={bar.connection === 'connected'}
                   status={bar.connection === 'connected' ? 'Ready' : 'Offline'}
                   avatarSrc="jaeger-mark.svg"

@@ -20,3 +20,19 @@ test('unavailable storage retains tabs between subscriptions',()=>{
   assert.equal(events,1);
   assert.deepEqual(tabs.snapshot(),['a','b']);
 });
+
+test('a second pane can label an open canonical DM without caching the transcript or persisting titles', () => {
+  let saved = '';
+  const storage = { getItem: () => saved, setItem: (_: string, value: string) => { saved = value; } };
+  const tabs = createChatTabs(storage);
+  const sessionId = 'sess_bot_reviewer';
+  const dm = { sessionId, canonicalSessionId: sessionId, title:'Review desk', updatedAt: 1, isHome:true, agentId:'reviewer' };
+  tabs.rememberDirect(dm);
+  tabs.open(sessionId);
+  assert.deepEqual(tabs.withOpenDirect([]), [dm]);
+  assert.deepEqual(tabs.withOpenDirect([dm]), [dm]);
+  assert.equal(saved.includes(dm.title), false);
+  assert.deepEqual(createChatTabs(storage).withOpenDirect([]), []);
+  tabs.close(sessionId);
+  assert.deepEqual(tabs.withOpenDirect([]), []);
+});

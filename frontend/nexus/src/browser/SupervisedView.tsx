@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { BrowserActionInput, BrowserActionResult, BrowserStatusResult, Gateway } from '../gateway/types.ts';
 import './supervised.css';
 
-type Props = { gateway: Gateway; sessionId: string; requestedUrl: string | null; requestSeq?: number; onHandled?: (seq:number) => void };
+type Props<Id extends string | number> = { gateway: Gateway; sessionId: string; requestedUrl: string | null; requestSeq?: Id; onHandled?: (seq: Id) => void };
 const sizes = ['1280x800', '1440x900', '390x844', '540x720', '720x540'] as const;
 
 function origin(url: string) {
@@ -13,7 +13,7 @@ function origin(url: string) {
   return '';
 }
 
-export function SupervisedView({ gateway, sessionId: sid, requestedUrl, requestSeq, onHandled }: Props) {
+export function SupervisedView<Id extends string | number>({ gateway, sessionId: sid, requestedUrl, requestSeq, onHandled }: Props<Id>) {
   const root = useRef<HTMLElement>(null);
   const generation = useRef(0);
   const viewer = useRef<HTMLDialogElement>(null);

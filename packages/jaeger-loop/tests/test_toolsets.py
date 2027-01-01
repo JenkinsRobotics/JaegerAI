@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from jaeger_contracts import ToolResult
 from jaeger_loop import AgentLoop, DomainToolsetRouter
@@ -239,7 +240,7 @@ def test_project_plan_request_activates_work_plan_tools_under_24_cap() -> None:
 
 def test_group_history_request_prioritizes_only_available_recall():
     router = DomainToolsetRouter()
-    tools = 'tool_search tool_describe tool_call self_health ask_user read_file shell'.split()
+    tools = ['tool_search', 'tool_describe', 'tool_call', 'self_health', 'ask_user', 'read_file', 'shell']
     prompt = 'can u fix the stuff from the group chat'
     limited = router.select(prompt, available_tools=tools, max_active=6)
     assert 'channel_recall' not in limited.active_tools
@@ -249,3 +250,13 @@ def test_group_history_request_prioritizes_only_available_recall():
     assert len(plan.active_tools) == 6
     unrelated = router.select('fix the build', available_tools=tools, max_active=6)
     assert 'channel_recall' not in unrelated.active_tools
+
+
+def test_named_sidebar_tool_promotes_the_browser_schema() -> None:
+    catalog = ["tool_search", "tool_call", "tool_describe", "open_in_browser", "supervised_browser"]
+    plan = DomainToolsetRouter().select(
+        "Use open_in_browser once with target sidebar for http://127.0.0.1:8080/ and finish.",
+        available_tools=catalog,
+    )
+    assert "browser_devtools" in plan.domains
+    assert "open_in_browser" in plan.active_tools

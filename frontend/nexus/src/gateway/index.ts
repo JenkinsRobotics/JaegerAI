@@ -151,11 +151,11 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
     case 'session.cleared':
       return [{ type: 'history', messages: [] }];
     case 'tool.start':
-      return [{ type: 'tool.start', callId: text(p.call_id), tool: text(p.tool_name) || 'tool', args: p.arguments ?? undefined, ...(text(p.sender_id) ? { senderId: text(p.sender_id) } : {}), ...(text(p.sender_name) ? { senderName: text(p.sender_name) } : {}) }];
+      return [{ type: 'tool.start', ...(requestId ? { requestId } : {}), callId: text(p.call_id), tool: text(p.tool_name) || 'tool', args: p.arguments ?? undefined, ...(text(p.sender_id) ? { senderId: text(p.sender_id) } : {}), ...(text(p.sender_name) ? { senderName: text(p.sender_name) } : {}) }];
     case 'tool.complete': {
       const error = text(p.error) || (p.ok === false ? 'tool failed' : undefined);
       const durationMs = typeof p.duration_ms === 'number' && Number.isFinite(p.duration_ms) ? p.duration_ms : undefined;
-      return [{ type: 'tool.complete', callId: text(p.call_id), tool: text(p.tool_name) || 'tool', output: text(p.output_preview) || undefined, error, ...(durationMs !== undefined ? { durationMs } : {}), ...(text(p.sender_id) ? { senderId: text(p.sender_id) } : {}), ...(text(p.sender_name) ? { senderName: text(p.sender_name) } : {}) }];
+      return [{ type: 'tool.complete', ...(requestId ? { requestId } : {}), callId: text(p.call_id), tool: text(p.tool_name) || 'tool', output: text(p.output_preview) || undefined, error, ...(durationMs !== undefined ? { durationMs } : {}), ...(text(p.sender_id) ? { senderId: text(p.sender_id) } : {}), ...(text(p.sender_name) ? { senderName: text(p.sender_name) } : {}) }];
     }
     case 'run.steered': {
       const prompt = text(p.prompt).trim();
@@ -315,7 +315,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       }
       if (event.event === 'request.open') {
         const prompt = isRecord(event.payload.prompt) ? (event.payload.prompt as unknown as PendingPrompt) : null;
-        if (prompt && typeof prompt.prompt_id === 'string') {
+        if (prompt && prompt.session_id === activeSessionId && typeof prompt.prompt_id === 'string') {
           openRequests.set(prompt.prompt_id, prompt);
           emit(toRequestOpenEvent(prompt));
         }
@@ -370,6 +370,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       const continuing = !isResume && ['running','recovering'].includes(snapshot.handle.execution_state ?? '');
       emit({ type: 'history', messages, ...(continuing ? {continuing: true} : {}) });
       for (const prompt of snapshot.open_requests ?? []) {
+        if (prompt.session_id !== sessionId) continue;
         openRequests.set(prompt.prompt_id, prompt);
         emit(toRequestOpenEvent(prompt));
       }
@@ -435,10 +436,11 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     },
 
     async respond(requestId: string, decision: RequestDecision, value?: string, selectedIds?: string[]): Promise<void> {
+      const sessionId = activeSessionId;
+      const prompt = openRequests.get(requestId);
+      if (!sessionId || !prompt || prompt.session_id !== sessionId) throw new Error('Request is not open in this chat.');
       await socket.connect();
-      const prompt = openRequests.get(requestId) ?? null;
-      const sessionId = prompt?.session_id || activeSessionId;
-      if (!sessionId) throw new Error('No session is open; open a session before answering a request.');
+      if (sessionId !== activeSessionId || openRequests.get(requestId) !== prompt) throw new Error('Request changed while connecting.');
       const generation = Math.max(1, prompt?.execution_generation ?? ensureGeneration(sessionId));
       const trimmedNote = typeof value === 'string' ? value.trim() : '';
       const cleanIds = Array.isArray(selectedIds) ? selectedIds.map((id) => String(id).trim()).filter(Boolean) : [];
