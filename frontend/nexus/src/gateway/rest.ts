@@ -1,3 +1,4 @@
+import { pluginOwnerPage } from './plugin-pages.ts';
 import { catalog, toRoutingInfo } from './modelCatalog.ts';
 export { toModelInfo, toRoutingInfo } from './modelCatalog.ts';
 import { isRecord, num, text, toStringList } from './wire-values.ts';
@@ -5281,8 +5282,7 @@ function toInstalledPlugin(raw: unknown): InstalledPlugin | null {
     source: text(raw.source) || 'local',
     installed: raw.installed !== false,
     enabled: raw.enabled === true,
-    ownerPage: raw.loaded === true && /^[a-z0-9-]+$/.test(id) && /^[a-z0-9-]+$/.test(text(raw.owner_page))
-      ? '/v1/plugins/' + id + '/' + text(raw.owner_page) : undefined,
+    ownerPage: pluginOwnerPage(id, text(raw.owner_page), raw.loaded === true),
     loaded: raw.loaded === true,
     healthy: typeof raw.healthy === 'boolean' ? raw.healthy : null,
     error: text(raw.error),
