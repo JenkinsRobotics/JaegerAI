@@ -2,7 +2,8 @@
 // a thinking indicator while the first token is awaited, auto-follow near the bottom and a "Jump to latest" button.
 import { useLocalBrowser } from './SplitBrowser.tsx';
 import { View } from '../layout-editor/PanelActions.tsx';
-import { memo, useContext, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
+import { WorkerResult } from './WorkerTrace.tsx';
+import { Fragment, memo, useContext, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
 import { ChevronDown, ChevronRight, CornerUpLeft, PanelRight, RotateCw, SmilePlus, Wrench } from 'lucide-react';
 import { useTranscriptJump } from './useTranscriptJump.ts';
 import { Markdown } from './Markdown.tsx';
@@ -11,7 +12,7 @@ import { CoordinationCard } from './CoordinationCard.tsx';
 import { parseCoordinationMetadata } from './coordination-model.ts';
 import { summarize } from './format.ts';
 import { extractToolFiles, formatToolArgs, formatToolDuration, hasDisplayArgs } from './tool-card-model.ts';
-import type { MessageReactionEntry, RequestDecision, SessionDiffInfo, SubagentRun } from '../gateway/index.ts';
+import type { Gateway, MessageReactionEntry, RequestDecision, SessionDiffInfo, SubagentRun } from '../gateway/index.ts';
 import { AgentBlobAvatar } from './AgentBlobAvatar.tsx';
 import { GroupTypingStrip } from './GroupRoomControls.tsx';
 import { AlertPillRow, CheckpointPill, CopyMeta, ModelReceipt } from './ReplyDetails.tsx';
@@ -64,6 +65,8 @@ export function Transcript({
   onRespond,
   onOpenActivity,
   activeSubagents = [],
+  completedWorkers = [],
+  workerGateway,
   onStopSubagent,
   onInspectWorkers,
   onOpenAgents,
@@ -82,6 +85,8 @@ export function Transcript({
   onRespond?: (requestId: string, decision: RequestDecision, value?: string, selectedIds?: string[]) => void;
   onOpenActivity?: () => void;
   activeSubagents?: readonly SubagentRun[];
+  completedWorkers?: readonly SubagentRun[];
+  workerGateway?: Gateway;
   onInspectWorkers?: () => void;
   onStopSubagent?: (agentId: string) => void;
   onOpenAgents?: () => void;
@@ -315,10 +320,12 @@ export function Transcript({
               seg.row.id === editRowId,
               sessionDiff,
             );
+            const parent = seg.row.kind === 'reply' ? seg.row.requestId :
+              seg.row.kind === 'message' && seg.row.role === 'assistant' ? seg.row.metadata?.request_id : null;
             return (
+              <Fragment key={seg.row.id}>
               <RowView
                 agentName={agentName}
-                key={seg.row.id}
                 row={seg.row}
                 onRetry={onRetry}
                 onOpenActivity={onOpenActivity}
@@ -331,6 +338,9 @@ export function Transcript({
                 onReplyTo={onReplyTo}
                 onToggleReaction={onToggleReaction}
               />
+              {typeof parent === 'string' && completedWorkers.filter(w => w.parentRequest === parent)
+                .map(run => <WorkerResult key={run.agentId} run={run} gateway={workerGateway} />)}
+              </Fragment>
             );
           })}
           {state.pending ? <ReplyView agentName={agentName} reply={draftToReply(state.pending)} streaming onRetry={onRetry} onOpenReview={onOpenReview} onPopOutCode={onPopOutCode} /> : null}

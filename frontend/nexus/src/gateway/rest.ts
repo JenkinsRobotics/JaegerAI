@@ -4680,6 +4680,7 @@ export function toSubagentRun(raw: unknown): SubagentRun | null {
   if (text(raw.project)) out.project = text(raw.project);
   if (typeof raw.read_only === 'boolean') out.readOnly = raw.read_only;
   if (text(raw.activity_state)) out.activity = text(raw.activity_state);
+  if (text(raw.parent_request)) out.parentRequest = text(raw.parent_request);
   if (text(raw.planner_model)) out.planner = text(raw.planner_model);
   if (text(raw.planner_review)) out.review = text(raw.planner_review);
   if (text(raw.report)) out.report = text(raw.report);

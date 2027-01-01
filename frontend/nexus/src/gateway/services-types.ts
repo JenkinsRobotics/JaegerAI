@@ -58,6 +58,7 @@ export type SubagentRun = {
   startedAt: number | null;
   finishedAt: number | null;
   activity?: string;
+  parentRequest?: string;
   planner?: string;
   review?: string;
   report?: string;

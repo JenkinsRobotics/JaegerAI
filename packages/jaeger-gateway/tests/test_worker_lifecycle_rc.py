@@ -161,10 +161,11 @@ def test_worker_detail_shows_only_safe_execution_events(runtime):
 
     runtime.subagents._loop_factory = lambda *args: Child()
     aid = runtime.subagents.spawn("secret prompt", role="worker", title="Review")
-    runtime._subagent_meta[aid] = {"origin_session": sid, "planner_model": "planner",
+    runtime._subagent_meta[aid] = {"origin_session": sid, "planner_model": "planner", "spawn_request_id": "turn-a",
                                    "prior_transcript": "private transcript", "review_pending": True}
     runtime.subagents.await_result(aid)
     activity = worker_activity(runtime)["subagents"][0]
+    assert activity["parent_request"] == "turn-a"
     assert "report" not in activity and activity["planner_review"] == "queued"
     detail = worker_detail(runtime, aid)["subagent"]
     assert detail["planner_model"] == "planner" and "Checked" in detail["report"]

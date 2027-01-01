@@ -28,6 +28,8 @@ export function PaneConversation({ pane }: { pane: ChatPane }) {
         agentName={activeAgentName}
         state={state}
         activeSubagents={activeSubagents}
+        completedWorkers={pane.services.completedWorkers}
+        workerGateway={gateway}
         onStopSubagent={stopSubagent}
         onInspectWorkers={() => pane.setTasksOpen(true)}
         onRetry={(rowId) => void controller.retry(rowId)}

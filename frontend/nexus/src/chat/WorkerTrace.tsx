@@ -10,6 +10,7 @@ const labels: Record<string, string> = {
 export function WorkerTrace({ run, gateway }: { run: SubagentRun; gateway?: Gateway }) {
   const [detail, setDetail] = useState<SubagentRun>();
   const [error, setError] = useState(false);
+  const live = run.finishedAt ? null : run;
   useEffect(() => {
     if (!gateway?.getSubagent) return;
     let current = true;
@@ -17,7 +18,7 @@ export function WorkerTrace({ run, gateway }: { run: SubagentRun; gateway?: Gate
       if (current) { setDetail(value); setError(false); }
     }).catch(() => { if (current) setError(true); });
     return () => { current = false; };
-  }, [gateway, run]);
+  }, [gateway, run.agentId, run.review, live]);
   const worker = detail?.agentId === run.agentId && detail.status === run.status && !error ? detail : run;
   return (
     <div className="nx-task-details" aria-label="Worker activity">
@@ -39,5 +40,19 @@ export function WorkerTrace({ run, gateway }: { run: SubagentRun; gateway?: Gate
       {error && <div role="alert">Could not load the full activity.</div>}
       <code>{worker.agentId}</code>
     </div>
+  );
+}
+
+export function WorkerResult({ run, gateway }: { run: SubagentRun; gateway?: Gateway }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="nx-handoff-card" data-worker-result="" onToggle={e => setOpen(e.currentTarget.open)}>
+      <summary className="nx-handoff-summary">
+        <span className="nx-handoff-label">{workerStage(run)}</span>
+        <span className="nx-handoff-preview">{run.title || run.role}</span>
+        <span>{open ? 'Hide details' : 'Details'}</span>
+      </summary>
+      {open && <div className="nx-handoff-body"><WorkerTrace run={run} gateway={gateway} /></div>}
+    </details>
   );
 }

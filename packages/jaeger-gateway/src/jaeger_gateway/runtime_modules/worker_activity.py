@@ -134,6 +134,8 @@ def _worker_row(rt: Any, agent: dict[str, Any], chats: dict[str, str | None]) ->
     origin = meta.get("origin_session")
     if origin and rt.store.get_session(origin):
         row["origin_session"] = origin
+        if meta.get("spawn_request_id"):
+            row["parent_request"] = meta["spawn_request_id"]
         row["scope"] = "conversation"
     else:
         row["scope"] = "global"

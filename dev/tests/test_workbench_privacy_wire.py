@@ -112,9 +112,11 @@ def block_external(monkeypatch):
 
     def check(host, port):
         if host != "127.0.0.1" or port not in ports:
-            blocked.append(
-                "other loopback" if host == "127.0.0.1" else "outside fixture"
-            )
+            import traceback
+
+            source = " > ".join(f"{Path(f.filename).name}.{f.name}" for f in traceback.extract_stack(limit=18))
+            endpoint = f"other loopback port {port}" if host == "127.0.0.1" else "outside fixture"
+            blocked.append(f"{endpoint} from {source}")
             raise OSError("Only the isolated test endpoints may be contacted.")
 
     def guarded_lookup(host, port, *args, **kwargs):

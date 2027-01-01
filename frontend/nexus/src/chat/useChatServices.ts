@@ -8,7 +8,10 @@ export function useChatServices(controller: ChatController, state: ChatState) {
   const { gateway } = controller;
   const [machineName, setMachineName] = useState<string | undefined>(undefined);
   const [idleHideHours, setIdleHideHours] = useState<number>(24);
-  const [workers, setActiveSubagents] = useState<SubagentRun[]>([]);
+  const [snapshot, setSnapshot] = useState<SubagentRun[]>([]);
+  const workers = useMemo(() => selectActiveSubagents(snapshot), [snapshot]);
+  const completedWorkers = useMemo(() => snapshot.filter(run =>
+    run.finishedAt && run.parentRequest && run.originSession === state.sessionId), [snapshot, state.sessionId]);
   const [workerError, setWorkerError] = useState('');
   const activeSubagents = useMemo(() => sessionWorkers(workers, state.sessionId)
     .filter(run => run.originSession === state.sessionId), [workers, state.sessionId]);
@@ -117,8 +120,8 @@ export function useChatServices(controller: ChatController, state: ChatState) {
     const poll = () => {
       const ticket = ++revision;
       void listFn().then((runs) => {
-        if (alive && ticket === revision) setActiveSubagents(selectActiveSubagents(runs));
-      }).catch(() => { if (alive && ticket === revision) setActiveSubagents([]); });
+        if (alive && ticket === revision) setSnapshot(runs);
+      }).catch(() => { if (alive && ticket === revision) setSnapshot([]); });
     };
     poll();
     const timer = setInterval(() => { if (!document.hidden) poll(); }, 5000);
@@ -129,10 +132,10 @@ export function useChatServices(controller: ChatController, state: ChatState) {
     if (!gateway.messageSubagent || !run) return;
     setWorkerError('');
     void gateway.messageSubagent(agentId, '', 'abort', run).then(() => {
-      setActiveSubagents((prev) => prev.filter((s) => s.agentId !== agentId));
+      setSnapshot((prev) => prev.filter((s) => s.agentId !== agentId));
     }).catch(() => setWorkerError('Stop failed. Inspect the latest worker activity and retry.'));
   };
 
-  return { machineName, idleHideHours, workers, activeSubagents, stopSubagent, workerError,
+  return { machineName, idleHideHours, workers, completedWorkers, activeSubagents, stopSubagent, workerError,
     slashCommands, slashSkills, proposedPlan, planBusy, handleMovePlan };
 }
