@@ -332,6 +332,9 @@ def test_dispatch_jaeger_task_preserves_partial_timeout_telemetry_and_statuses(
         if url.endswith("/v1/sessions") and method == "POST":
             return {"session": {"session_id": "sess-timeout-1"}}
         if url.endswith("/v1/sessions/sess-timeout-1/runs") and method == "POST":
+            prompt = payload["prompt"]
+            assert "unattended" in prompt and "browser_verify_local" in prompt
+            assert "do not delete" in prompt and prompt.endswith(task.prompt)
             return {"request_id": "req-timeout-1"}
         if url.endswith("/v1/sessions/sess-timeout-1/runs/req-timeout-1"):
             clock["t"] += 2.0

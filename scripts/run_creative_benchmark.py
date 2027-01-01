@@ -476,7 +476,10 @@ def _dispatch_jaeger_task(
             "prompt": (
                 f"Workspace path: {workspace}\n"
                 "Create all files directly inside this workspace root with `index.html` as the entry point. "
-                "Do not leave temp files or use external paid libraries.\n\n"
+                "This is an unattended run. Only create final project files, do not delete files, and avoid "
+                "external paid libraries. Use browser_verify_local on the delivered page for in-memory checks. "
+                "No one is present to approve commands. If a check requires approval, use an allowed read-only "
+                "check or report the limitation. Never claim checks you did not run.\n\n"
                 f"Assignment: {task.prompt}"
             )
         }
