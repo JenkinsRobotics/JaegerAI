@@ -327,3 +327,50 @@ def test_room_honors_session_execution_mode(tmp_path, monkeypatch, mode):
     if enabled:
         _ask(rt, sid, "@Ares review the file", "plan", 4)
         assert not calls
+
+
+def test_explicit_no_tools_prevents_execution(tmp_path, monkeypatch):
+    rt, sid, calls = _audit_room(tmp_path, monkeypatch, [_read(), {"content": "Answer."}])
+    _ask(rt, sid, "@Ares tell me what you remember. No tools.", "direct")
+    assert not calls
+
+
+def test_identical_batch_read_only_charged_once(tmp_path, monkeypatch):
+    batch = _read()
+    batch["tool_calls"].extend(_read(call_id="c2")["tool_calls"])
+    rt, sid, calls = _audit_room(tmp_path, monkeypatch, [batch, {"content": "Two passed."}])
+    assert _ask(rt, sid, "@Ares read notes.txt", "review", 2)["ok"]
+    assert len(calls) == 1
+
+
+def test_current_speaker_and_owner_appear_once(tmp_path, monkeypatch):
+    from jaeger_gateway.group_settings import GroupRoomSettings
+    from jaeger_gateway.runtime_modules.group_agent_context import (
+        build_member_independent_history,
+    )
+
+    rt, sid, _ = _audit_room(tmp_path, monkeypatch, [])
+    rt.store.append_message(sid, "user", "Question", metadata={"request_id": "turn"})
+    peer = {"sender_id": "alpha", "content": "Evidence"}
+    rt.store.append_message(sid, "assistant", peer["content"], metadata={**peer, "request_id": "turn"})
+    for blind in (False, True):
+        history = build_member_independent_history(
+            rt, sid, member=SimpleNamespace(member_id="jaeger", is_primary=True, display_name="Agent"),
+            settings=GroupRoomSettings(), owner_label="Owner", primary_name="Agent",
+            raw_prompt="Question", effective_prompt="Question", current_round_replies=[peer],
+            current_request_id="turn", blind_round=blind,
+        )
+        assert str(history).count("Evidence") == int(not blind)
+        assert str(history).count("Question") == 1
+        assert history[-1]["content"].endswith("Question")
+
+
+def test_read_coalescing_preserves_slices_errors_and_verification():
+    from jaeger_loop.tool_calls import unique_adjacent_reads
+
+    first = _read()["tool_calls"][0]
+    second = {**first, "id": "page", "arguments": {**first["arguments"], "offset": 40}}
+    invalid = {**second, "id": "invalid"}
+    edit = {"id": "edit", "name": "write_file", "arguments": {"path": "notes.txt"}}
+    sequence = [first, second, invalid, first, edit, first]
+    assert unique_adjacent_reads(sequence, {"invalid": "bad ID"}) == sequence

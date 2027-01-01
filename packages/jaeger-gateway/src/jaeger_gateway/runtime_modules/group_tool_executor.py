@@ -377,6 +377,7 @@ def run_group_member_with_tools(
     client_controls: ClientControls,
     offline: str,
     stopped: Any,
+    user_request: str | None = None,
     peer_followup_from: str = "",
     settings: GroupRoomSettings | None = None,
     allow_collab_writes: bool = False,
@@ -468,11 +469,15 @@ def run_group_member_with_tools(
         prior_actions,
         peer_followup_from=peer_followup_from,
     )
+    if prior_mutating_calls and not explicit_mention:
+        # The second speaker must verify the change, never satisfy a second edit obligation.
+        user_request = "Independently verify the prior work using read-only tools. Report gaps."
+        loop_prompt += "\n\nYour assignment: " + user_request
     sup_tok = _TRUSTED_SUPERVISED_SESSION.set(session_id) if is_primary else None
     try:
         budget = group_turn_budget(rt, member_controls, is_primary)
         raw = loop.run_turn(
-            loop_prompt,
+            loop_prompt, user_request=user_request,
             max_steps=budget["max_steps"], max_tool_calls=budget["max_tool_calls"],
             mailbox=_session_mailbox(rt, session_id),
             pre_slice_guard=stopped,
@@ -512,6 +517,7 @@ def invoke_group_member(
     client_controls: ClientControls,
     offline: str,
     stopped: Any,
+    user_request: str | None = None,
     peer_followup_from: str = "",
     settings: GroupRoomSettings | None = None,
     allow_collab_writes: bool = False,
@@ -553,7 +559,7 @@ def invoke_group_member(
                 member=member,
                 turn_model=turn_model,
                 sys_prompt=sys_prompt,
-                turn_history=turn_history,
+                turn_history=turn_history, user_request=user_request,
                 prior_actions=prior_actions,
                 prior_mutating_calls=prior_mutating_calls,
                 explicit_mention=explicit_mention,

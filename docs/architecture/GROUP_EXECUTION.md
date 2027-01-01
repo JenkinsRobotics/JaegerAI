@@ -9,3 +9,9 @@ A client can narrow the tool budget down to one call. Each speaker's verdict tra
 The group execution regression uses SQLite and the real tool registry to exercise a one-call pause alongside a completed reply.
 
 Chat disables tools, Plan permits only reads and an unavailable mode fails closed. Room preferences cannot elevate session authority. Regression tests try a write in Plan and check Chat tool availability.
+
+## 2. Focused investigation
+
+The current request and each teammate answer enter the model history once. Routing, skills and completion checks use the current assignment. An unaddressed verifier following a mutation gets a read-only verification assignment. Direct no-tools requests bypass the tool loop. Identical adjacent reads in one proposal consume a single call, while different pages, invalid IDs and reads after edits are preserved.
+
+The focused group suite passed 37 tests including an actual write followed by a separate verification read.

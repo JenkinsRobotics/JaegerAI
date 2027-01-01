@@ -463,25 +463,28 @@ def _run_adaptive_discussion_loop(
             continue
         last_mid = model_id or last_mid
 
+        tools_allowed = use_tools and not re.search(
+            r"\b(?:no tools|without (?:using )?(?:any )?tools|do not use (?:any )?tools)\b", cur_raw, re.IGNORECASE,
+        )
         can_pass = (member.member_id in plan.can_pass_ids) and not bool(triggered_by)
         member_hist = build_member_independent_history(
             rt, session_id, member=member, settings=settings, owner_label=owner_label,
             primary_name=primary_name, effective_prompt=cur_prompt, raw_prompt=cur_raw,
-            current_round_replies=replies, blind_round=False, reply_to=reply_to,
+            current_request_id=request_id, current_round_replies=replies, blind_round=False, reply_to=reply_to,
         )
         sys_prompt = build_independent_system_prompt(
             rt, member, group_name=group_name, group_description=group_description,
             all_members=members, settings=settings, effective_mode=plan.effective_mode,
-            owner_label=owner_label, tools_enabled=use_tools, can_pass=can_pass,
+            owner_label=owner_label, tools_enabled=tools_allowed, can_pass=can_pass,
             role_directive=plan.role_directives.get(member.member_id, ""), workspace_path=workspace_path,
         )
         try:
             res = invoke_group_member(
                 rt, session_id=session_id, generation=generation, hub=hub,
                 member=member, turn_model=turn_model, model_id=model_id,
-                sys_prompt=sys_prompt, turn_history=member_hist,
+                sys_prompt=sys_prompt, turn_history=member_hist, user_request=cur_prompt,
                 prior_actions=prior_actions, prior_mutating_calls=prior_mutating_calls,
-                explicit_mention=explicit_mentions or bool(triggered_by), use_tools=use_tools,
+                explicit_mention=explicit_mentions or bool(triggered_by), use_tools=tools_allowed,
                 client_controls=client_controls, offline=offline, stopped=stopped,
                 peer_followup_from=triggered_by, settings=settings,
                 allow_collab_writes=(plan.effective_mode == "collaboration"), complete_fn=complete_model,

@@ -21,6 +21,7 @@ from .task_evidence import unchanged_write
 from .tool_calls import (
     maybe_retry_tool_parse_error,
     normalize_tool_calls,
+    unique_adjacent_reads,
     unwrap_bridge_calls,
 )
 from .turn_harness import (
@@ -671,7 +672,7 @@ def execute_turn(
             )
             tool_calls = unwrap_bridge_calls(tool_calls, loop._model_tool_schemas())
             tool_calls, tool_calls_truncated, mutation_batch_truncated = _bound_calls(
-                loop, tool_calls, tool_call_limit - tool_calls_made, mutation_limit,
+                loop, unique_adjacent_reads(tool_calls, call_errors), tool_call_limit - tool_calls_made, mutation_limit,
             )
 
             reasoning_items = resp.get("codex_reasoning_items")

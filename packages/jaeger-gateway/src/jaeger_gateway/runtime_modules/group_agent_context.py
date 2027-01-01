@@ -16,11 +16,10 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-
-from jaeger_loop.prompt_compiler import PromptSection, compile_prompt
 from typing import Any
 
 from jaeger_cognition import IdentityProfile, compile_layered_system_prompt
+from jaeger_loop.prompt_compiler import PromptSection, compile_prompt
 
 from ..agent_registry import resolve_agent_id
 from ..group_settings import GroupRoomSettings
@@ -186,6 +185,7 @@ def build_member_independent_history(
     primary_name: str,
     effective_prompt: str,
     raw_prompt: str,
+    current_request_id: str = "",
     current_round_replies: Sequence[Mapping[str, Any]] = (),
     blind_round: bool = False,
     reply_to: Mapping[str, Any] | None = None,
@@ -216,8 +216,10 @@ def build_member_independent_history(
         except TypeError:
             rows = list(store.list_messages(session_id, limit=limit) or [])[-limit:]
 
+    if current_request_id:
+        rows = [row for row in rows if (row.get("metadata") or {}).get("request_id") != current_request_id]
     # Drop the already-persisted trailing user row if it matches the current turn's raw_prompt
-    if rows and str(rows[-1].get("role") or "").lower() == "user":
+    if not current_request_id and rows and str(rows[-1].get("role") or "").lower() == "user":
         last_body = str(rows[-1].get("content") or "").strip()
         if raw_prompt.strip() and (last_body == raw_prompt.strip() or raw_prompt.strip() in last_body):
             rows = rows[:-1]
@@ -250,7 +252,6 @@ def build_member_independent_history(
             entries.append({"role": "user", "content": f"[Teammate {speaker} (@{sender_id or 'peer'})]: {content}"})
 
     quote_prefix = _format_reply_quote(reply_to)
-    entries.append({"role": "user", "content": f"[{owner_label}]{quote_prefix}: {effective_prompt}"})
 
     if not blind_round and settings.shared_room_history:
         for rep in current_round_replies:
@@ -264,6 +265,7 @@ def build_member_independent_history(
             else:
                 entries.append({"role": "user", "content": f"[Teammate {rep_name} (@{rep_sender})]: {rep_body}"})
 
+    entries.append({"role": "user", "content": f"[{owner_label}]{quote_prefix}: {effective_prompt}"})
     return _coalesce_alternating_messages(entries)
 
 
@@ -429,6 +431,8 @@ def build_independent_system_prompt(
         f"- You are speaking as **{member.display_name}** (@{member.member_id}). Stay authentically in your own voice and specialty.\n"
         f"- Acknowledge the room and your teammates naturally; NEVER write dialogue on behalf of another agent.\n"
         f"- Do NOT prefix your reply with your own name (the UI displays your speaker badge).\n"
+        "- Answer simple questions directly. Stop investigating once you have enough evidence. "
+        "Distinguish what you verified from teammate reports and open questions.\n"
         f"{tool_rule}"
         f"{disagreement_rule}"
         f"{silence_rule}"
