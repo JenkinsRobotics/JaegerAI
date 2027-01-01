@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
@@ -28,16 +29,25 @@ def member_receipt(result: Mapping[str, Any], text: str) -> tuple[dict[str, Any]
     verdict = str(result.get("verdict") or ("error" if result.get("ok") is False else "complete"))
     if not text and verdict == "complete":
         verdict = "incomplete"
+    if result.get("unattended_review") and verdict == "complete":
+        if not result.get("ok_tool_calls"):
+            verdict, text = "incomplete", "No successful read was recorded for the unattended review."
+        elif re.search(r"\b(?:audit|review|investigation)\s+(?:is\s+)?(?:incomplete|paused)\b"
+                       r"|\bnext unchecked file[:\s*]*\x60?[\w./-]+\.[a-z0-9]{1,10}\b", text, re.IGNORECASE):
+            verdict = "incomplete"
     receipt: dict[str, Any] = {"verdict": verdict}
+    if result.get("review_checkpoints"):
+        receipt["review_checkpoints"] = result["review_checkpoints"]
     if result.get("usage"):
         receipt["model_calls"] = int(result["usage"].get("model_calls") or 1)
     if verdict == "complete":
         return receipt, text
     progress = progress_for(result.get("tool_calls") or [])
     receipt["progress"] = progress
-    if verdict == "budget_exhausted":
+    if verdict == "budget_exhausted" or (verdict == "incomplete" and result.get("unattended_review") and progress["reads"]):
         receipt["checkpoint_id"] = "room_" + uuid.uuid4().hex
-        text = f"Paused at the turn limit. {text}" if not text.startswith("Paused") else text
+        if verdict == "budget_exhausted" and not text.startswith("Paused"):
+            text = f"Paused at the turn limit. {text}"
         text += "\n\nReply `continue` to resume this review."
     return receipt, text or "No verified answer was returned."
 

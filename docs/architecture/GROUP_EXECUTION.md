@@ -35,3 +35,9 @@ Regression checks cover reopening SQLite, incomplete results, changed permission
 For explicit divided file checks, the Gateway compares assigned workspace paths with successful read receipts. Missing reads or an unavailable required speaker prevent completion. Once every reviewer finishes, one text-only follow-up lets the selected lead reconcile the reported facts, credit peers and explain conflicting evidence. The room's discussion, sharing, turn and token limits still apply. With follow-ups disabled, the last reviewer is asked to summarize in their normal turn. Blind reviews remain separate.
 
 Three phrasings and a missing-read case failed before this correction. In an isolated live two-member test the lead replaced a provisional hold with GO after the second speaker checked the 9/9 result. Two file reads and no extra tool calls were recorded. This exercises a sample review, not release acceptance.
+
+## Unattended file checks
+
+Start the owner message with “Review unattended.”, “Run unattended.” or “Continue automatically.” followed by the reviewers and file assignment. The active request is restricted to the existing read_file permission. A new slice requires fresh evidence, the same owner request, room and workspace, a saved checkpoint and no stop. The loop retains its conversation and call counter. The read ceiling is 32, narrowed by the client and effort limits. No polling, approval replay, writes or background restart jobs are created. After a process restart the owner explicitly continues the review.
+
+A regression checks 17 sequential files, two saved boundaries, and a single owner turn. Other tests cover narrower budgets, wrong request IDs and a model ending a review with missing evidence. The first live attempt exposed a premature synthesis instruction after eight distinct reads. In this file-only mode the instruction is deferred to the read ceiling. The per-file limits and repeat detectors remain in force.

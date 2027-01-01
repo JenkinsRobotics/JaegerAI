@@ -36,6 +36,7 @@ from ..group_settings import GroupRoomSettings
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from ..stream import SessionEventHub
 from .group_progress import group_verdict, progress_for
+from .group_recovery import ReviewReader, review_slices, unattended_review
 from .subagent_loop_builder import guard_local_model_port
 from .tool_dispatcher import tools_for_workspace, workspace_for_session
 
@@ -409,7 +410,11 @@ def run_group_member_with_tools(
         disabled=member_controls.disabled_tools,
     )
     channel_agent = member.member_id if _cross_room_recall_enabled(rt, offline, settings) else ""
-    tool_gate = ClientToolGate(
+    automatic = member_controls.read_only_tools and unattended_review(user_request or "") and not peer_followup_from
+    if automatic:
+        scope = frozenset(scope & {"read_file"})
+    gate = ReviewReader if automatic else ClientToolGate
+    tool_gate = gate(
         member_controls,
         base_tools,
         scope=scope,
@@ -476,22 +481,36 @@ def run_group_member_with_tools(
     sup_tok = _TRUSTED_SUPERVISED_SESSION.set(session_id) if is_primary else None
     try:
         budget = group_turn_budget(rt, member_controls, is_primary)
+        guard = stopped
+        if isinstance(tool_gate, ReviewReader):
+            budget = review_slices(rt, member_controls, budget, is_primary)
+
+            def guard():
+                if _session_interactive_mode(rt, session_id) == "chat":
+                    tool_gate.blocker = "Review paused because Chat mode is active."
+                    return True
+                return tool_gate.checkpoint(rt, member.member_id, stopped)
+
         raw = loop.run_turn(
             loop_prompt, user_request=user_request,
-            max_steps=budget["max_steps"], max_tool_calls=budget["max_tool_calls"],
-            mailbox=_session_mailbox(rt, session_id),
-            pre_slice_guard=stopped,
+            max_steps=budget["max_steps"], extra_slices=budget.get("extra_slices", 0),
+            max_tool_calls=budget["max_tool_calls"], allow_continue_after_verify=automatic,
+            max_read_stall=32 if automatic else 8,
+            mailbox=_session_mailbox(rt, session_id), pre_slice_guard=guard,
         )
     finally:
         if sup_tok is not None:
             _TRUSTED_SUPERVISED_SESSION.reset(sup_tok)
+    blocker = tool_gate.blocker if isinstance(tool_gate, ReviewReader) else ""
     tool_calls = list(raw.get("tool_calls") or [])
     ok_calls, failed_calls, mutating_calls = _extract_tool_counts(tool_calls)
     return {
-        "content": str(raw.get("content") or "").strip(),
+        "content": blocker or str(raw.get("content") or "").strip(),
         "usage": dict(raw.get("usage") or {}),
-        "verdict": str(raw.get("verdict") or "complete"),
+        "verdict": "incomplete" if blocker else str(raw.get("verdict") or "complete"),
         "tool_calls": tool_calls,
+        "unattended_review": automatic,
+        "review_checkpoints": tool_gate.checkpoints if isinstance(tool_gate, ReviewReader) else 0,
         "ok_tool_calls": ok_calls,
         "failed_tool_calls": failed_calls,
         "mutating_tool_calls": mutating_calls,

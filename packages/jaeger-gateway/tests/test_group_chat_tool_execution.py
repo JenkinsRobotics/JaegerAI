@@ -545,3 +545,56 @@ def test_no_extra_turn_when_followups_disabled(tmp_path, monkeypatch):
     result = _ask(rt, sid, "@Ares and @Alpha divide the audit of notes.txt and final.txt.", "joint", 4)
     assert result["ok"] and len(result["group_replies"]) == 2 and len(calls) == 2
     assert "Close the review" in str(rt.model.calls[-1]["messages"])
+
+
+@pytest.mark.parametrize("directive", ["Review unattended.", "Run unattended.", "Continue automatically."])
+def test_unattended_review_checkpoints_without_owner_reprompt(tmp_path, monkeypatch, directive):
+    responses = [_read(f"part{i}.txt", f"step{i}") for i in range(1, 18)]
+    rt, sid, calls = _audit_room(tmp_path, monkeypatch, responses + [{"content": "Rejected. Fault X17."}])
+    for i in range(1, 18):
+        (rt.workspace / f"part{i}.txt").write_text(f"Read part{i + 1}.txt" if i < 17 else "Reject. X17.")
+    result = _ask(rt, sid, f"{directive} @Alpha review part1.txt and follow the file references.", "auto", 20)
+    assert result["ok"] and len(calls) == 17
+    reply = result["group_replies"][0]
+    assert reply["review_checkpoints"] == 2 and "X17" in reply["content"]
+    assert rt.store.list_messages(sid)[-1]["metadata"]["review_checkpoints"] == 2
+    assert len(rt.store.list_messages(sid)) == 2
+    assert not any("write_file" in str(call["kwargs"].get("tools")) for call in rt.model.calls)
+
+
+def test_unattended_never_overrides_owner_budget(tmp_path, monkeypatch):
+    rt, sid, calls = _audit_room(tmp_path, monkeypatch, [_read(), {"content": "One read."}])
+    result = _ask(rt, sid, "Run unattended. @Alpha audit notes.txt.", "cap", 1)
+    assert len(calls) == 1 and result["verdict"] == "budget_exhausted"
+
+
+def test_unattended_review_does_not_instruct_a_stop_while_files_are_advancing(tmp_path, monkeypatch):
+    replies = [_read(f"p{i}.txt", f"id{i}") for i in range(8)]
+    rt, sid, _ = _audit_room(tmp_path, monkeypatch, replies + [{"content": "Audit incomplete. Next unchecked file: p8.txt."}])
+    for i in range(8):
+        (rt.workspace / f"p{i}.txt").write_text(f"Next file p{i + 1}.txt.")
+    result = _ask(rt, sid, "Review unattended. @Alpha inspect all files in the sequence from p0.txt.", "partial", 22)
+    assert "Stop exploring" not in str(rt.model.calls[-1]["messages"])
+    assert not result["ok"] and result["group_replies"][0]["checkpoint_id"]
+
+
+def test_no_read_is_not_a_completed_unattended_review(tmp_path, monkeypatch):
+    rt, sid, calls = _audit_room(tmp_path, monkeypatch, [{"content": "Verified and approved."}])
+    result = _ask(rt, sid, "Review unattended. @Alpha check notes.txt", "empty", 20)
+    assert result["verdict"] == "incomplete" and not calls
+    assert "No successful read" in result["content"]
+
+
+def test_unattended_review_fails_closed_for_an_unrelated_request(tmp_path, monkeypatch):
+    from jaeger_gateway.client_controls import ClientControls
+    from jaeger_gateway.runtime_modules.group_recovery import ReviewReader
+
+    rt, sid, _ = _audit_room(tmp_path, monkeypatch, [])
+    rt.store.patch_session_metadata(sid, {"group_review": {
+        "read_only": True, "speakers": ["alpha"], "request_id": "prior", "group_id": "grp_tools",
+        "workspace": str(rt.workspace),
+    }})
+    reader = ReviewReader(ClientControls(read_only_tools=True), rt.tools, session_id=sid)
+    reader.execute("read_file", {"path": "notes.txt"})
+    assert reader.checkpoint(rt, "alpha", lambda: False)
+    assert "group_read_checkpoint" not in rt.store.get_session(sid)["metadata"]
