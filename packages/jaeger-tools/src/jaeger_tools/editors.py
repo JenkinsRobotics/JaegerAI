@@ -51,6 +51,35 @@ def _closest_region_hint(original: str, target: str) -> str:
     return f"closest match at lines {best_at + 1}-{best_at + span}:\n{snippet}"
 
 
+def _undouble_python_indent(original: str, target: str, replacement: str, edited: str) -> str:
+    """Recover only a single duplicated leading indent with parser evidence."""
+    if "\n" in target or "\n" not in replacement or target != target.lstrip():
+        return edited
+    pos = original.index(target)
+    start = original.rfind("\n", 0, pos) + 1
+    indent = original[start:pos]
+    if not indent or indent.strip(" \t") or not replacement.startswith(indent):
+        return edited
+    if original[pos + len(target):].partition("\n")[0].strip():
+        return edited
+    if any(line.strip() and not line.startswith(indent) for line in replacement.splitlines()):
+        return edited
+    try:
+        compile(edited, "<edit>", "exec", dont_inherit=True)
+    except IndentationError as exc:
+        if exc.msg == "unexpected indent" and exc.lineno == original.count("\n", 0, pos) + 1:
+            candidate = edited[:start] + edited[pos:]
+            try:
+                compile(original, "<original>", "exec", dont_inherit=True)
+                compile(candidate, "<candidate>", "exec", dont_inherit=True)
+            except (SyntaxError, ValueError, RecursionError, OverflowError):
+                return edited
+            return candidate
+    except (SyntaxError, ValueError, RecursionError, OverflowError):
+        return edited
+    return edited
+
+
 class SearchReplaceEditor:
     """Cascading fault-tolerant editor (aider pattern): exact -> rstrip -> relative indent."""
 
@@ -161,6 +190,11 @@ class SearchReplaceEditor:
                     "Pass a longer unique snippet, or replace_all=true.",
                 )
             updated = original.replace(target, replacement) if replace_all else original.replace(target, replacement, 1)
+            if count == 1 and path.suffix == ".py":
+                repaired = _undouble_python_indent(original, target, replacement, updated)
+                if repaired != updated:
+                    path.write_text(repaired, encoding="utf-8")
+                    return EditOutcome(True, "relative_indent", str(path), "Applied block with one leading indent.", replacements=1)
             path.write_text(updated, encoding="utf-8")
             return EditOutcome(True, "exact", str(path), "Applied exact replacement.", replacements=count if replace_all else 1)
 
