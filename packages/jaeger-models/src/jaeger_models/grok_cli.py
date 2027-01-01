@@ -25,6 +25,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "build_hosted_command",
     "discover_grok_subscription_models",
     "filter_and_sort_grok_models",
     "find_grok_binary",
@@ -51,6 +52,22 @@ HOSTED_EXCLUSIONS = (
     "run_terminal_command,shell,bash,write_file,edit_file,apply_patch,web_search,"
     "web_fetch,ask_user,read_many_files,codebase_search,search,execute_code,terminal"
 )
+
+
+def build_hosted_command(binary: str, prompt: str, slug: str, level: str | None) -> list[str]:
+    """Keep the CLI in plan mode. Jaeger handles dispatch, approval and evidence."""
+    cmd = [
+        binary, "-p", prompt, "--output-format", "stream-json", "--include-partial-messages",
+        "--tools", "", "--max-turns", "1", "--permission-mode", "plan", "--no-memory", "--no-subagents",
+        "--disable-web-search", "--disallowed-tools", HOSTED_EXCLUSIONS,
+        "--system-prompt-override", HOSTED_INSTRUCTIONS,
+    ]
+    if slug and slug != "default":
+        cmd.extend(["-m", slug])
+    if level:
+        cmd.extend(["--reasoning-effort", level])
+    return cmd
+
 
 _MODEL_BULLET_RE = re.compile(r"^\s*[-*]\s+([A-Za-z0-9][A-Za-z0-9._-]{0,62})(?:\s+\(([^)]+)\))?\s*$")
 _GROK_VERSION_RE = re.compile(r"^grok-(\d+)(?:\.(\d+))?(?:[._-](\d+))?", re.IGNORECASE)

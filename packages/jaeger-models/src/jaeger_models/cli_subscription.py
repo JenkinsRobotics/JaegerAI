@@ -42,8 +42,7 @@ from .codex_oauth import (
     read_codex_rate_limits,
 )
 from .grok_cli import (
-    HOSTED_EXCLUSIONS,
-    HOSTED_INSTRUCTIONS,
+    build_hosted_command,
     discover_grok_subscription_models,
 )
 from .http_transport import ModelCallCancelled
@@ -452,17 +451,7 @@ class CliSubscriptionModel:
             binary = _find_binary("grok")
             if not binary:
                 raise RuntimeError("Grok CLI (`grok`) is not installed.")
-            cmd = [
-                binary, "-p", prompt, "--output-format", "stream-json", "--include-partial-messages",
-                "--tools", "", "--max-turns", "1", "--permission-mode", "plan", "--no-memory", "--no-subagents",
-                "--disable-web-search", "--disallowed-tools", HOSTED_EXCLUSIONS,
-                "--system-prompt-override", HOSTED_INSTRUCTIONS,
-            ]
-            if self._slug and self._slug != "default":
-                cmd.extend(["-m", self._slug])
-            if level:
-                cmd.extend(["--reasoning-effort", level])
-            return cmd
+            return build_hosted_command(binary, prompt, self._slug, level)
         if self._provider in ("claude", "gemini-cli"):
             claude = self._provider == "claude"
             binary = _find_binary("claude" if claude else "gemini")
