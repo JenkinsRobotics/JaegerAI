@@ -213,6 +213,16 @@ class ClientControls:
             offline_only=value.get("offline_only", False),
         )
 
+    def for_scope(self, prompt: str, scope: str) -> ClientControls:
+        """A parent-directed offline write must never become a local substitute."""
+        if scope and re.search(
+            r"""(?:^|[.!?;]\s+|\n)(?:please\s+)?(?:create|write|save|append|edit|overwrite)\s+"""
+            r"""(?:(?:to|the|a|file|at|into)\s+){0,4}[`'"]?\.\./""",
+            prompt.strip(), re.IGNORECASE,
+        ):
+            return replace(self, read_only_tools=True, helpers_enabled=False)
+        return self
+
     def budget(self, existing):
         return {**existing,
                 "extra_slices": 0 if self.max_iterations is not None else existing.get("extra_slices", 0),

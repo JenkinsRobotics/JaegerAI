@@ -413,3 +413,21 @@ def test_offline_shell_explains_missing_test_runner(runtime):
     result = gate(runtime).execute("shell", {"command": "python3 -m pytest --version"})
     if not result.ok and "No module named pytest" in result.output:
         assert "unittest" in result.error
+
+
+@pytest.mark.parametrize("request_text", [
+    "Create ../note.txt", "Write to `../plan.txt`", "Save the file '../a/b.txt'",
+])
+def test_offline_parent_destination_cannot_be_silently_rebased(runtime, request_text):
+    controls = ClientControls().for_scope(request_text, "offline")
+    local = ClientToolGate(controls, offline_tools(runtime, runtime.workspace / "project", "offline"), offline="offline")
+    for tool, args in [("write_file", {"path": "note.txt", "content": "wrong"}), ("shell", {"command": "touch note.txt"})]:
+        assert not local.execute(tool, args).ok
+    assert not (runtime.workspace / "project/note.txt").exists()
+
+
+@pytest.mark.parametrize("prompt", ["Write notes.txt", "Edit src/app.py", "Explain ../data.csv"])
+def test_scope_keeps_ordinary_requests(prompt):
+    controls = ClientControls(max_iterations=2)
+    assert controls.for_scope(prompt, "offline") == controls
+    assert controls.for_scope("Create ../notes.txt", "") == controls

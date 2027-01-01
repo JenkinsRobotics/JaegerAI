@@ -605,6 +605,7 @@ def execute_group_turn(
     request_id = str(run_ctx.get("request_id") or f"grp_{uuid.uuid4().hex[:10]}")
     client_controls = ClientControls.parse(run_ctx.get("client_controls"))
     offline = "offline" if client_controls.offline_only else offline_scope(prompt)
+    client_controls = client_controls.for_scope(prompt, offline)
     owner_authenticated = run_ctx.get("owner_authenticated") is not False
 
     if is_group_estop_active(getattr(rt, "state_dir", None), getattr(rt, "governor", None)):

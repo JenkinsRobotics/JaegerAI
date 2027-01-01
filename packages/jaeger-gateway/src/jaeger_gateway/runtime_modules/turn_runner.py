@@ -175,6 +175,7 @@ def _execute_turn_inner(
 
     client_controls = ClientControls.parse(run_ctx_initial.get("client_controls"))
     offline = "offline" if client_controls.offline_only else offline_scope(prompt)
+    client_controls = client_controls.for_scope(prompt, offline)
     guest = is_guest_session(session_id)
     sid = session_id.strip().lower()
     if not guest and sid.startswith("sess_guest_"):
