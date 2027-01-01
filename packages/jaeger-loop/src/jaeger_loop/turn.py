@@ -34,6 +34,7 @@ from .turn_harness import (
     _start_liveness_watchdog,
     repeated_failure_hint,
 )
+from .verification_hints import attach_proof_hints
 from .verification_receipt import TurnVerificationReceipt
 
 if TYPE_CHECKING:
@@ -512,24 +513,6 @@ def _check_step_interrupts(
     return None
 
 
-def _attach_proof_hints(loop: AgentLoop, ctx: TurnContext, proof: Any, available_tool_names: set[str]) -> None:
-    if not (proof.root and (proof.names or proof.command or proof.reads or proof.interaction)):
-        return
-    if proof.interaction and not {"pty_send", "pty_start"}.issubset(available_tool_names):
-        proof.interaction = None
-    if proof.answer or proof.names or proof.reads or proof.interaction:
-        ctx.metadata["_pending_verification"] = True
-    loop._middlewares.append(proof)
-    if hint := proof.read_hint(available="read_file" in available_tool_names):
-        loop._promote_tools(["read_file"], max_total=24)
-        ctx.messages[-1]["content"] += "\n\n" + hint
-    if proof.names:
-        ctx.messages[-1]["content"] += "\n\n" + proof.path_hint()
-    if proof.awaiting_run and "shell" in available_tool_names:
-        loop._promote_tools(["shell"], max_total=24)
-        ctx.messages[-1]["content"] += "\n\n" + proof.repair_hint(loop._workspace, False, True)
-
-
 def _execute_and_record_tool_batch(
     loop: AgentLoop, ctx: Any, state: _TurnState, tool_calls: Sequence[Mapping[str, Any]],
     *, has_edit_tool: bool, quality_baseline: dict[str, Any], cancel_scope: Any,
@@ -595,7 +578,7 @@ def execute_turn(
         has_verify_tool = bool(available_tool_names & _VERIFY_TOOLS)
         has_browser_verify = "browser_verify_local" in available_tool_names
         has_shell = "shell" in available_tool_names
-        _attach_proof_hints(loop, ctx, proof, available_tool_names)
+        attach_proof_hints(loop, ctx, proof, available_tool_names, prompt if user_request is None else user_request)
         attach_request_skill_hints(loop, ctx, prompt if user_request is None else user_request, available_tool_names)
         tool_calls_made, tool_budget_warned, parse_retries, goal_continuations, empty_retries = 0, False, 0, 0, 0
         lsp_checked, quality_checked, quality_baseline = [False], [False], {}

@@ -32,3 +32,22 @@ def test_no_replay_after_attempt_or_if_shell_is_unavailable():
     assert controller.maybe_finish_nudge(has_verify_tool=False) is None
     controller.record_tool_result("shell", {"command": "python3 -m unittest"}, ok=False, returncode=1)
     assert controller.maybe_finish_nudge() is None
+
+
+@pytest.mark.parametrize(("text", "tools", "expected"), [
+    ("Investigate and run the focused tests.", {"shell"}, True),
+    ("Run tests.", {"read_file"}, False),
+    ("Do not run tests.", {"shell"}, False),
+    ("Explain how to run tests.", {"shell"}, False),
+])
+def test_direct_execution_promotes_only_available_shell(text, tools, expected):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from jaeger_loop.verification_hints import attach_proof_hints
+
+    loop = Mock()
+    ctx = SimpleNamespace(messages=[{"role": "user", "content": text}])
+    attach_proof_hints(loop, ctx, inspected(text).evidence, tools, text)
+    assert loop._promote_tools.called == expected
+    assert ("no:cacheprovider" in ctx.messages[0]["content"]) == expected
