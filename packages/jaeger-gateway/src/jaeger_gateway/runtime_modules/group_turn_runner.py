@@ -45,7 +45,12 @@ from .group_conversation_manager import (
     is_repetitive_reply,
     parse_participation_decision,
 )
-from .group_coordination import assignment_for
+from .group_coordination import (
+    assignment_for,
+    check_assignment,
+    closing_assignment,
+    closing_lead,
+)
 from .group_parallel_modes import (
     apply_agent_reaction,
     execute_blind_or_consensus_turn,
@@ -54,7 +59,12 @@ from .group_parallel_modes import (
     strip_self_prefix,
     sync_phone_bridge_group_message,
 )
-from .group_progress import member_receipt
+from .group_progress import (
+    _drain_steered_owner_prompt,
+    _is_aborted,
+    member_receipt,
+    publish_member_reply,
+)
 from .group_recovery import Review, prepare_review
 from .group_tool_executor import (
     build_group_turn_result,
@@ -221,34 +231,6 @@ def _resolve_member_model(
     base_mod = getattr(turn_model, "active_model", getattr(turn_model, "primary", turn_model))
     model_id = str(getattr(base_mod, "model_id", getattr(base_mod, "name", "")))
     return turn_model, model_id
-
-
-def _is_aborted(rt: Any, session_id: str) -> bool:
-    coord = getattr(rt, "coordinator", None)
-    mailboxes = getattr(coord, "_mailboxes", None) if coord is not None else None
-    if isinstance(mailboxes, Mapping):
-        mb = mailboxes.get(session_id)
-        abort_ev = getattr(mb, "abort_event", None)
-        if abort_ev is not None and abort_ev.is_set():
-            return True
-    return False
-
-
-def _drain_steered_owner_prompt(rt: Any, session_id: str) -> str:
-    coord = getattr(rt, "coordinator", None)
-    mailboxes = getattr(coord, "_mailboxes", None) if coord is not None else None
-    if not isinstance(mailboxes, Mapping):
-        return ""
-    mb = mailboxes.get(session_id)
-    drain_fn = getattr(mb, "drain_steering", None) if mb is not None else None
-    if not callable(drain_fn):
-        return ""
-    try:
-        items = drain_fn() or []
-        return "\n".join(str(getattr(it, "text", it) or "").strip() for it in items if str(getattr(it, "text", it) or "").strip()).strip()
-    except Exception:
-        logger.debug("drain_steering check skipped in group turn", exc_info=True)
-        return ""
 
 
 def _sync_group_owner_prompt(
@@ -433,6 +415,7 @@ def _run_adaptive_discussion_loop(
     reacted_agents: list[dict[str, str]] = []
     cur_prompt = effective_prompt
     cur_raw = raw_prompt
+    closing = False
 
     while queue and len(replies) < max_total_turns:
         if stopped():
@@ -440,6 +423,7 @@ def _run_adaptive_discussion_loop(
         if settings.owner_interruption and (steered := _drain_steered_owner_prompt(rt, session_id)):
             if parse_conversational_directive(steered, members).action == "stop":
                 break
+            closing = False
             review.checkpoints.clear()
             cur_prompt = cur_raw = steered
             refreshed = rt.store.list_messages(session_id, latest=True, limit=20) if hasattr(rt.store, "list_messages") else []
@@ -464,6 +448,9 @@ def _run_adaptive_discussion_loop(
         if fatal is not None:
             return fatal
         if turn_model is None:
+            if closing or assignment_for(cur_prompt, member, plan, settings).required:
+                return {"ok": False, "verdict": "incomplete", "group_messages_persisted": persisted_any,
+                        "group_replies": replies, "content": f"{member.display_name} was unavailable. Review incomplete."}
             continue
         last_mid = model_id or last_mid
 
@@ -471,8 +458,8 @@ def _run_adaptive_discussion_loop(
             r"\b(?:no tools|without (?:using )?(?:any )?tools|do not use (?:any )?tools)\b", cur_raw, re.IGNORECASE,
         )
         task = review.assignment(member.member_id, cur_prompt)
-        assignment = assignment_for(cur_prompt, member, plan, settings)
-        tools_allowed = tools_allowed and settings.agent_config(member.member_id).tool_permission != "disabled"
+        assignment = closing_assignment() if closing else assignment_for(cur_prompt, member, plan, settings)
+        tools_allowed = not closing and tools_allowed and settings.agent_config(member.member_id).tool_permission != "disabled"
         can_pass = not assignment.required and (member.member_id in plan.can_pass_ids) and not bool(triggered_by)
         member_hist = build_member_independent_history(
             rt, session_id, member=member, owner_label=owner_label,
@@ -512,6 +499,7 @@ def _run_adaptive_discussion_loop(
             break
         receipt, raw_reply = member_receipt(res or {}, raw_reply)
         raw_reply = review.link(member.member_id, receipt, raw_reply, res or {})
+        raw_reply = check_assignment(assignment, receipt, res or {}, raw_reply, workspace_path, closing=closing)
         complete = receipt["verdict"] == "complete"
         outcome = parse_participation_decision(raw_reply, allow_silence=not assignment.required and settings.allow_silence and (can_pass or len(replies) > 0))
         if complete and outcome.decision == "pass":
@@ -568,24 +556,19 @@ def _run_adaptive_discussion_loop(
         if stopped():
             break
         turns_per_member[member.member_id] = member_turn_idx + 1
-        replies.append({
-            **receipt,
-            "sender_id": member.member_id, "sender_name": member.display_name, "sender_role": member.role,
-            "model_id": model_id, "hop_count": hop + 1, "content": reply_text, "tool_calls": member_tools,
-        })
-        chunk = f"**{member.display_name}** *({member.role})*\n\n{reply_text}"
-        delta = chunk if not streamed_chunks else f"\n\n---\n\n{chunk}"
-        streamed_chunks.append(chunk)
-        if not stopped():
-            hub.publish(session_id, "group.speaker_completed", {
-                **receipt,
-                "sender_id": member.member_id, "sender_name": member.display_name, "sender_role": member.role,
-                "model_id": model_id, "hop_count": hop + 1, "content": reply_text,
-            }, generation=generation)
-            hub.publish(session_id, "text.delta", {"delta": delta}, generation=generation)
-
-        if over_budget:
+        publish_member_reply(
+            hub, session_id, generation, member, receipt, model_id, hop, reply_text, member_tools,
+            replies, streamed_chunks, stopped,
+        )
+        if over_budget or closing:
             break
+        if assignment.targets and assignment.share_actions:
+            if (not queue and len(replies) == len(plan.initial_speakers)
+                    and all(m["verdict"] == "complete" for m in replies)
+                    and (lead := closing_lead(plan, settings))):
+                closing = True
+                queue.append((lead, 1, ""))
+            continue
         if complete and plan.allow_followups and not stopped():
             enqueue_peer_followups(
                 queue, reply_text=reply_text, member=member, members=members,

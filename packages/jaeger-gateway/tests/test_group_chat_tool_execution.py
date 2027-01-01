@@ -388,7 +388,7 @@ def test_group_division_and_independent_checks(tmp_path, monkeypatch):
         format_member_action_summary,
     )
 
-    members = [SimpleNamespace(member_id=key, role=key, display_name=key) for key in ("first", "second")]
+    members = [SimpleNamespace(member_id=key, role=key, display_name=key, is_primary=key == "first") for key in ("first", "second")]
     plan = TurnRoutingPlan("natural", "direct_address", members)
     settings = GroupRoomSettings()
     prompt = "Divide the work and review criteria.txt and facts.txt."
@@ -503,3 +503,45 @@ def test_continuation_keeps_original_tool_restrictions(tmp_path, monkeypatch):
     _ask(rt, sid, "@Ares review notes.txt", "start", disabled_tools=["read_file"])
     result = _ask(rt, sid, "Continue", "next", 5)
     assert not calls and not result["ok"]
+
+
+@pytest.mark.parametrize("instruction", ["Divide the work", "Split up the checks", "Share the audit"])
+def test_divided_review_closes_once_without_tools(tmp_path, monkeypatch, instruction):
+    rt, sid, calls = _audit_room(tmp_path, monkeypatch, [
+        _read(), {"content": "Requires three. Provisional hold."},
+        _read("final.txt"), {"content": "Only two. Fault E71."},
+        {"content": "Reject. Two of three passed. Peer reported E71."},
+    ])
+    (rt.workspace / "final.txt").write_text("Only two. Fault E71.")
+    result = _ask(rt, sid, f"@Ares and @Alpha {instruction} on notes.txt and final.txt. Give a verdict.", "joint", 4)
+    assert result["ok"] and len(calls) == 2
+    assert len(result["group_replies"]) == 3
+    final = result["group_replies"][-1]
+    assert final["sender_id"] == "jaeger" and final["stage"] == "reconciliation"
+    assert not final["tool_calls"] and not rt.model.calls[-1]["kwargs"].get("tools")
+    assert "Fault E71" in str(rt.model.calls[-1]["messages"])
+    assert rt.store.list_messages(sid)[-1]["metadata"]["stage"] == "reconciliation"
+
+
+def test_divided_review_cannot_certify_missing_evidence(tmp_path, monkeypatch):
+    rt, sid, calls = _audit_room(tmp_path, monkeypatch, [
+        _read(), {"content": "Three required."}, {"content": "All good."}, {"content": "Approved."},
+    ])
+    result = _ask(rt, sid, "@Ares and @Alpha split the review of notes.txt and final.txt. Give a decision.", "joint", 4)
+    assert not result["ok"] and result["verdict"] == "incomplete"
+    assert len(calls) == 1 and len(result["group_replies"]) == 2
+    assert "final.txt" in result["group_replies"][-1]["content"]
+
+
+def test_no_extra_turn_when_followups_disabled(tmp_path, monkeypatch):
+    from jaeger_gateway.group_settings import GroupRoomSettings
+
+    rt, sid, calls = _audit_room(tmp_path, monkeypatch, [
+        _read(), {"content": "Needs three."}, _read("final.txt"), {"content": "No. Two passed."},
+    ])
+    (rt.workspace / "final.txt").write_text("Two passed.")
+    monkeypatch.setattr("jaeger_gateway.runtime_modules.group_turn_runner.load_group_room_settings",
+                        lambda *a, **kw: GroupRoomSettings(auto_followups=0))
+    result = _ask(rt, sid, "@Ares and @Alpha divide the audit of notes.txt and final.txt.", "joint", 4)
+    assert result["ok"] and len(result["group_replies"]) == 2 and len(calls) == 2
+    assert "Close the review" in str(rt.model.calls[-1]["messages"])

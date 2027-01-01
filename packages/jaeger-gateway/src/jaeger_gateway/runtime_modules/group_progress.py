@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
@@ -47,3 +48,56 @@ def group_verdict(replies: list[dict[str, Any]]) -> str:
         if status in verdicts:
             return status
     return "complete" if verdicts == {"complete"} else "incomplete"
+
+
+def publish_member_reply(
+    hub, session_id, generation, member, receipt, model_id, hop, reply_text, member_tools,
+    replies, streamed_chunks, stopped,
+):
+    """Publish an attributed speaker only after both history writes have succeeded."""
+    replies.append({
+        **receipt,
+        "sender_id": member.member_id, "sender_name": member.display_name, "sender_role": member.role,
+        "model_id": model_id, "hop_count": hop + 1, "content": reply_text, "tool_calls": member_tools,
+    })
+    chunk = f"**{member.display_name}** *({member.role})*\n\n{reply_text}"
+    delta = chunk if not streamed_chunks else f"\n\n---\n\n{chunk}"
+    streamed_chunks.append(chunk)
+    if not stopped():
+        hub.publish(session_id, "group.speaker_completed", {
+            **receipt,
+            "sender_id": member.member_id, "sender_name": member.display_name, "sender_role": member.role,
+            "model_id": model_id, "hop_count": hop + 1, "content": reply_text,
+        }, generation=generation)
+        hub.publish(session_id, "text.delta", {"delta": delta}, generation=generation)
+
+
+logger = logging.getLogger(__name__)
+
+
+def _is_aborted(rt: Any, session_id: str) -> bool:
+    coord = getattr(rt, "coordinator", None)
+    mailboxes = getattr(coord, "_mailboxes", None) if coord is not None else None
+    if isinstance(mailboxes, Mapping):
+        mb = mailboxes.get(session_id)
+        abort_ev = getattr(mb, "abort_event", None)
+        if abort_ev is not None and abort_ev.is_set():
+            return True
+    return False
+
+
+def _drain_steered_owner_prompt(rt: Any, session_id: str) -> str:
+    coord = getattr(rt, "coordinator", None)
+    mailboxes = getattr(coord, "_mailboxes", None) if coord is not None else None
+    if not isinstance(mailboxes, Mapping):
+        return ""
+    mb = mailboxes.get(session_id)
+    drain_fn = getattr(mb, "drain_steering", None) if mb is not None else None
+    if not callable(drain_fn):
+        return ""
+    try:
+        items = drain_fn() or []
+        return "\n".join(str(getattr(it, "text", it) or "").strip() for it in items if str(getattr(it, "text", it) or "").strip()).strip()
+    except Exception:
+        logger.debug("drain_steering check skipped in group turn", exc_info=True)
+        return ""

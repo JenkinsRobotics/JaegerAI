@@ -29,3 +29,9 @@ An authenticated owner can say “Continue” immediately after an unfinished re
 The recovery path is read-only and preserves disabled tools and offline scope. It never inherits approvals. Unknown outcomes and interrupted write-capable runs require reconciliation. A read-only interruption can recheck work not yet committed to the transcript. This is explicit continuation, with no background polling or automatic restart of a stopped agent.
 
 Regression checks cover reopening SQLite, incomplete results, changed permissions, uncertain outcomes, and recovering the remaining reviewer. The group, loop, parity and hygiene sweep passed 594 tests. The follow-up group, memory, controls and hygiene suite passed 323 tests after cleaning up type and lint findings in touched files.
+
+## Closing a divided file review
+
+For explicit divided file checks, the Gateway compares assigned workspace paths with successful read receipts. Missing reads or an unavailable required speaker prevent completion. Once every reviewer finishes, one text-only follow-up lets the selected lead reconcile the reported facts, credit peers and explain conflicting evidence. The room's discussion, sharing, turn and token limits still apply. With follow-ups disabled, the last reviewer is asked to summarize in their normal turn. Blind reviews remain separate.
+
+Three phrasings and a missing-read case failed before this correction. In an isolated live two-member test the lead replaced a provisional hold with GO after the second speaker checked the 9/9 result. Two file reads and no extra tool calls were recorded. This exercises a sample review, not release acceptance.
