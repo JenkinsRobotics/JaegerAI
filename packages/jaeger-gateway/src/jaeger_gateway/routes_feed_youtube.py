@@ -11,14 +11,13 @@ from typing import Any
 
 from aiohttp import web
 
+from .routes_helpers import owner_local_only
 from .routes_youtube_kb import register_youtube_kb_routes
 
 
-def _read_playlist_kb_status() -> dict[str, Any]:
+def _read_playlist_kb_status(state_dir: Path, kb_dir: Path, tok_path: Path) -> dict[str, Any]:
     """Read local YouTube Playlist KB card counts and staged removal queue."""
-    refs_db = Path.home() / ".jaeger" / "youtube_references.sqlite3"
-    kb_dir = Path.home() / "Jaeger Workspace" / "Knowledge" / "youtube"
-    tok_path = Path.home() / ".config" / "jaeger-youtube-research" / "youtube-write.json"
+    refs_db = state_dir / "youtube_references.sqlite3"
     ingested, removed = 0, 0
     recent: list[dict[str, Any]] = []
     if refs_db.is_file():
@@ -68,12 +67,21 @@ def register_feed_youtube_routes(
     app: web.Application,
     *,
     feed_store: Any = None,
+    state_dir: Path | None = None,
     youtube_store: Any = None,
     models_provider: Callable[[], dict[str, Any]] | None = None,
     workflows_engine: Any = None,
     dry_run_simulator: Any = None,
 ) -> None:
     """Register `/v1/feed*`, `/v1/youtube*`, and `/v1/workflows*` routes."""
+
+    state = state_dir or Path.home() / ".jaeger"
+    # Preserve the existing primary profile. Secondary instances never inherit its credentials or cards.
+    primary = state.resolve() == (Path.home() / ".jaeger").resolve()
+    kb_root = Path.home() / "Jaeger Workspace" if primary else state / "workspace"
+    kb_dir = kb_root / "Knowledge" / "youtube"
+    token_root = Path.home() / ".config" if primary else state / "secrets"
+    token_path = token_root / "jaeger-youtube-research" / "youtube-write.json"
 
     async def youtube_tools(_request: web.Request) -> web.Response:
         from jaeger_youtube import probe_youtube_toolchain
@@ -106,6 +114,11 @@ def register_feed_youtube_routes(
             return web.json_response({"ok": False, "error": "youtube store unavailable"}, status=501)
         eid = request.match_info["episode_id"]
         body = await request.json()
+        if "owner_approved" in body:
+            if type(body["owner_approved"]) is not bool:
+                return web.json_response({"ok": False, "error": "owner_approved must be a boolean."}, status=400)
+            if not owner_local_only(request):
+                return web.json_response({"ok": False, "error": "Local owner approval required."}, status=403)
         ok, reason, ep = youtube_store.advance_stage(
             eid,
             target_stage=str(body.get("stage") or ""),
@@ -258,13 +271,16 @@ def register_feed_youtube_routes(
 
     async def youtube_playlist_kb_status(_request: web.Request) -> web.Response:
         return web.json_response(
-            await asyncio.to_thread(_read_playlist_kb_status),
+            await asyncio.to_thread(_read_playlist_kb_status, state, kb_dir, token_path),
             headers={"Cache-Control": "no-store"},
         )
 
     app.router.add_get("/v1/youtube/tools", youtube_tools)
     app.router.add_get("/v1/youtube/playlist-kb/status", youtube_playlist_kb_status)
-    register_youtube_kb_routes(app)
+    register_youtube_kb_routes(
+        app, state_dir=state, knowledge_dir=kb_dir, token_path=token_path,
+        shared_brain_db=kb_root / "shared_brain.sqlite3",
+    )
     app.router.add_get("/v1/youtube/episodes", youtube_list_episodes)
     app.router.add_post("/v1/youtube/episodes", youtube_create_episode)
     app.router.add_post("/v1/youtube/episodes/{episode_id}/advance", youtube_advance_episode)

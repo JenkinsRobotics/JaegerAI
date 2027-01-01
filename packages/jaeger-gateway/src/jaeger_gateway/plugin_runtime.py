@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import importlib.util
+import threading
 import json
 import logging
 from pathlib import Path
@@ -20,6 +22,7 @@ from jaeger_skills import (
 )
 
 from .extension_slots import ExtensionSlotRegistry
+from .workflow_catalog import WORKFLOWS
 
 
 from .plugin_runtime_catalog import (
@@ -79,6 +82,17 @@ def check_plugin_allowed(
     return True, ""
 
 
+def _serialized(method):
+    """Serialize mutations across HTTP workers, including tool attachment and revocation."""
+    from functools import wraps
+
+    @wraps(method)
+    def invoke(self, *args, **kwargs):
+        with self._lifecycle_lock:
+            return method(self, *args, **kwargs)
+    return invoke
+
+
 class PluginRuntime:
     """Discover, install, persist, load, configure, and dispatch Gateway plugins."""
 
@@ -90,8 +104,14 @@ class PluginRuntime:
         slot_registry: ExtensionSlotRegistry | None = None,
         catalog_dir: Path | None = None,
         enforce_catalog_gate: bool = False,
+        governor: Any = None,
     ) -> None:
         self._store = store
+        self._tool_host = None
+        self.stop_avatar = None
+        self._lifecycle_lock = threading.RLock()
+        self._governor = governor
+        self._model_lock = threading.Lock()
         self._plugins_dir = Path(plugins_dir) if plugins_dir is not None else Path(store.db_path).parent / "plugins"
         self._slot_registry = (
             slot_registry
@@ -254,6 +274,37 @@ class PluginRuntime:
             items.append(entry)
         return items
 
+    @contextmanager
+    def _model_slot(self, model: str, estimated_gb: float):
+        """Serialize plugin inference against the instance's existing model lease."""
+        from jaeger_orchestration import PriorityTier
+
+        if self._governor is None:
+            raise RuntimeError("No Gateway resource governor attached.")
+        if not self._model_lock.acquire(blocking=False):
+            raise RuntimeError("Another extension is running local inference.")
+        try:
+            status = self._governor.snapshot()
+            if status["active_heavy_model"] or status["estop_active"]:
+                raise RuntimeError("Local inference is busy or stopped.")
+            acquired, reason = self._governor.acquire_heavy_model(
+                model, estimated_gb=estimated_gb, tier=PriorityTier.OWNER_WORK, owner_tag="market-plugin"
+            )
+            if not acquired:
+                raise RuntimeError(f"Local inference unavailable: {reason}")
+            try:
+                yield
+            finally:
+                self._governor.release_heavy_model(model)
+        finally:
+            self._model_lock.release()
+
+    def _context(self, plugin_id: str, config: dict[str, Any]) -> PluginContext:
+        return PluginContext(
+            plugin_id, config, slot_registry=self._slot_registry,
+            state_dir=Path(self._store.db_path).parent.resolve(), model_slot=self._model_slot,
+        )
+
     def _autoload_enabled(self) -> None:
         manifests, _ = self._discover_manifests()
         db_rows = self._db_rows()
@@ -270,13 +321,20 @@ class PluginRuntime:
                     teardown()
                 except Exception:
                     logger.debug("Plugin teardown error for %s", plugin_id, exc_info=True)
+            for service in loaded.context.services.values():
+                close = getattr(service, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        logger.warning("Plugin service close failed for %s", plugin_id, exc_info=True)
             sys.modules.pop(loaded.module_name, None)
         self._slot_registry.unregister_plugin(plugin_id)
 
     def _load_plugin(self, manifest: PluginManifest, config: dict[str, Any]) -> bool:
         self._unload_plugin(manifest.id)
         if not manifest.entry:
-            ctx = PluginContext(manifest.id, config, slot_registry=self._slot_registry)
+            ctx = self._context(manifest.id, config)
             self._loaded[manifest.id] = _LoadedPlugin(manifest.id, "", None, ctx)
             self._health[manifest.id] = (True, "")
             return True
@@ -312,10 +370,17 @@ class PluginRuntime:
             module = importlib.util.module_from_spec(spec)
             sys.modules[mod_name] = module
             spec.loader.exec_module(module)
-            ctx = PluginContext(manifest.id, config, slot_registry=self._slot_registry)
+            ctx = self._context(manifest.id, config)
             register = getattr(module, "register", None)
             if callable(register):
                 register(ctx)
+            pack = ctx.services.get("workflow")
+            if pack is not None and self._tool_host is not None:
+                try:
+                    pack.attach(self._tool_host)
+                except Exception:
+                    pack.close()
+                    raise
             self._loaded[manifest.id] = _LoadedPlugin(manifest.id, mod_name, module, ctx)
             self._health[manifest.id] = (True, "")
             return True
@@ -354,6 +419,7 @@ class PluginRuntime:
             "installed": True,
             "enabled": enabled,
             "loaded": loaded is not None,
+            "owner_page": WORKFLOWS[manifest.id].owner_page if loaded and manifest.id in WORKFLOWS else "",
             "healthy": healthy,
             "error": error,
             "hooks": active_hooks,
@@ -397,6 +463,32 @@ class PluginRuntime:
                 }
             )
         return items
+
+    @_serialized
+    def close_workflows(self) -> None:
+        """Revoke runtime capabilities while preserving the owner's installation and settings."""
+        for pid in WORKFLOWS:
+            if pid in self._loaded:
+                self._unload_plugin(pid)
+        self.stop_avatar = None
+        self._tool_host = None
+
+    @_serialized
+    def attach_tools(self, host: Any) -> None:
+        """Attach only active packs after Gateway registries and policy are ready."""
+        self._tool_host = host
+        for key, plugin in list(self._loaded.items()):
+            pack = plugin.context.services.get("workflow")
+            if pack is not None:
+                try:
+                    pack.attach(host)
+                except Exception as exc:
+                    self._unload_plugin(key)
+                    self._health[key] = (False, str(exc))
+
+    def service(self, plugin_id: str, name: str) -> Any | None:
+        loaded = self._loaded.get(plugin_id)
+        return loaded.context.services.get(name) if loaded else None
 
     def get_plugin(self, plugin_id: str) -> dict[str, Any]:
         manifests, _ = self._discover_manifests()
@@ -447,6 +539,7 @@ class PluginRuntime:
             )
         return entries
 
+    @_serialized
     def install(self, plugin_id: str) -> dict[str, Any]:
         if plugin_id not in _CATALOG_BY_ID:
             raise KeyError(plugin_id)
@@ -455,6 +548,10 @@ class PluginRuntime:
             raise FileExistsError(f"Plugin {plugin_id!r} is already installed.")
         catalog_item = _CATALOG_BY_ID[plugin_id]
         m = catalog_item.manifest
+        source = catalog_item.entry_source
+        if catalog_item.bundled_module:
+            module_path = Path(__file__).parent / "market_plugins" / f"{catalog_item.bundled_module}.py"
+            source = module_path.read_text(encoding="utf-8")
         self._plugins_dir.mkdir(parents=True, exist_ok=True)
         plugin_dir.mkdir(parents=False, exist_ok=False)
         manifest_payload = {
@@ -472,7 +569,7 @@ class PluginRuntime:
         }
         (plugin_dir / "plugin.json").write_text(json.dumps(manifest_payload, indent=2) + "\n", encoding="utf-8")
         if m.entry:
-            (plugin_dir / m.entry).write_text(catalog_item.entry_source, encoding="utf-8")
+            (plugin_dir / m.entry).write_text(source, encoding="utf-8")
         now = _utc_now()
         with self._store._connect() as conn:
             conn.execute(
@@ -485,6 +582,7 @@ class PluginRuntime:
             )
         return self.get_plugin(m.id)
 
+    @_serialized
     def uninstall(self, plugin_id: str) -> dict[str, Any]:
         plugin_dir = self._safe_plugin_dir(plugin_id)
         manifests, _ = self._discover_manifests()
@@ -498,6 +596,7 @@ class PluginRuntime:
             shutil.rmtree(plugin_dir)
         return {"id": plugin_id, "uninstalled": True}
 
+    @_serialized
     def set_enabled(self, plugin_id: str, enabled: bool) -> dict[str, Any]:
         manifests, _ = self._discover_manifests()
         if plugin_id not in manifests:
@@ -518,12 +617,19 @@ class PluginRuntime:
                 (plugin_id, 1 if enabled else 0, json.dumps(stored_cfg), source, now, now),
             )
         if enabled:
-            self._load_plugin(manifest, self._effective_config(manifest, stored_cfg))
+            loaded = self._load_plugin(manifest, self._effective_config(manifest, stored_cfg))
+            catalog_entry = _CATALOG_BY_ID.get(plugin_id)
+            if not loaded and catalog_entry and catalog_entry.bundled_module:
+                # The Settings button must not report a broken bundled add-on as enabled.
+                with self._store._connect() as conn:
+                    conn.execute("UPDATE gateway_plugins SET enabled = 0 WHERE id = ?", (plugin_id,))
+                raise ValueError(self._health[plugin_id][1] or "Plugin failed to load.")
         else:
             self._unload_plugin(plugin_id)
             self._health.pop(plugin_id, None)
         return self.get_plugin(plugin_id)
 
+    @_serialized
     def reload(self, plugin_id: str) -> dict[str, Any]:
         manifests, _ = self._discover_manifests()
         if plugin_id not in manifests:
@@ -534,6 +640,7 @@ class PluginRuntime:
         self._load_plugin(manifests[plugin_id], self._effective_config(manifests[plugin_id], db_row["config"]))
         return self.get_plugin(plugin_id)
 
+    @_serialized
     def update_settings(self, plugin_id: str, values: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(values, dict) or not values:
             raise ValueError("values must be a non-empty object")

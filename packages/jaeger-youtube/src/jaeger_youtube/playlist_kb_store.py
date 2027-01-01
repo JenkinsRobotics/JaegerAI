@@ -30,8 +30,9 @@ def connect_youtube_write_oauth(
     client_path: Path,
     token_path: Path,
     timeout_seconds: int = 240,
+    scope: str = YOUTUBE_WRITE_SCOPE,
 ) -> dict[str, Any]:
-    """Run one-time local PKCE OAuth consent in the owner's browser to authorize verified playlist removal."""
+    """Run one-time local PKCE OAuth consent in the owner's browser to authorize the requested YouTube scopes."""
     if not client_path.is_file():
         raise FileNotFoundError(f"YouTube OAuth Desktop client JSON not found: {client_path}")
     raw = json.loads(client_path.read_text(encoding="utf-8"))
@@ -65,7 +66,7 @@ def connect_youtube_write_oauth(
             self.wfile.write(b"<h1>JaegerAI YouTube OAuth complete.</h1><p>You may close this tab.</p>")
 
         def log_message(self, format: str, *args: Any) -> None:
-            logger.debug("YouTube OAuth callback: " + format, *args)
+            logger.debug("YouTube OAuth callback received")
 
     server = http.server.HTTPServer(("127.0.0.1", 0), _CallbackHandler)
     port = server.server_address[1]
@@ -74,7 +75,7 @@ def connect_youtube_write_oauth(
         "client_id": client_id,
         "redirect_uri": redirect_uri,
         "response_type": "code",
-        "scope": YOUTUBE_WRITE_SCOPE,
+        "scope": scope,
         "access_type": "offline",
         "prompt": "consent",
         "code_challenge": challenge,
@@ -115,9 +116,10 @@ def connect_youtube_write_oauth(
     tok["expires_at"] = time.time() + int(tok.get("expires_in") or 3600)
     tok["saved_at"] = time.time()
     token_path.parent.mkdir(parents=True, exist_ok=True)
-    token_path.write_text(json.dumps(tok, indent=2), encoding="utf-8")
-    os.chmod(token_path, 0o600)
-    return {"ok": True, "token_path": str(token_path), "scope": tok.get("scope", YOUTUBE_WRITE_SCOPE)}
+    with os.fdopen(os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        json.dump(tok, stream, indent=2)
+    return {"ok": True, "token_path": str(token_path), "scope": tok.get("scope", scope)}
 
 
 def verify_card_complete(card_path: Path) -> bool:
@@ -262,7 +264,9 @@ def index_card_sqlite(
             logger.debug("Optional shared_brain index mirror skipped for %s: %s", meta.video_id, exc)
 
 
-def load_youtube_write_token(token_path: Path, client_path: Path) -> str | None:
+def load_youtube_write_token(
+    token_path: Path, client_path: Path, *, required_scopes: tuple[str, ...] = (),
+) -> str | None:
     """Return a valid YouTube OAuth access token with write scope, refreshing if needed; None if unavailable."""
     if not token_path.is_file():
         return None
@@ -272,7 +276,11 @@ def load_youtube_write_token(token_path: Path, client_path: Path) -> str | None:
         logger.debug("Could not read YouTube write token %s: %s", token_path, exc)
         return None
     scope = str(tok.get("scope") or "")
-    if YOUTUBE_WRITE_SCOPE not in scope and "youtube.force-ssl" not in scope:
+    granted = set(scope.split())
+    if required_scopes:
+        if not granted.issuperset(required_scopes):
+            return None
+    elif not granted.intersection({YOUTUBE_WRITE_SCOPE, "https://www.googleapis.com/auth/youtube.force-ssl"}):
         return None
     access = str(tok.get("access_token") or "").strip()
     expires_at = float(tok.get("expires_at") or 0.0)

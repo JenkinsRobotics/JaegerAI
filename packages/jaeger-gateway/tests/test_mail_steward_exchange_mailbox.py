@@ -94,6 +94,8 @@ def test_mail_pilot_and_vip_tools_registered_no_write(tmp_path: Path) -> None:
     from jaeger_gateway import ModularGatewayRuntime
     from jaeger_gateway.permissions import is_external_effect_tool
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     try:
         vip = rt.tools.execute("mail_vip_diagnostics", {}, actor="owner:local")
         payload = vip if isinstance(vip, dict) else json.loads(vip.output)

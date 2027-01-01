@@ -515,6 +515,9 @@ def poll_apple_mail_once(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Run one strictly read-only Apple Mail poll, emit triage proposals, and notify email routines."""
+    plugins = getattr(rt, "plugin_runtime", None)
+    if plugins is not None and plugins.service("mail-manager", "workflow") is None:
+        return {"ok": False, "skipped": True, "reason": "plugin_disabled"}
     from jaeger_macos.mail_reader import AppleMailPoller
     from .grokbot_team_service import dispatch_channel_event_to_routines
 
@@ -586,6 +589,9 @@ def run_mail_steward_tick(rt: Any, *, now: float | None = None) -> dict[str, Any
     """Run one bounded Mail Steward add-on cycle inside the single gateway scheduler if enabled and due."""
     governor = getattr(rt, "governor", None)
     if governor is not None and governor.snapshot().get("estop_active"):
+        return None
+    plugins = getattr(rt, "plugin_runtime", None)
+    if plugins is not None and plugins.service("mail-manager", "workflow") is None:
         return None
     service = getattr(rt, "mail_steward", None)
     if service is None:

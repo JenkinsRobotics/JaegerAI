@@ -74,6 +74,9 @@ def _collect_calendar(days: int, *, runtime: Any, calendar_provider: Callable[[i
 
 
 def _collect_mail_steward(*, runtime: Any, mail_steward: Any) -> dict[str, Any]:
+    plugins = getattr(runtime, "plugin_runtime", None)
+    if plugins is not None and plugins.service("mail-manager", "workflow") is None:
+        return _section_unavailable("Plugin disabled.")
     svc = mail_steward if mail_steward is not None else getattr(runtime, "mail_steward", None)
     if svc is None:
         return _section_unavailable("Mail Steward service is not configured.")
@@ -194,6 +197,9 @@ def _collect_tasks(*, runtime: Any, task_board: Any) -> dict[str, Any]:
 
 
 def _collect_finance_alerts(ref_date: date, days: int, *, runtime: Any, finance_store: Any) -> dict[str, Any]:
+    plugins = getattr(runtime, "plugin_runtime", None)
+    if plugins is not None and plugins.service("personal-finance", "workflow") is None:
+        return _section_unavailable("Plugin disabled.")
     try:
         import jaeger_finance as finance_mod
     except ImportError:

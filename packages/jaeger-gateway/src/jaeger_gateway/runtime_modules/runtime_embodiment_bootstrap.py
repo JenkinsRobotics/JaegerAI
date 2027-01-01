@@ -18,7 +18,7 @@ from .channel_bridge_service import register_configured_channels
 from .droid_embodiment_bridge import on_droid_reflex_event
 from .embodiment_drivers_bridge import build_embodiment_driver_registry
 from .people_watch_service import on_media_playback_segment
-from .runtime_config_helpers import _env_truthy, legacy_addon_available
+from .runtime_config_helpers import _env_truthy
 from .vision_camera_service import (
     describe_shared_live_vision,
     publish_vision_event,
@@ -45,12 +45,8 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
     from jaeger_hardware import JP01Embodiment, PowerManager, StationFilePowerDriver
     from jaeger_vision import LiveVisionReasoner, RollingFrameBuffer, SharedCameraHub
     from jaeger_vision.live import CameraStream
-    from jaeger_youtube import (
-        FeedStore,
-        MediaArchiveStore,
-        YouTubeReferenceLibrary,
-        YouTubeStudioStore,
-    )
+
+    from ..director_bridge import LazyFeed
 
     pack_dirs: list[Path] = [
         rt.state_dir / "avatars" / "packs",
@@ -82,11 +78,8 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
     rt.avatar_link = AvatarLink(state_dir=rt.state_dir)
     rt.avatar_performer = VirtualPerformer()
     rt.avatar_gate = SafeAvatarGate(rt.avatar_link, rt.avatar_performer)
-    rt.youtube = YouTubeStudioStore(rt.state_dir)
-    rt.youtube_refs = YouTubeReferenceLibrary(rt.state_dir)
-    rt.feed = FeedStore(rt.state_dir)
+    rt.feed = LazyFeed(rt.state_dir)
     rt._video_model_lock = threading.Lock()
-    rt.media_archive = MediaArchiveStore(rt.state_dir)
     rt.channels = ChannelHub(rt.state_dir)
     rt.channels.recover_interrupted_deliveries()
     rt.channel_config = ChannelConfigStore(rt.state_dir)
@@ -97,14 +90,6 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
         register_configured_channels(rt)
     rt.minecraft = None
     rt.minecraft_skills = None
-    if legacy_addon_available(rt, "jaeger_embodiment_minecraft"):
-        from jaeger_embodiment_minecraft import (
-            MinecraftEmbodiment,
-            MinecraftSkillLibrary,
-        )
-
-        rt.minecraft = MinecraftEmbodiment(rt.state_dir)
-        rt.minecraft_skills = MinecraftSkillLibrary(rt.state_dir)
     rt._skills_discovery_cache = None
     rt.jp01 = JP01Embodiment(dry_run=True, estop_latch=rt.estop_latch)
     rt.voice_presence = RealtimeVoiceSession()

@@ -355,6 +355,10 @@ def test_runtime_registers_embodiment_and_studio_tools(tmp_path: Path) -> None:
 
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
     try:
+        assert rt.tools.get_spec("youtube_studio") is None
+        for plugin_id in ("youtube-director", "avatar-production", "minecraft"):
+            rt.plugin_runtime.install(plugin_id)
+            assert rt.plugin_runtime.set_enabled(plugin_id, True)["loaded"]
         # Must appear under DEFAULT list_tools() limit (no silent truncation!)
         names = {t["name"] for t in rt.tools.list_tools()}
         for expected in (

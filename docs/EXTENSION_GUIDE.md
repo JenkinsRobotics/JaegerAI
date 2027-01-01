@@ -123,3 +123,7 @@ Guided by [skills/workspace-extension-builder/SKILL.md](../skills/workspace-exte
 - Do not write Gateway SQLite directly from a client.
 - Do not bypass owner approval when activating a newly created workspace extension.
 - Do not store secrets or API keys in `settings_schema` (blocked automatically by `SENSITIVE_KEY_RE`).
+
+## Creator examples
+
+[YouTube Director and Generative Studio](CREATOR_MARKET.md) are optional Market plugins. They demonstrate resumable video study, editing with original footage and local image generation under a shared model lease.

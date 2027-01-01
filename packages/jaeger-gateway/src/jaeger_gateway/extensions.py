@@ -61,6 +61,7 @@ class ExtensionRegistry:
     def __init__(self, store: GatewayStore, *, probes: Mapping[str, Callable[[], object]]) -> None:
         self._store = store
         self._probes = dict(probes)
+        self._plugins = None
         self._jobs: dict[str, tuple[str, Future[Any]]] = {}
         self._health: dict[str, tuple[bool, str]] = {}
         self._disable_revisions: dict[str, int] = {}
@@ -68,7 +69,17 @@ class ExtensionRegistry:
         with store._connect() as conn:
             conn.execute("CREATE TABLE IF NOT EXISTS gateway_extensions (id TEXT PRIMARY KEY, enabled INTEGER NOT NULL)")
 
+    def bind_plugins(self, plugins):
+        self._plugins = plugins
+
+    def _managed(self, key):
+        from .workflow_catalog import LEGACY_ALIASES
+        return LEGACY_ALIASES.get(key) if self._plugins is not None else None
+
     def is_enabled(self, extension_id: str) -> bool:
+        if self._plugins is not None and (pid := self._managed(extension_id)):
+            service = "studio" if pid == "youtube-director" else "workflow"
+            return self._plugins.service(pid, service) is not None
         if extension_id not in self._probes:
             return False
         with self._store._connect() as conn:
@@ -94,7 +105,7 @@ class ExtensionRegistry:
             enabled = {row[0] for row in conn.execute("SELECT id FROM gateway_extensions WHERE enabled = 1")}
         return [
             self._describe(spec, spec.id in enabled and spec.id in self._probes).model_dump(mode="json")
-            for spec in CATALOG
+            for spec in CATALOG if not self._managed(spec.id)
         ]
 
     def _write_enabled(self, spec: ExtensionSpec, enabled: bool) -> dict:
@@ -108,6 +119,8 @@ class ExtensionRegistry:
 
     async def set_enabled(self, extension_id: str, enabled: bool) -> dict:
         spec = _SPECS[extension_id]
+        if self._managed(extension_id):
+            raise ValueError("Use Settings → Plugins to manage this extension.")
         if extension_id not in self._probes:
             raise ValueError("This extension does not have an installed Gateway adapter.")
         revision = self._disable_revisions.get(extension_id, 0)
@@ -122,6 +135,13 @@ class ExtensionRegistry:
 
     async def health(self, extension_id: str) -> dict:
         spec = _SPECS[extension_id]
+        if self._plugins is not None and (pid := self._managed(extension_id)):
+            enabled = self.is_enabled(extension_id)
+            state = self._describe(spec, enabled).model_dump(mode="json")
+            installed = await asyncio.to_thread(self._plugins.list_installed)
+            state.update(installed=any(item["id"] == pid for item in installed), healthy=enabled,
+                         detail="Managed in Settings → Plugins")
+            return state
         if await asyncio.to_thread(self.is_enabled, extension_id):
             try:
                 await self._probe(extension_id)

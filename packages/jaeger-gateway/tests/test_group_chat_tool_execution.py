@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from jaeger_authority import PolicyEngine, UnconfinedSandbox
 from jaeger_cognition import IdentityProfile
 from jaeger_contracts import ToolResult
@@ -259,3 +258,51 @@ def test_group_chat_paired_remote_owner_gets_tools_while_relayed_stays_blocked(t
     assert res["ok"] is True
     assert [name for name, _ in calls] == ["read_file"]
     assert "hello-ios" in res["content"]
+
+
+@pytest.mark.parametrize("plugin,tool,arguments,prompt", [
+    ("generative-studio", "image_history", {}, "show my thumbnail history"),
+    ("youtube-director", "episode", {"action":"create","title":"Robot demo"}, "create a YouTube episode called Robot demo"),
+])
+def test_owner_directed_group_specialist_recalls_market_drafts(tmp_path, monkeypatch, plugin, tool, arguments, prompt):
+    """Run the real scope, registry and enabled Market plugin with a replayed model turn."""
+    import json
+
+    from jaeger_gateway.plugin_runtime import PluginRuntime
+    from jaeger_gateway.tools import make_tool_registrar
+    from jaeger_gateway.tools.tools_workspace_extensions import (
+        register_workspace_extension_tools,
+    )
+
+    tools, _ = _make_tool_registry(tmp_path)
+    model = ReplayModel([
+        {"content": "", "tool_calls": [{"id": "m1", "name": "extension_list", "arguments": {}}]},
+        {"content": "", "tool_calls": [{"id": "m2", "name": "extension_call", "arguments": {
+            "plugin_id": plugin, "tool_name": tool, "arguments": arguments,
+        }}]},
+        {"content": "Checked the drafts."},
+    ])
+    rt, store, groups, _ = _make_runtime(tmp_path, model, tools)
+    rt.portable_core = False
+    rt.plugin_runtime = PluginRuntime(store, governor=rt.governor)
+    rt.plugin_runtime.install(plugin)
+    assert rt.plugin_runtime.set_enabled(plugin, True)["loaded"]
+    register_workspace_extension_tools(rt, make_tool_registrar(rt))
+    monkeypatch.setattr("jaeger_gateway.runtime_modules.group_turn_runner.resolve_turn_model", lambda _rt, _p: (model, "default"))
+    monkeypatch.setattr("jaeger_gateway.runtime_modules.group_turn_runner.guard_with_preflight", lambda _rt, m, **_kw: m)
+    sess = _create_room(store, groups)
+    hub = SessionEventHub()
+    gen = hub.open_generation(sess["session_id"])
+    token = ACTIVE_RUN_CONTEXT.set({"owner_authenticated": True, "owner_local": True, "request_id": "req_gallery"})
+    try:
+        result = execute_group_turn(rt, sess["session_id"], f"@alpha {prompt}", gen, hub, metadata=sess["metadata"])
+    finally:
+        ACTIVE_RUN_CONTEXT.reset(token)
+    calls = result["tool_calls"]
+    assert [c["tool"] for c in calls if c["ok"]] == ["extension_list", "extension_call"], calls
+    assert tool in json.dumps(calls)
+    if plugin == "youtube-director":
+        studio = rt.plugin_runtime.service(plugin, "studio")
+        assert studio is not None
+        episodes = studio.episodes.list_episodes()
+        assert [e.title for e in episodes] == ["Robot demo"]

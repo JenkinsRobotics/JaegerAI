@@ -25,6 +25,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -448,13 +449,17 @@ def retrieve_video_to_intake(state_dir: Path, video_id: str, *, max_height: int 
     raise RuntimeError(f"YouTube intake retrieval produced no playable media file for {vid}.")
 
 
-def measure_scene_pacing(source: Path, *, sample_seconds: float = 120.0, threshold: float = 0.30) -> dict[str, Any]:
+def measure_scene_pacing(
+    source: Path, *, sample_seconds: float = 120.0, threshold: float = 0.30,
+    start_seconds: float = 0.0, measure_silence: bool = False,
+) -> dict[str, Any]:
     """Measure true temporal editing cadence (scene cuts, cuts/min, avg shot length) via ffmpeg."""
     if not source.is_file():
         return {"ok": False, "error": "video file not found"}
     dur_raw = _run_cmd(
         [
             "ffprobe",
+            "-protocol_whitelist", "file",
             "-v",
             "error",
             "-show_entries",
@@ -466,16 +471,21 @@ def measure_scene_pacing(source: Path, *, sample_seconds: float = 120.0, thresho
         stage="Video duration probe",
         timeout=12,
     ).strip()
-    total_dur = max(0.1, float(dur_raw))
-    window = min(total_dur, max(5.0, float(sample_seconds)))
+    total_dur = float(dur_raw)
+    if not 0 <= start_seconds < total_dur < float("inf") or not 0 < sample_seconds < float("inf"):
+        raise ValueError("Invalid scene analysis window.")
+    window = min(total_dur - start_seconds, float(sample_seconds))
     cmd = [
         _resolve_bin("ffmpeg"),
         "-nostdin",
         "-hide_banner",
+        "-protocol_whitelist", "file",
+        "-ss", str(start_seconds),
+        "-t", str(window),
         "-i",
         str(source),
-        "-t",
-        str(round(window, 2)),
+        *(["-map", "0:v:0", "-map", "0:a:0", "-af", "silencedetect=n=-40dB:d=0.15"]
+          if measure_silence else ["-an"]),
         "-vf",
         f"select='gt(scene,{threshold})',showinfo",
         "-f",
@@ -485,9 +495,20 @@ def measure_scene_pacing(source: Path, *, sample_seconds: float = 120.0, thresho
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
-        return {"ok": False, "duration_s": round(total_dur, 2), "error": str(exc)}
-    cuts = [round(float(m.group(1)), 2) for m in re.finditer(r"pts_time:([0-9]+(?:\.[0-9]+)?)", proc.stderr or "")]
-    cuts_per_min = round((len(cuts) / max(1.0, window)) * 60.0, 2)
+        return {"ok": False, "duration_s": round(total_dur, 3), "error": str(exc)}
+    if proc.returncode:
+        return {"ok": False, "error": "FFmpeg could not measure scene cuts."}
+    log = proc.stderr or ""
+    cuts = [
+        round(float(m[1]), 2) for m in re.finditer(r"pts_time:([0-9]+(?:\.[0-9]+)?)", log)
+        if float(m[1]) < window
+    ]
+    quiet = []
+    if measure_silence:
+        for a, b in re.findall(r"silence_start: ([0-9.]+).*?silence_end: ([0-9.]+)", log, re.DOTALL):
+            if float(a) < window:
+                quiet.append([round(float(a), 3), round(min(float(b), window), 3)])
+    cuts_per_min = round((len(cuts) / window) * 60.0, 2)
     avg_shot_s = round(window / max(1, len(cuts) + 1), 2)
     pacing_label = (
         "hyper_fast_shortform" if cuts_per_min >= 20
@@ -497,17 +518,18 @@ def measure_scene_pacing(source: Path, *, sample_seconds: float = 120.0, thresho
     )
     return {
         "ok": True,
-        "duration_s": round(total_dur, 2),
-        "analyzed_window_s": round(window, 2),
+        "duration_s": round(total_dur, 3),
+        "analyzed_window_s": round(window, 3),
         "scene_cut_count": len(cuts),
         "cuts_per_minute": cuts_per_min,
         "avg_shot_seconds": avg_shot_s,
         "pacing_style": pacing_label,
         "sample_cut_timestamps_s": cuts[:25],
+        **({"quiet_intervals_s": quiet[:40]} if measure_silence else {}),
     }
 
 
-def synthesize_style_brief(references: list[Mapping[str, Any]], *, topic: str = "") -> dict[str, Any]:
+def synthesize_style_brief(references: Sequence[Mapping[str, Any]], *, topic: str = "") -> dict[str, Any]:
     """Distill a structured production Style DNA brief from ingested reference videos/playlists."""
     if not references:
         return {

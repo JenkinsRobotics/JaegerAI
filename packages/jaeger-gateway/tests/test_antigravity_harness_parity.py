@@ -104,9 +104,19 @@ def test_roomlink_youtube_tools_return_tool_result(tmp_path: Path) -> None:
     from jaeger_gateway.compat.hermes.phone_roomlink_runtime import register_roomlink_extra_tools
 
     reg = ToolRegistry(workspace=tmp_path)
+    from jaeger_gateway import ModularGatewayRuntime
+
     register_roomlink_extra_tools(reg, state_dir=tmp_path)
-    if reg.get_spec("youtube_latest_playlist_video") is None:
-        return
-    res = reg.execute("youtube_latest_playlist_video", {})
-    assert isinstance(res, ToolResult)
-    assert res.ok is False and "required" in (res.error or "")
+    assert reg.get_spec("youtube_latest_playlist_video") is None
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    try:
+        rt.plugin_runtime.install("youtube-director")
+        assert rt.plugin_runtime.set_enabled("youtube-director", True)["loaded"]
+        register_roomlink_extra_tools(reg, state_dir=rt.state_dir, runtime=rt)
+        res = reg.execute("youtube_latest_playlist_video", {})
+        assert isinstance(res, ToolResult)
+        assert res.ok is False and "required" in (res.error or "")
+        rt.plugin_runtime.set_enabled("youtube-director", False)
+        assert reg.get_spec("youtube_latest_playlist_video") is None
+    finally:
+        rt.close()

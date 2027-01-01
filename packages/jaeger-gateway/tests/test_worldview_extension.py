@@ -27,7 +27,12 @@ async def test_worldview_routes_owner_guard_no_store_and_session_isolation(tmp_p
     hub = SessionEventHub()
     coord = RunCoordinator(store=store, hub=hub, executor=lambda *_a, **_kw: {"content": "ok"})
     svc = WorldviewService(enabled=True)
+    from jaeger_gateway.plugin_runtime import PluginRuntime
+    plugins = PluginRuntime(store)
+    plugins.install("worldview")
+    assert plugins.set_enabled("worldview", True)["loaded"]
     app = create_gateway_app(
+        plugin_runtime=plugins,
         store=store,
         coordinator=coord,
         hub=hub,

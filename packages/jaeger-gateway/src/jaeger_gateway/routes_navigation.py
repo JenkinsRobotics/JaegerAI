@@ -4,7 +4,7 @@ import json
 
 from aiohttp import web
 
-from .routes_helpers import SCOPES_KEY, is_owner_actor
+from .routes_helpers import SCOPES_KEY, is_owner_actor, owner_local_only
 from .routes_settings import _unique
 
 
@@ -25,7 +25,7 @@ async def owner_body(request):
     return data
 
 
-def register_navigation_routes(app, store, *, inbox=None, readers=None):
+def register_navigation_routes(app, store, *, inbox=None, readers=None, plugin_runtime=None):
     from .navigation_inbox import read_inbox
 
     async def handle(request):
@@ -37,6 +37,19 @@ def register_navigation_routes(app, store, *, inbox=None, readers=None):
                     status['inbox_unread'] = await asyncio.to_thread(inbox.unread_count)
                 return web.json_response(status)
             if request.path.endswith('/action'):
+                if body.get("id") == "market" and body.get("action") == "install" and plugin_runtime is not None:
+                    if not owner_local_only(request):
+                        raise web.HTTPForbidden()
+                    data = body.get("input")
+                    if (set(body) != {"id", "action", "input"} or not isinstance(data, dict)
+                            or set(data) != {"kind", "id"} or data["kind"] != "plugins"
+                            or not isinstance(data["id"], str)):
+                        raise ValueError
+                    try:
+                        plugin = await asyncio.to_thread(plugin_runtime.install, data["id"])
+                    except FileExistsError as exc:
+                        raise web.HTTPConflict() from exc
+                    return web.json_response({"ok": True, "id": plugin["id"], "installed": plugin["installed"]})
                 if inbox is None or body.get('id') != 'inbox' or body.get('action') != 'read':
                     raise NotImplementedError
                 data = body.get('input')

@@ -345,7 +345,10 @@ def build_office_state(self) -> dict[str, Any]:
         "ops": ("research", "seat-res-2", "#34d399", 4),
         "publisher": ("research", "seat-res-3", "#fbbf24", 7),
     }
-    episodes = [e.to_dict() for e in self.youtube.list_episodes()]
+    from .director_bridge import director
+
+    studio = director(self)
+    episodes = [e.to_dict() for e in studio.episodes.list_episodes()] if studio else []
     business = self.business
     projects = [p.to_dict() for p in business.list_projects()] if business is not None else []
     active_workflows = [

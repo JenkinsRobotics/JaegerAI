@@ -284,6 +284,29 @@ class YouTubeStudioStore:
             ).fetchall()
         return [self._row_to_rec(r) for r in rows]
 
+    def edit_draft(self, episode_id: str, **changes: str) -> EpisodeRecord:
+        """Save a revision without carrying an approval across content changes."""
+        if not changes or changes.keys() - {"title", "topic", "hook", "script_md"}:
+            raise ValueError("Supply a title, topic, hook or script_md to edit.")
+        if "title" in changes and not changes["title"].strip():
+            raise ValueError("Title must not be empty.")
+        with self._lock, self._connect() as conn:
+            changed = conn.execute(
+                "UPDATE episodes SET title=COALESCE(?,title),topic=COALESCE(?,topic),"
+                "hook=COALESCE(?,hook),script_md=COALESCE(?,script_md),stage='script',"
+                "assigned_role='scriptwriter',owner_approved=0,approval_note='',updated_at=? WHERE episode_id=?",
+                (changes.get("title"), changes.get("topic"), changes.get("hook"),
+                 changes.get("script_md"), time.time(), episode_id),
+            )
+            if not changed.rowcount:
+                raise ValueError("Episode not found.")
+            row = conn.execute(
+                "SELECT episode_id,title,topic,stage,target_duration_s,assigned_role,hook,"
+                "script_md,timeline_json,owner_approved,approval_note,updated_at FROM episodes WHERE episode_id=?",
+                (episode_id,),
+            ).fetchone()
+            return self._row_to_rec(row)
+
     def advance_stage(
         self,
         episode_id: str,

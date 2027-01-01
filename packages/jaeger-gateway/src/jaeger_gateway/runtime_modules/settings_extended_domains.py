@@ -46,7 +46,6 @@ _DEFAULT_IDENTITY = IdentityProfile()
 
 _MODULE_SETTING_MAP: dict[str, str] = {
     "tools.module_watch_with_me": "watch_with_me",
-    "tools.module_minecraft": "minecraft",
     "integrations.menubar_app_enabled": "menubar_app",
     "integrations.webui_surface_enabled": "webui_surface",
     "audio_output.voice_duplex_module": "voice_duplex",
@@ -156,11 +155,6 @@ EXTENDED_SCHEMA: dict[str, dict[str, Any]] = {
         "category": "tools", "scope": "global", "type": "boolean", "default": False,
         "restart_required": False, "sensitive": False,
         "description": "Enable Watch With Me playback audio tap module.",
-    },
-    "tools.module_minecraft": {
-        "category": "tools", "scope": "global", "type": "boolean", "default": False,
-        "restart_required": False, "sensitive": False,
-        "description": "Enable optional Mineflayer Minecraft embodiment module.",
     },
     "mcp.enabled": {
         "category": "mcp_servers", "scope": "global", "type": "boolean", "default": True,

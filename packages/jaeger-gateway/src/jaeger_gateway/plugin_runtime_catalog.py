@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 import logging
 import math
 import re
@@ -141,7 +142,8 @@ class PluginManifest:
 @dataclass(frozen=True)
 class CatalogPlugin:
     manifest: PluginManifest
-    entry_source: str
+    entry_source: str = ""
+    bundled_module: str = ""
 
 
 _AUDIT_LOGGER_SOURCE = '''"""Starter plugin: bounded in-memory hook audit log."""
@@ -275,7 +277,22 @@ def teardown():
     _COUNTS.clear()
 '''
 
+def _workflows():
+    from .workflow_catalog import WORKFLOWS
+
+    for key, pack in WORKFLOWS.items():
+        yield CatalogPlugin(
+            manifest=PluginManifest(
+                id=key, name=pack.title, version="1.0.0", description=pack.description,
+                author="JaegerAI", category=pack.category, entry="plugin.py", hooks=(),
+                tools=pack.tools + pack.extension_tools, tags=(pack.category,), settings_schema=(),
+            ),
+            bundled_module="workflow",
+        )
+
+
 BUILTIN_CATALOG: tuple[CatalogPlugin, ...] = (
+    *_workflows(),
     CatalogPlugin(
         manifest=PluginManifest(
             id="audit-logger",
@@ -402,6 +419,26 @@ BUILTIN_CATALOG: tuple[CatalogPlugin, ...] = (
         ),
         entry_source=_SESSION_METRICS_SOURCE,
     ),
+    CatalogPlugin(
+        manifest=PluginManifest(
+            id="youtube-director", name="YouTube Director", version="1.0.0",
+            description="Manage episodes, scripts, playlists, reference videos, archive, avatar cues, narrated MP4 cuts and OTIO exports. Enable in Settings → Plugins.",
+            author="JaegerAI", category="creative", entry="plugin.py", hooks=(),
+            tools=("episode", "capture_window", "study_video", "remix_plan", "cut_draft", "finish_video"), tags=("youtube", "video", "vtuber", "editing"),
+            settings_schema=(),
+        ),
+        bundled_module="youtube_director",
+    ),
+    CatalogPlugin(
+        manifest=PluginManifest(
+            id="generative-studio", name="Generative Studio", version="1.0.0",
+            description="Generate local thumbnails and storyboard frames with cached SDXL Turbo. Keep prompts and seeds for revisions. Enable in Settings → Plugins.",
+            author="JaegerAI", category="creative", entry="plugin.py", hooks=(),
+            tools=("generate_image", "image_history"), tags=("generative ai", "thumbnail", "storyboard"),
+            settings_schema=(),
+        ),
+        bundled_module="generative_studio",
+    ),
 )
 
 _CATALOG_BY_ID: dict[str, CatalogPlugin] = {item.manifest.id: item for item in BUILTIN_CATALOG}
@@ -416,8 +453,13 @@ class PluginContext:
         config: dict[str, Any],
         *,
         slot_registry: ExtensionSlotRegistry | None = None,
+        state_dir: Path | None = None,
+        model_slot: Callable[..., Any] | None = None,
     ) -> None:
+        self.services: dict[str, Any] = {}
         self.plugin_id = plugin_id
+        self.state_dir = state_dir
+        self.model_slot = model_slot
         self.config = dict(config)
         self.hooks: dict[str, list[Callable[[dict[str, Any]], Any]]] = {}
         self.tools: list[str] = []
@@ -431,6 +473,12 @@ class PluginContext:
         if not callable(callback):
             raise TypeError(f"Hook callback for {hook_name!r} must be callable")
         self.hooks.setdefault(hook_name, []).append(callback)
+
+    def register_service(self, name: str, service: Any) -> None:
+        """Expose an instance-local implementation only for this load's lifetime."""
+        if not name or name in self.services or service is None:
+            raise ValueError("Expected a unique named plugin service.")
+        self.services[name] = service
 
     def register_slot(
         self,
