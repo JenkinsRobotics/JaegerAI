@@ -12,7 +12,6 @@ Guards against the two Independent QA launch blockers:
 from __future__ import annotations
 
 import asyncio
-import json
 import sys
 from pathlib import Path
 
@@ -53,6 +52,8 @@ async def test_same_uid_process_cannot_mint_token_via_loopback_tcp(tmp_path: Pat
         allow_loopback_unauthenticated=True,
     )
     rt = ModularGatewayRuntime(state_dir=state_dir, workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     rt.mail_steward_auth = MailStewardNativeAuth(state_dir, enabled=True, team_id="ABCD123456")
     app = rt.build_app(auth=auth_policy)
     try:
@@ -77,6 +78,8 @@ async def test_macos_af_unix_proxy_rejects_same_uid_unsigned_process(tmp_path: P
 
     state_dir = tmp_path / "state"
     rt = ModularGatewayRuntime(state_dir=state_dir, workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     with tempfile.TemporaryDirectory(prefix="ms-", dir="/tmp") as short_dir:
         sock_file = Path(short_dir) / "ms.sock"
         native_auth = MailStewardNativeAuth(

@@ -83,7 +83,6 @@ def register_apple_pim_tools(runtime: Any, reg: ToolRegFn) -> None:
         read_only=False,
         source="jaeger-macos",
     )
-    _register_apple_mail_tools(runtime, reg)
     _register_apple_media_pim_tools(runtime, reg)
 
 

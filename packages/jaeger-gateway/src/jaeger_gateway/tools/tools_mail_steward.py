@@ -87,6 +87,10 @@ def _register_mail_steward_write_tools(runtime: Any, reg: ToolRegFn, acct_mid: d
 
 
 def register_mail_steward_tools(runtime: Any, reg: ToolRegFn) -> None:
+    from .tools_apple_pim import _register_apple_mail_tools
+
+    _register_apple_mail_tools(runtime, reg)
+
     def _mail_steward_tool(args: dict[str, Any]) -> dict[str, Any]:
         svc = _svc(runtime)
         if svc is None:

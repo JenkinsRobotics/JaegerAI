@@ -519,8 +519,9 @@ Edges that already target only `jaeger-contracts` are not listed. Packages with 
    - Wire the new implementation in `packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/runtime_bootstrap.py` behind a config flag or provider selector.
    - Run `dev/tests/test_package_layering.py` and the package's unit + integration tests before switching the default.
    - Never delete an existing Jaeger feature without archiving it first to `~/Desktop/Jaeger-removed-features-2026-11-16/<feature>/` with a `README.md` and an `INDEX.md` entry.
+   - The Gateway owns [Market workflow activation](../WORKFLOW_MARKET.md). `workflow_catalog.py` maps optional native tool packs, HTTP routes and legacy aliases to plugin IDs. Installation alone grants no capability. Settings activates each installed entry through `PluginRuntime`. Keep shared identity, session, resource and approval services in the Gateway.
 3. **Planned architectural work (clearly marked as Planned, not yet complete):**
-   - **(Planned)** Lazy capability registration in `packages/jaeger-gateway` so optional add-ons (`avatar`, `droid`, `hardware`, `vision`, `youtube`) are not hard imports.
+   - **(Planned)** Continue lazy registration for droid, hardware and vision providers.
    - **(Planned)** Closing the end-to-end research → sandbox practice → independent verification → AutoDream skill-promotion loop (`D-03`/`D-04`).
    - **(Planned)** Live qualification of `ComputerUseController` (`A-05`) and realtime voice/screen presence (`jaeger-realtime` + `jaeger-droid`).
    - **(Planned)** Frontend/UI unification.

@@ -2,6 +2,8 @@ from pathlib import Path
 
 from jaeger_skills import STARTER_SKILLS, parse_frontmatter
 
+from .workflow_catalog import LEGACY_ALIASES
+
 
 def read_market(store, params, *, extensions=None, plugin_runtime=None, runtime=None):
     if set(params) != {'kind'}:
@@ -13,7 +15,7 @@ def read_market(store, params, *, extensions=None, plugin_runtime=None, runtime=
                 dict(id=row['id'], label=row['label'], description=row['description'],
                      installed=row['installed'], installable=False)
                 for row in extensions.snapshot()
-                if not (plugin_runtime is not None and row["id"] in {"youtube","creator"} and not row["installed"])
+                if not (plugin_runtime is not None and row["id"] in LEGACY_ALIASES)
             )
         if plugin_runtime is not None:
             for entry in plugin_runtime.list_catalog():

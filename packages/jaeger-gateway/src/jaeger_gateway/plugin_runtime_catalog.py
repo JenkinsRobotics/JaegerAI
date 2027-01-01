@@ -277,7 +277,22 @@ def teardown():
     _COUNTS.clear()
 '''
 
+def _workflows():
+    from .workflow_catalog import WORKFLOWS
+
+    for key, pack in WORKFLOWS.items():
+        yield CatalogPlugin(
+            manifest=PluginManifest(
+                id=key, name=pack.title, version="1.0.0", description=pack.description,
+                author="JaegerAI", category=pack.category, entry="plugin.py", hooks=(),
+                tools=pack.tools + pack.extension_tools, tags=(pack.category,), settings_schema=(),
+            ),
+            bundled_module="workflow",
+        )
+
+
 BUILTIN_CATALOG: tuple[CatalogPlugin, ...] = (
+    *_workflows(),
     CatalogPlugin(
         manifest=PluginManifest(
             id="audit-logger",

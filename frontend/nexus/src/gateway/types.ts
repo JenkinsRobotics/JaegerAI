@@ -1971,6 +1971,7 @@ export type PluginSettingField = {
 };
 
 export type InstalledPlugin = {
+  ownerPage?: string;
   id: string;
   key: string;
   name: string;

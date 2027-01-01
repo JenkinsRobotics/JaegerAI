@@ -398,8 +398,10 @@ def create_gateway_app(
         business_store_provider = lambda: business_store
     plugins = plugin_runtime or PluginRuntime(store, governor=governor)
     from .director_bridge import StoreView, director_middleware
+    from .workflow_catalog import bind_switches, wire_workflows
 
     app.middlewares.append(director_middleware(plugins))
+    wire_workflows(app, plugins, extensions, mail_steward_auth)
     youtube_store = StoreView(plugins, "episodes")
     media_archive = StoreView(plugins, "archive")
     register_extension_routes(app, extensions)
@@ -645,7 +647,7 @@ def create_gateway_app(
         status_port=module_status_port,
     )
     if isinstance(active_modules, ModuleToggleRegistry):
-        active_modules.bind_plugin("youtube_studio", lambda: plugins.service("youtube-director", "studio") is not None)
+        bind_switches(active_modules, plugins)
     register_identity_routes(
         app, identity_store=identity_store, owner_forecast_provider=owner_forecast_provider,
         calibration_controller=calibration_controller,
@@ -738,10 +740,7 @@ def create_gateway_app(
         headless_voice=(droid_os or {}).get("headless_voice") if isinstance(droid_os, Mapping) else None,
     )
     register_chat_audio_routes(
-        app,
-        policy=policy,
-        transcribe_clip_fn=transcribe_fn,
-        global_bus=global_bus,
+        app, policy=policy, transcribe_clip_fn=transcribe_fn, global_bus=global_bus,
         initiative_engine=initiative_engine,
     )
     register_hermes_compat_adapter(

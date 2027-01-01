@@ -462,6 +462,7 @@ class ModuleToggleRegistry:
         overrides = MODULE_PRESETS[pid]["overrides"]
         with self._lock:
             changed: dict[str, bool] = {}
+            overrides = {k: v for k, v in overrides.items() if k not in self._plugin_states}
             for k, v in overrides.items():
                 if self._enabled[k] != v:
                     changed[k] = v

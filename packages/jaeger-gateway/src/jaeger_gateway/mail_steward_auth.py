@@ -344,6 +344,8 @@ class MailStewardNativeAuth:
     Never writes a secret file on disk and never mints bearer tokens.
     """
 
+    plugin_enabled = None
+
     def __init__(
         self,
         state_dir: Path | None = None,
@@ -543,6 +545,8 @@ class MailStewardNativeAuth:
         headers: dict[str, str],
         raw_body: bytes,
     ) -> tuple[int, dict[str, Any]]:
+        if self.plugin_enabled is not None and not self.plugin_enabled():
+            return 403, {"ok": False, "code": "plugin_disabled", "error": "Mail Manager is disabled"}
         if self._service is None:
             return 503, {"ok": False, "error": "Mail Steward add-on service unavailable"}
         if not raw_target.startswith("/") or ".." in raw_target or "%" in raw_target:

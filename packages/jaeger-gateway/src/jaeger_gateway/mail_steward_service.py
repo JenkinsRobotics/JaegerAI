@@ -365,6 +365,11 @@ class MailStewardAddonService(_MailStewardReadMixin, _MailStewardRunnerMixin):
             atomic_write_json(self._settings_path, validated)
             return json.loads(json.dumps(self._settings))
 
+    def cancel_active_cycle(self) -> None:
+        """Invalidate in-flight write guards without changing the saved account configuration."""
+        with self._lock:
+            self._generation += 1
+
     def disable(self) -> dict[str, Any]:
         """Disable the worker and reset execution_mode to read_only without removing saved config."""
         with self._lock:

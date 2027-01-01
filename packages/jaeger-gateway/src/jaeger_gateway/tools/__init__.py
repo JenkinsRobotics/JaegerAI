@@ -77,18 +77,13 @@ def register_all_platform_tools(runtime: Any) -> None:
     from .tools_core_chat import register_core_chat_tools
     from .tools_droid_vision import register_droid_vision_tools
     from .tools_grokbot_team import register_grokbot_team_tools
-    from .tools_home_control import register_home_control_tools
     from .tools_knowledge_unified import register_knowledge_unified_tools
-    from .tools_mail_steward import register_mail_steward_tools
     from .tools_media_browser import register_media_browser_tools
     from .tools_memory_goals import register_memory_goals_tools
     from .tools_orchestration_schedule import register_orchestration_schedule_tools
-    from .tools_personal_life import register_personal_life_tools
     from .tools_remote_nodes import register_remote_nodes_tools
     from .tools_workspace_extensions import register_workspace_extension_tools
     from .tools_workspace_intelligence import register_workspace_intelligence_tools
-    from .tools_workout import register_workout_tools
-    from .tools_worldview import register_worldview_tools
 
     reg = make_tool_registrar(runtime)
     register_droid_vision_tools(runtime, reg)
@@ -99,9 +94,7 @@ def register_all_platform_tools(runtime: Any) -> None:
     register_core_chat_tools(runtime, reg)
     register_clarification_tool(runtime)
     register_coding_workspace_tools(runtime, reg)
-    register_home_control_tools(runtime, reg)
     register_apple_pim_tools(runtime, reg)
-    register_mail_steward_tools(runtime, reg)
     register_remote_nodes_tools(runtime, reg)
     register_memory_goals_tools(runtime, reg)
     if getattr(runtime, "module_status", None) is not None:
@@ -111,13 +104,12 @@ def register_all_platform_tools(runtime: Any) -> None:
     register_work_live_tools(runtime, reg)
     register_intake_tools(runtime, reg)
     register_knowledge_unified_tools(runtime, reg)
-    register_personal_life_tools(runtime, reg)
     register_orchestration_schedule_tools(runtime, reg)
     register_grokbot_team_tools(runtime, reg)
-    register_worldview_tools(runtime, reg)
     register_workspace_extension_tools(runtime, reg)
     register_workspace_intelligence_tools(runtime, reg)
-    register_workout_tools(runtime, reg)
+    if hasattr(getattr(runtime, "plugin_runtime", None), "attach_tools"):
+        runtime.plugin_runtime.attach_tools(runtime)
 
 
 __all__ = ["ToolRegFn", "make_tool_registrar", "register_all_platform_tools"]

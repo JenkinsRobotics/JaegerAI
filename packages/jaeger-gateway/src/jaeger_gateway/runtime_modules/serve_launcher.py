@@ -21,6 +21,7 @@ from ..extensions import ExtensionRegistry
 from ..native_deck import NATIVE_DECK
 from ..plugin_runtime import PluginRuntime
 from ..server import create_gateway_app
+from ..workflow_catalog import LiveMinecraft
 from .approval_coordinator import approval_problem, dry_run_auto_review, note_ui_approval_poll, notify_approval_resolved
 from .artifacts_research_service import list_artifacts, list_reports, resolve_artifact_file, run_deep_research
 from .assignment_coordinator import on_goal_status_changed
@@ -135,8 +136,6 @@ logger = logging.getLogger(__name__)
 def _ensure_runtime_registries(rt: Any) -> None:
     if not hasattr(rt, "extensions"):
         probes: dict[str, Any] = {"kanban": lambda: rt.board.summary()}
-        if getattr(rt, "worldview", None) is not None:
-            probes["worldview"] = lambda: rt.worldview.health()
         rt.extensions = ExtensionRegistry(rt.store, probes=probes)
     if "plugin_runtime" not in getattr(rt, "__dict__", {}):
         rt.plugin_runtime = PluginRuntime(rt.store, governor=getattr(rt, "governor", None))
@@ -234,7 +233,7 @@ def build_runtime_app(
         channel_ingress=rt.channel_ingress,
         remote_hosts=rt.remote_hosts,
         authorized_tasks=rt.authorized_tasks,
-        minecraft_embodiment=rt.minecraft,
+        minecraft_embodiment=LiveMinecraft(rt),
         jp01_embodiment=None if rt.portable_core else rt.jp01,
         droid_embodiment=None if rt.portable_core else rt.droid,
         droid_actor=None if rt.portable_core else (lambda act, args: droid_act(rt, act, args)),

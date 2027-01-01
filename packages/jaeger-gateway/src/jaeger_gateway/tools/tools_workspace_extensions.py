@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ..plugin_runtime import PluginRuntime
+from ..workflow_catalog import MANAGED_IDS
 from ..workspace_extensions import (
     call_extension_tool,
     list_extension_tools,
@@ -67,8 +68,8 @@ def _handle_extension_scaffold(
     args: Mapping[str, Any],
 ) -> dict[str, Any]:
     pr = _resolve_plugin_runtime(runtime, plugin_runtime)
-    if str(args.get("plugin_id") or "").strip() == "youtube-director":
-        raise ValueError("Install YouTube Director through Market or Settings → Plugins.")
+    if str(args.get("plugin_id") or "").strip() in MANAGED_IDS:
+        raise ValueError("Install catalog workflows through Market or Settings → Plugins.")
     plugin = scaffold_extension(
         pr,
         plugin_id=str(args.get("plugin_id") or "").strip(),
@@ -114,8 +115,8 @@ def _handle_extension_manage(
     if not plugin_id:
         return {"ok": False, "error": "plugin_id is required."}
 
-    if plugin_id == "youtube-director":
-        raise ValueError("Manage YouTube Director through Settings → Plugins.")
+    if plugin_id in MANAGED_IDS:
+        raise ValueError("Manage catalog workflows through Settings → Plugins.")
     if action == "enable":
         if not bool(args.get("owner_approved", False)):
             test_res = test_extension(pr, plugin_id)

@@ -343,15 +343,14 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
         tick_interval_s=15.0,
         on_state_change=lambda st: on_cognition_state_change(rt, st),
     )
-    if rt.minecraft is not None:
-        rt.governor.register_idle_preempt_hook(lambda reason: rt.minecraft.pause(reason=reason))
-        rt.cognition.register_idle_life_handler("minecraft", lambda ctx: idle_game_tick(rt, ctx))
     rt.store = GatewayStore(rt.state_dir / "modular_gateway.sqlite3")
-    from ..director_bridge import director
+    rt.governor.register_idle_preempt_hook(lambda reason: rt.minecraft.pause(reason=reason) if rt.minecraft is not None else None)
+    rt.cognition.register_idle_life_handler("minecraft", lambda ctx: idle_game_tick(rt, ctx) if rt.minecraft is not None else None)
+    from ..workflow_catalog import bind_switches
     from ..plugin_runtime import PluginRuntime
 
     rt.plugin_runtime = PluginRuntime(rt.store, governor=rt.governor)
-    rt.modules.bind_plugin("youtube_studio", lambda: director(rt) is not None)
+    bind_switches(rt.modules, rt.plugin_runtime)
     rt.store.awake.on_change = rt.cognition.signal_wake
     try:
         rt.store.prune_abandoned_sessions()
@@ -396,7 +395,7 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
         goal_provider=rt._list_autonomous_work_items,
         goal_executor=lambda pl: autonomous_goal_step(rt, pl),
         agenda_executor=lambda pl: autonomous_agenda_step(rt, pl),
-        minecraft_executor=(lambda pl: autonomous_minecraft_step(rt, pl)) if rt.minecraft is not None else None,
+        minecraft_executor=lambda pl: autonomous_minecraft_step(rt, pl),
         maintenance_executor=lambda pl: autonomous_maintenance_step(rt, pl),
         enabled=not portable_core,
         cooldown_s=60.0,
@@ -562,16 +561,6 @@ def _init_tools_models_and_coordinator(
         shell_timeout_s=120.0 if rt._elevated_mode else 45.0,
     )
     rt.worldview = None
-    if os.environ.get("JAEGER_WORLDVIEW_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off"):
-        try:
-            from jaeger_worldview import WorldviewService
-
-            rt.worldview = WorldviewService(
-                enabled=True,
-                estop_checker=lambda: bool(rt.governor.snapshot().get("estop_active")),
-            )
-        except ImportError:
-            logger.debug("Optional jaeger-worldview extension not installed; skipping initialization")
     rt._register_platform_tools()
 
     rt.cache_health = ConversationCacheMarkStore()

@@ -15,6 +15,8 @@ RS = "\x1e"
 
 def test_scheduler_poll_apple_mail_dispatches_email_routines_and_emits_proposals(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     bus_events: list[tuple[str, dict[str, Any]]] = []
     orig_publish = rt.global_bus.publish
 
@@ -57,6 +59,8 @@ def test_scheduler_poll_apple_mail_dispatches_email_routines_and_emits_proposals
 
 def test_apple_mail_tools_registered_with_expected_read_only_and_approval_gates(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     try:
         read_spec = rt.tools.get_spec("read_mail")
         triage_spec = rt.tools.get_spec("plan_mail_triage")

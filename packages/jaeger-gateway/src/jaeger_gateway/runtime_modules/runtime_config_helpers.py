@@ -218,7 +218,10 @@ def close_runtime(rt: Any, *, hook_timeout_s: float = 3.0) -> None:
         _run_bounded_close("ros2_bridge", rt.ros2_bridge.stop, timeout_s=hook_timeout_s)
     if getattr(rt, "spatial_world", None) is not None:
         _run_bounded_close("spatial_world", rt.spatial_world.close, timeout_s=hook_timeout_s)
-    if getattr(rt, "minecraft", None) is not None:
+    plugins = getattr(rt, "plugin_runtime", None)
+    if hasattr(plugins, "close_workflows"):
+        _run_bounded_close("workflows", plugins.close_workflows, timeout_s=hook_timeout_s)
+    elif getattr(rt, "minecraft", None) is not None:
         _run_bounded_close("minecraft", rt.minecraft.close, timeout_s=hook_timeout_s)
     if getattr(rt, "subagents", None) is not None:
         _run_bounded_close("subagents", rt.subagents.close, timeout_s=hook_timeout_s)

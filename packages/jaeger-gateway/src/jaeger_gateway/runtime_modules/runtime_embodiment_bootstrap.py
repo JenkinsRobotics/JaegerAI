@@ -18,7 +18,7 @@ from .channel_bridge_service import register_configured_channels
 from .droid_embodiment_bridge import on_droid_reflex_event
 from .embodiment_drivers_bridge import build_embodiment_driver_registry
 from .people_watch_service import on_media_playback_segment
-from .runtime_config_helpers import _env_truthy, legacy_addon_available
+from .runtime_config_helpers import _env_truthy
 from .vision_camera_service import (
     describe_shared_live_vision,
     publish_vision_event,
@@ -90,14 +90,6 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
         register_configured_channels(rt)
     rt.minecraft = None
     rt.minecraft_skills = None
-    if legacy_addon_available(rt, "jaeger_embodiment_minecraft"):
-        from jaeger_embodiment_minecraft import (
-            MinecraftEmbodiment,
-            MinecraftSkillLibrary,
-        )
-
-        rt.minecraft = MinecraftEmbodiment(rt.state_dir)
-        rt.minecraft_skills = MinecraftSkillLibrary(rt.state_dir)
     rt._skills_discovery_cache = None
     rt.jp01 = JP01Embodiment(dry_run=True, estop_latch=rt.estop_latch)
     rt.voice_presence = RealtimeVoiceSession()

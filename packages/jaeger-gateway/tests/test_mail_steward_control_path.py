@@ -38,6 +38,8 @@ def _out(result) -> dict:
 
 def test_mail_steward_tool_registration_readiness_command_stop_and_negative_auth(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     # Unit test runs headless with no UI approval client; approve tool dispatch to verify Mail Steward's own gates.
     rt.tools._approval_handler = lambda _proposal, _verdict: True
     try:
@@ -161,6 +163,8 @@ def test_mail_steward_tool_registration_readiness_command_stop_and_negative_auth
 
 def test_typed_mail_tools_registry_dispatch_fake_mail_and_classifier_cannot_write(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     # Unit test runs headless with no UI approval client; approve tool dispatch to verify Mail Steward's own gates.
     rt.tools._approval_handler = lambda _proposal, _verdict: True
     try:
@@ -320,6 +324,8 @@ def test_mail_tools_do_not_overwrite_live_operation_from_service(tmp_path: Path)
 
 def test_plan_mail_triage_reader_failure_is_unavailable_not_empty_success(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     tcc_runner = FakeAppleMailRunner([])
     tcc_runner.fail_discover_with = "execution error: Not authorized to send Apple events to Mail (-1743)"
     rt.mail_steward.set_applescript_runner(tcc_runner)
@@ -359,6 +365,8 @@ def test_legacy_write_tools_cannot_bypass_steward_via_mail_reader(tmp_path: Path
     monkeypatch.setattr("jaeger_macos.mail_reader.mark_mail_message", _boom_mark)
 
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     try:
         numeric = _out(rt.tools.execute("move_mail", {
             "message_id": "999",
@@ -431,6 +439,8 @@ def test_tool_registry_to_real_transport_scanner_list_read_plan_and_vip_protecti
     ]
     runner = FakeAppleMailRunner(accounts)
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     try:
         rt.mail_steward.set_applescript_runner(runner)
 
@@ -557,6 +567,8 @@ def test_tool_registry_real_transport_tcc_and_unavailable_errors(tmp_path: Path)
     ])
     runner.fail_discover_with = "execution error: Not authorized to send Apple events to Mail (-1743)"
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     try:
         rt.mail_steward.set_applescript_runner(runner)
 

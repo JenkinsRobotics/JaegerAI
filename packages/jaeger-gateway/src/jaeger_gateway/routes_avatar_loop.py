@@ -251,6 +251,15 @@ class AvatarLoopManager:
             raise KeyError(loop_id)
         managed.publish(event_type, payload)
 
+    def stop_all(self) -> None:
+        with self._lock:
+            loops = list(self._loops.values())
+            self._loops.clear()
+        for managed in loops:
+            if not managed.closed:
+                managed.runtime.stop()
+                managed.close()
+
     def stop_loop(self, loop_id: str) -> bool:
         with self._lock:
             managed = self._loops.get(loop_id)

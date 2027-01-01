@@ -274,6 +274,9 @@ export default function Page({ gateway, open }: TabProps) {
             {meta?.error && <p role="alert">{meta.error}</p>}
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            {meta?.enabled && meta.loaded && meta.ownerPage && (
+              <a href={meta.ownerPage} target="_blank" rel="noopener noreferrer">Open {meta.name} ↗</a>
+            )}
             {meta && gateway.setPluginEnabled && (
               <button
                 disabled={busy}

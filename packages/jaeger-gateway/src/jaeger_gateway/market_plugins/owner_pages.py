@@ -1,0 +1,157 @@
+"""Local owner pages for opt-in capture and final channel approval."""
+
+from aiohttp import web
+
+from jaeger_gateway.routes_helpers import owner_local_only
+
+_SHELL = """<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jaeger · {title}</title>
+<style>
+body{{margin:0 auto;max-width:640px;padding:8vh 24px;color:#eef1f6;background:#121519;font:16px/1.55 system-ui}}
+small{{color:#87dccc;font-weight:650;letter-spacing:.08em}}
+h1{{line-height:1.1;margin:12px 0 24px;font-size:clamp(28px,5vw,42px)}}
+p,label{{color:#c1c8d1}} button,input,a{{font:inherit;border-radius:9px;padding:10px 15px;display:inline-block;margin:5px 5px 5px 0}}
+button,a{{background:#87dccc;color:#0b2221;cursor:pointer;font-weight:600;border:none}}
+input,pre{{max-width:100%;box-sizing:border-box;background:#1e232b;border:1px solid #374351;color:white}}
+pre{{padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}}
+button:disabled{{opacity:.45;cursor:default}} button[hidden]{{display:none}}
+#status{{color:#ffce8a}} hr{{border:0;border-top:1px solid #374351;margin:26px 0}}
+</style>
+<main><small>JAEGER / LOCAL OWNER</small><h1>{title}</h1>{content}
+<p id="status" role="status"></p></main></html>"""
+
+_RECORDER = """
+<p>Choose the screen and the green-screen avatar window separately. Add your microphone if you want a narration track. Each track stays in your browser until you save it.</p>
+<button id="screen">Choose screen</button><button id="avatar">Choose avatar</button>
+<button id="mic">Add microphone</button>
+<hr><button id="start" disabled>Start recording</button><button id="stop" disabled>Stop</button>
+<p>Record up to five minutes per take. Save the tracks in your Jaeger state folder under <code>creator-footage</code>, then ask your agent to composite them.</p>
+<div id="clips"></div>
+<script>
+const $=id=>document.getElementById(id), streams=new Map(), encoders=[];
+let timer,closed=false;
+function stop(){
+  closed=true; clearTimeout(timer);
+  for(const recorder of encoders)if(recorder.state!=='inactive')recorder.stop();
+  for(const stream of streams.values())for(const track of stream.getTracks())track.stop();
+  document.querySelectorAll('button').forEach(btn=>btn.disabled=true);
+  $('status').textContent='Capture stopped. Save your tracks before closing this tab.';
+}
+for(const id of ['screen','avatar','mic']){
+  $(id).onclick=async()=>{
+    try{
+      const stream=id==='mic'?await navigator.mediaDevices.getUserMedia({audio:true}):
+        await navigator.mediaDevices.getDisplayMedia({video:{frameRate:24},audio:false});
+      if(closed){stream.getTracks().forEach(t=>t.stop());return;}
+      stream.getTracks().forEach(t=>t.onended=stop);
+      streams.set(id,stream);$(id).disabled=true;$(id).textContent=id+' ready';
+      $('start').disabled=!(streams.has('screen')&&streams.has('avatar'));
+      $('stop').disabled=false;
+      $('status').textContent='Sharing selected sources. Recording has not started.';
+    }catch(e){$('status').textContent='Source unavailable. Check browser permissions or choose again.';}
+  };
+}
+$('start').onclick=()=>{
+  try{
+    document.querySelectorAll('button:not(#stop)').forEach(btn=>btn.disabled=true);
+    const take=Date.now();
+    for(const [id,stream] of streams){
+      const chunks=[];
+      const type=id==='mic'?'audio/webm':'video/webm';
+      const recorder=new MediaRecorder(stream,{mimeType:type});
+      recorder.ondataavailable=e=>chunks.push(e.data);
+      recorder.onstop=()=>{
+        const blob=new Blob(chunks,{type});if(!blob.size)return;
+        const link=document.createElement('a');
+        link.href=URL.createObjectURL(blob);link.download=id+'-'+take+'.webm';
+        link.textContent='Save '+id;$('clips').append(link);
+      };
+      recorder.onerror=stop;encoders.push(recorder);
+    }
+    encoders.forEach(r=>r.start(1000)); timer=setTimeout(stop,300000);
+    $('status').textContent='Recording… Stop to save your tracks.';
+  }catch(e){stop();$('status').textContent='Recording unavailable. Try a browser with WebM capture support.';}
+};
+$('stop').onclick=stop; window.addEventListener('pagehide',stop);
+const heartbeat=setInterval(async()=>{
+  if(closed){clearInterval(heartbeat);return;}
+  try{const r=await fetch(location.pathname,{method:'HEAD',cache:'no-store',redirect:'error'});if(!r.ok)stop();}
+  catch(e){stop();}
+},2000);
+</script>"""
+
+_REVIEW = """
+<p>Connect the channel you intend to use. Then enter the review ID your agent supplied. Check the local video in <code>creator-drafts</code> before confirming.</p>
+<button id="connect">Connect YouTube</button>
+<hr><label for="key">Review ID</label><br>
+<input id="key" maxlength="32" autocomplete="off" spellcheck="false" size="34">
+<button id="review">Load review</button>
+<pre id="details" hidden></pre>
+<button id="confirm" hidden>Confirm upload</button>
+<script>
+const $=id=>document.getElementById(id);
+let review=null,id='';
+function clearPlan(){
+  review=null;$('details').hidden=true;$('confirm').hidden=true;
+}
+$('key').oninput=clearPlan;
+async function run(action,body){
+  $('status').textContent='Working…';
+  document.querySelectorAll('button,input').forEach(el=>el.disabled=true);
+  try{
+    const opts=body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{};
+    const r=await fetch('/v1/plugins/youtube-publisher/'+action,opts);
+    const data=await r.json();if(!r.ok)throw Error(data.error||'Request failed');
+    if(action==='connect')$('status').textContent='Channel connected. Prepare a fresh review.';
+    else if(body)$('status').textContent='YouTube received video '+data.video_id+'. Check its status in YouTube Studio.';
+    else{
+      review=data;$('details').textContent=JSON.stringify(data,null,2);$('details').hidden=false;
+      $('confirm').textContent=data.metadata.status.publishAt?'Confirm upload and schedule':'Confirm '+data.metadata.status.privacyStatus+' upload';
+      $('confirm').hidden=false;$('status').textContent='Nothing uploaded yet.';
+    }
+  }catch(e){$('status').textContent=e.message+' Check YouTube Studio before retrying.';}
+  finally{document.querySelectorAll('button,input').forEach(el=>el.disabled=false);}
+}
+$('connect').onclick=()=>{clearPlan();run('connect',{connect:true});};
+$('review').onclick=()=>{
+  clearPlan();id=$('key').value.trim();
+  if(!/^[a-f0-9]{32}$/.test(id)){$('status').textContent='Enter a valid review ID.';return;}
+  run('review/'+id);
+};
+$('confirm').onclick=()=>{
+  if(!review||!window.confirm($('confirm').textContent+' for '+review.metadata.snippet.title+'?'))return;
+  const plan=review;clearPlan();run('confirm/'+id,{confirm_upload:true,review:plan});
+};
+</script>"""
+
+
+def register_owner_pages(app, plugins):
+    def page(pid, title, content):
+        async def render(request):
+            if (
+                not owner_local_only(request)
+                or plugins.service(pid, "workflow") is None
+            ):
+                raise web.HTTPForbidden()
+            return web.Response(
+                text=_SHELL.format(title=title, content=content),
+                content_type="text/html",
+                headers={
+                    "Cache-Control": "no-store",
+                    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                    "Permissions-Policy": "camera=(), microphone=(self), display-capture=(self)",
+                },
+            )
+
+        return render
+
+    from jaeger_gateway.workflow_catalog import WORKFLOWS
+
+    for pid, title, content in (
+        ("avatar-production", "Record a performance", _RECORDER),
+        ("youtube-publisher", "Review an upload", _REVIEW),
+    ):
+        app.router.add_get(
+            f"/v1/plugins/{pid}/{WORKFLOWS[pid].owner_page}", page(pid, title, content)
+        )

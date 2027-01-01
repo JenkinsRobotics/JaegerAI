@@ -22,6 +22,7 @@ from jaeger_skills import (
 )
 
 from .extension_slots import ExtensionSlotRegistry
+from .workflow_catalog import WORKFLOWS
 
 
 from .plugin_runtime_catalog import (
@@ -81,6 +82,17 @@ def check_plugin_allowed(
     return True, ""
 
 
+def _serialized(method):
+    """Serialize mutations across HTTP workers, including tool attachment and revocation."""
+    from functools import wraps
+
+    @wraps(method)
+    def invoke(self, *args, **kwargs):
+        with self._lifecycle_lock:
+            return method(self, *args, **kwargs)
+    return invoke
+
+
 class PluginRuntime:
     """Discover, install, persist, load, configure, and dispatch Gateway plugins."""
 
@@ -95,6 +107,9 @@ class PluginRuntime:
         governor: Any = None,
     ) -> None:
         self._store = store
+        self._tool_host = None
+        self.stop_avatar = None
+        self._lifecycle_lock = threading.RLock()
         self._governor = governor
         self._model_lock = threading.Lock()
         self._plugins_dir = Path(plugins_dir) if plugins_dir is not None else Path(store.db_path).parent / "plugins"
@@ -359,6 +374,13 @@ class PluginRuntime:
             register = getattr(module, "register", None)
             if callable(register):
                 register(ctx)
+            pack = ctx.services.get("workflow")
+            if pack is not None and self._tool_host is not None:
+                try:
+                    pack.attach(self._tool_host)
+                except Exception:
+                    pack.close()
+                    raise
             self._loaded[manifest.id] = _LoadedPlugin(manifest.id, mod_name, module, ctx)
             self._health[manifest.id] = (True, "")
             return True
@@ -397,6 +419,7 @@ class PluginRuntime:
             "installed": True,
             "enabled": enabled,
             "loaded": loaded is not None,
+            "owner_page": WORKFLOWS[manifest.id].owner_page if loaded and manifest.id in WORKFLOWS else "",
             "healthy": healthy,
             "error": error,
             "hooks": active_hooks,
@@ -440,6 +463,28 @@ class PluginRuntime:
                 }
             )
         return items
+
+    @_serialized
+    def close_workflows(self) -> None:
+        """Revoke runtime capabilities while preserving the owner's installation and settings."""
+        for pid in WORKFLOWS:
+            if pid in self._loaded:
+                self._unload_plugin(pid)
+        self.stop_avatar = None
+        self._tool_host = None
+
+    @_serialized
+    def attach_tools(self, host: Any) -> None:
+        """Attach only active packs after Gateway registries and policy are ready."""
+        self._tool_host = host
+        for key, plugin in list(self._loaded.items()):
+            pack = plugin.context.services.get("workflow")
+            if pack is not None:
+                try:
+                    pack.attach(host)
+                except Exception as exc:
+                    self._unload_plugin(key)
+                    self._health[key] = (False, str(exc))
 
     def service(self, plugin_id: str, name: str) -> Any | None:
         loaded = self._loaded.get(plugin_id)
@@ -494,6 +539,7 @@ class PluginRuntime:
             )
         return entries
 
+    @_serialized
     def install(self, plugin_id: str) -> dict[str, Any]:
         if plugin_id not in _CATALOG_BY_ID:
             raise KeyError(plugin_id)
@@ -536,6 +582,7 @@ class PluginRuntime:
             )
         return self.get_plugin(m.id)
 
+    @_serialized
     def uninstall(self, plugin_id: str) -> dict[str, Any]:
         plugin_dir = self._safe_plugin_dir(plugin_id)
         manifests, _ = self._discover_manifests()
@@ -549,6 +596,7 @@ class PluginRuntime:
             shutil.rmtree(plugin_dir)
         return {"id": plugin_id, "uninstalled": True}
 
+    @_serialized
     def set_enabled(self, plugin_id: str, enabled: bool) -> dict[str, Any]:
         manifests, _ = self._discover_manifests()
         if plugin_id not in manifests:
@@ -581,6 +629,7 @@ class PluginRuntime:
             self._health.pop(plugin_id, None)
         return self.get_plugin(plugin_id)
 
+    @_serialized
     def reload(self, plugin_id: str) -> dict[str, Any]:
         manifests, _ = self._discover_manifests()
         if plugin_id not in manifests:
@@ -591,6 +640,7 @@ class PluginRuntime:
         self._load_plugin(manifests[plugin_id], self._effective_config(manifests[plugin_id], db_row["config"]))
         return self.get_plugin(plugin_id)
 
+    @_serialized
     def update_settings(self, plugin_id: str, values: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(values, dict) or not values:
             raise ValueError("values must be a non-empty object")

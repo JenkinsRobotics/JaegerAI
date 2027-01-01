@@ -355,6 +355,8 @@ def _build_fictional_accounts() -> list[FakeAccount]:
 @pytest.mark.asyncio
 async def test_account_discovery_all_connected_exclusion_and_no_fabricated_accounts(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     auth = GatewayAuthPolicy(
         tokens={"owner-token": "owner:local", "guest-token": "guest:viewer"},
         allow_loopback_unauthenticated=True,
@@ -863,6 +865,8 @@ async def test_shared_clip_commands_over_transport_and_http(tmp_path: Path) -> N
     )
     runner = FakeAppleMailRunner([icloud])
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state-cmd", workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     try:
         svc = rt.mail_steward
         svc.set_applescript_runner(runner)

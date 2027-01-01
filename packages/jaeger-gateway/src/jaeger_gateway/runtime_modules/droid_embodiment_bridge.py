@@ -80,7 +80,8 @@ def droid_act(rt: Any, action: str, args: Mapping[str, Any]) -> dict[str, Any]:
         if action == "sleep":
             try:
                 rt.modules.apply_preset("privacy")
-                rt.modules.set_module("minecraft", False)
+                if rt.minecraft is not None:
+                    rt.minecraft.pause(reason="privacy")
             except Exception:  # noqa: BLE001
                 logger.debug("Suppressed exception", exc_info=True)
             out["standby"] = True

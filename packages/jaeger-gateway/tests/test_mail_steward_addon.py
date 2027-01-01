@@ -171,6 +171,8 @@ def test_settings_validation_rejects_bad_numerics_wrong_trash_and_unverified_exe
 
 def test_single_scheduler_tick_save_run_disable_and_estop(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     try:
         # Default-off: scheduler tick does nothing
         assert run_mail_steward_tick(rt, now=1000.0) is None
@@ -223,6 +225,8 @@ def test_single_scheduler_tick_save_run_disable_and_estop(tmp_path: Path) -> Non
 @pytest.mark.asyncio
 async def test_owner_local_authenticated_http_routes(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     auth = GatewayAuthPolicy(
         tokens={
             "owner-secret-token": "owner:local",
@@ -309,6 +313,8 @@ async def test_owner_local_authenticated_http_routes(tmp_path: Path) -> None:
 async def test_production_auth_policy_requires_explicit_owner_bearer_and_loopback(tmp_path: Path) -> None:
     """Regression test for P0: production allow_loopback_unauthenticated=True must NOT grant access."""
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     prod_auth = GatewayAuthPolicy(
         tokens={
             "owner-prod-token": "owner:token",
@@ -405,6 +411,8 @@ async def test_production_auth_policy_requires_explicit_owner_bearer_and_loopbac
 async def test_post_run_force_cannot_bypass_disabled(tmp_path: Path) -> None:
     """Regression test: POST /run force=True and service.run_once(force=True) never bypass disabled."""
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     auth = GatewayAuthPolicy(
         tokens={"owner-secret": "owner:local"},
         allow_loopback_unauthenticated=True,
@@ -455,6 +463,8 @@ async def test_status_and_http_ledger_never_disclose_raw_mid_or_mailbox_but_disk
     """Regression test: raw RFC Message-ID & mailbox names never appear in status or HTTP ledger."""
     state_dir = tmp_path / "state"
     rt = ModularGatewayRuntime(state_dir=state_dir, workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     auth = GatewayAuthPolicy(
         tokens={"owner-secret": "owner:local"},
         allow_loopback_unauthenticated=True,
@@ -543,6 +553,8 @@ async def test_partial_settings_update_preserves_accounts_and_rules(tmp_path: Pa
     """Regression test: partial PUT /settings updates only supplied fields without dropping accounts/rules."""
     state_dir = tmp_path / "state"
     rt = ModularGatewayRuntime(state_dir=state_dir, workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     auth = GatewayAuthPolicy(
         tokens={"owner-secret": "owner:local"},
         allow_loopback_unauthenticated=True,
@@ -605,6 +617,8 @@ async def test_native_mail_auth_endpoint_disabled_by_default(tmp_path: Path) -> 
         allow_private_network_unauthenticated=True,
     )
     rt = ModularGatewayRuntime(state_dir=state_dir, workspace=tmp_path)
+    rt.plugin_runtime.install("mail-manager")
+    assert rt.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
     app = rt.build_app(auth=prod_auth)
     socket_path = state_dir / NATIVE_MAIL_SOCKET_RELPATH
     legacy_secret_path = state_dir / "run" / "mail-steward-native.secret"
@@ -696,6 +710,8 @@ async def test_native_scoped_mail_auth_handoff_save_reload_disable_and_denials(t
     with tempfile.TemporaryDirectory(prefix="ms-addon-", dir="/tmp") as short_dir:
         sock_file = Path(short_dir) / "mail-steward-native.sock"
         rt1 = ModularGatewayRuntime(state_dir=state_dir, workspace=tmp_path)
+        rt1.plugin_runtime.install("mail-manager")
+        assert rt1.plugin_runtime.set_enabled("mail-manager", True)["loaded"]
         rt1.mail_steward_auth = MailStewardNativeAuth(
             state_dir,
             enabled=True,

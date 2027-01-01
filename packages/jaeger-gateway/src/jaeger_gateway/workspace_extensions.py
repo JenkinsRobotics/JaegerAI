@@ -266,6 +266,7 @@ def _run_isolated_validation(plugin_dir: Path, entry_name: str | None, *, timeou
         "entry = sys.argv[2]\n"
         "class _Ctx:\n"
         "    def __init__(self):\n"
+        "        self.plugin_id = pdir.name\n"
         "        self.config = {}\n"
         "        self.hooks = {}\n"
         "        self.tools = []\n"

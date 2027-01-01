@@ -70,6 +70,15 @@ async def test_nexus_install_local_owner_only(tmp_path):
 @pytest.mark.parametrize(
     "prompt",
     [
+        "Composite the avatar over the screen recording",
+        "Overlay a green screen performance",
+        "Use composite_avatar",
+        "Scan my Insta360 footage",
+        "Export the stitched MP4",
+        "Run camera_intake",
+        "Prepare an upload for review",
+        "Check channel analytics",
+        "Schedule a video",
         "Edit my episode script",
         "Add narration to my video",
         "Finish the video for review",
