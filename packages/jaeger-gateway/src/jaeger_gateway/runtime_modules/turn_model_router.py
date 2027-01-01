@@ -124,7 +124,7 @@ def resolve_model_reasoning_effort(
                 candidate = raw_data.get(mid)
                 if not isinstance(candidate, Mapping) and base_slug != mid:
                     candidate = raw_data.get(base_slug)
-                if not isinstance(candidate, Mapping):
+                if not isinstance(candidate, Mapping) and ":" not in mid:
                     for key, val in raw_data.items():
                         if not isinstance(key, str) or not isinstance(val, Mapping):
                             continue

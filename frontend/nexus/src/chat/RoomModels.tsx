@@ -1,3 +1,4 @@
+import { modelTitle } from '../gateway/modelCatalog.ts';
 import { useEffect, useState } from 'react';
 import type { ModelInfo } from '../gateway/types.ts';
 import { CONVERSATION_MODE_OPTIONS } from './GroupRoomControls.tsx';
@@ -94,7 +95,7 @@ export function GroupCreator({agents, load, busy, submit}: Props) {
             next[other] = locks[a.id];
           choose(next);
         }}>
-          {models?.map(m => <option key={m.id} value={m.id}>{m.roomCompany} · {m.id}</option>)}
+          {models?.map(m => <option key={m.id} value={m.id}>{modelTitle(m)}</option>)}
         </select>
       </label>)}
     </details>}

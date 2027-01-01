@@ -231,8 +231,10 @@ def models_info(rt: Any) -> dict[str, Any]:
         caps = model_capabilities(mid, provider=norm_provider)
         raw_efforts = entry.get("supported_efforts")
         if isinstance(raw_efforts, list) and raw_efforts:
-            caps["reasoning_efforts"] = list(raw_efforts)
-            caps["reasoning"] = True
+            # Only expose levels both discovery and the transport support.
+            caps["reasoning_efforts"] = [e for e in caps["reasoning_efforts"] if e in raw_efforts]
+            caps["reasoning"] = bool(caps["reasoning_efforts"])
+        caps["can_disable_reasoning"] = "none" in caps["reasoning_efforts"]
         if isinstance(entry.get("context_window"), int) and entry["context_window"] > 0:
             caps["context_tokens"] = int(entry["context_window"])
         if not chat_capable:

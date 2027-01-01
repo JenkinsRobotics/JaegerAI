@@ -1,230 +1,135 @@
-import { useEffect, useState } from 'react'
-import type { ModelInfo, RoutingInfo } from '../gateway/types'
-import type { TabProps } from './shared'
-
-type Agent = { id: string; name: string }
-type Choice = { provider: string; model: string }
-type Data = Record<string, unknown>
-const empty = { provider: '', model: '' }
-const more = [
-  ['auxiliary', 'Auxiliary models', 'Vision, compression, web extraction and background tasks'],
-  ['delegation', 'Delegation', 'Model, provider and routing rules for delegated subagents'],
-  ['moa', 'Mixture of agents', 'Combine reference models with an aggregator preset'],
-]
-
-function choice(value: unknown): Choice | undefined {
-  const row = value as Data | null
-  if (typeof row?.provider === 'string' && typeof row.model === 'string' && row.provider && row.model)
-    return { provider: row.provider, model: row.model }
-}
-
-function Picker({ models, label, value, change }: {
-  models: ModelInfo[]; label: string; value: Choice; change: (next: Choice) => void
-}) {
-  const providers = new Map(models.map(m => [m.provider, m.providerLabel || m.provider]))
-  const options = models.filter(m => m.provider === value.provider)
-  return <>
-    <select aria-label={`${label} provider`} value={value.provider}
-      onChange={e => change({ provider: e.target.value, model: '' })}>
-      <option value="" disabled>Choose provider</option>
-      {value.provider && !providers.has(value.provider) && <option>{value.provider}</option>}
-      {[...providers].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-    </select>
-    <select aria-label={`${label} model`} value={value.model} disabled={!value.provider}
-      onChange={e => change({ ...value, model: e.target.value })}>
-      <option value="" disabled>Choose model</option>
-      {value.model && !options.some(m => m.id === value.model) && <option>{value.model}</option>}
-      {options.map(m => <option key={m.id} value={m.id}>{m.label || m.id}</option>)}
-    </select>
-  </>
-}
+import { useEffect, useState } from 'react';
+import { listTeammates, patchTeammate, type TeammateRecord } from '../gateway/agentsManageClient.ts';
+import { modelTitle, providerName, selectable } from '../gateway/modelCatalog.ts';
+import type { ModelInfo, RoutingInfo } from '../gateway/types.ts';
+import { ModelSelect } from '../ui/ModelSelect.tsx';
+import { effortLevels, fullEffortLabel } from '../chat/composer-model.ts';
+import type { TabProps } from './shared.ts';
 
 export default function Page({gateway, open}: TabProps) {
-  const [models, setModels] = useState<ModelInfo[]>([])
-  const [agents, setAgents] = useState<Agent[]>([])
-  const [routing, setGatewaySnapshot] = useState<RoutingInfo>()
-  const [id, setId] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [refresh, setRefresh] = useState(0)
-  const [busy, setBusy] = useState(false)
-  const agent = agents.find(a => a.id === id)
-
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [agents, setAgents] = useState<TeammateRecord[]>([]);
+  const [primary, setPrimary] = useState('Primary agent');
+  const [route, setRoute] = useState<RoutingInfo>();
+  const [id, select] = useState('');
+  const [refresh, reload] = useState(0);
+  const [busy, wait] = useState(true);
+  const [errors, report] = useState('');
   useEffect(() => {
-    let active = true
-    setLoading(true)
-    setId('')
-    Promise.allSettled([
-      Promise.resolve().then(() => gateway?.listModels(refresh > 0)),
-      Promise.resolve().then(() => gateway?.getRouting()),
-      Promise.resolve().then(() => gateway?.navigation?.agents()),
-    ]).then(([catalog, route, roster]) => {
-      if (!active) return
-      setModels(catalog.status === 'fulfilled' && Array.isArray(catalog.value)
-        ? catalog.value.filter(m => m?.id && m.provider) : [])
-      setGatewaySnapshot(route.status === 'fulfilled' ? route.value : undefined)
-      setAgents(roster.status === 'fulfilled' && Array.isArray(roster.value) ? roster.value : [])
-      setLoading(false)
-    })
-    return () => { active = false }
-  }, [gateway, refresh])
+    let live = true;
+    wait(true);
+    report('');
+    Promise.allSettled([gateway.listModels(refresh > 0), gateway.getRouting(), listTeammates(), gateway.getIdentity?.()])
+      .then(([catalog, routing, team, identity]) => {
+        if (!live) return;
+        const rows = team.status === 'fulfilled' ? team.value.filter(t => !t.retired && t.backend === 'jaeger_loop') : [];
+        setAgents(rows);
+        select(prev => rows.some(t => t.teammate_id === prev) ? prev : '');
+        setModels(catalog.status === 'fulfilled' ? catalog.value : []);
+        setRoute(routing.status === 'fulfilled' ? routing.value : undefined);
+        setPrimary(identity.status === 'fulfilled' && identity.value?.identity.ai_name || 'Primary agent');
+        report([catalog.status === 'rejected' && 'Catalog unavailable.', routing.status === 'rejected' && 'Routing unavailable.',
+          team.status === 'rejected' && 'Teammates unavailable.'].filter(Boolean).join(' '));
+        wait(false);
+      });
+    return () => {live = false;};
+  }, [gateway, refresh]);
 
+  const agent = agents.find(t => t.teammate_id === id);
+  const current = agent ? agent.model_override : route?.primary || '';
+  const name = agent?.name || primary;
+  async function apply(model: string) {
+    if (agent) {
+      const updated = await patchTeammate(id, {model});
+      const fresh = (await listTeammates()).find(t => t.teammate_id === id);
+      if (updated.teammate_id !== id || !fresh || fresh.model_override !== model) throw Error();
+      setAgents(prev => prev.map(t => t.teammate_id === id ? fresh : t));
+    } else {
+      if (id || !model || !route) throw Error();
+      await gateway.setRouting({primary:model, primary_pinned:true});
+      const fresh = await gateway.getRouting();
+      if (fresh.primary !== model || !fresh.primaryPinned) throw Error();
+      setRoute(fresh);
+    }
+  }
   return <>
-    <section><h2>Model scope</h2><div className="ns-card">
+    <section><h2>Agent models</h2><div className="ns-card">
       <div className="ns-line"><div><strong>Agent</strong>
-        <p>{loading ? 'Loading…' : agents.length ? 'Changes apply only to the selected agent.' : 'Agent list unavailable.'}</p></div>
-        <select aria-label="Agent" value={id} disabled={busy || loading || !agents.length} onChange={e => setId(e.target.value)}>
-          <option value="">Jaeger gateway (read only)</option>
-          {agents.map(a => <option key={a.id} value={a.id}>{a.name} ({a.id})</option>)}
+        <p>{agent ? 'Only this teammate’s default changes.' : 'The primary agent shares the gateway default with teammates who inherit it.'} Chat overrides take priority.</p></div>
+        <select aria-label="Agent" disabled={busy} value={id} onChange={e => select(e.target.value)}>
+          <option value="">{primary} · Gateway default</option>
+          {agents.map(t => <option key={t.teammate_id} value={t.teammate_id}>{t.name}</option>)}
         </select>
-        <button disabled={busy || loading} onClick={() => setRefresh(v => v + 1)}>Refresh</button>
+        <button disabled={busy} onClick={() => reload(v => v+1)}>Refresh</button>
       </div>
-      <div className="ns-line"><div><strong>Providers</strong>
-        <p>{!loading && !models.length ? 'Provider catalog unavailable.' : 'Manage provider connections.'}</p></div>
-        <button disabled={busy} onClick={() => open('providers')}>Manage providers</button></div>
+      {errors && <p role="alert">{errors}</p>}
+      {route && <Editor key={id+'-'+refresh} {...{gateway,models,current,route,name,busy,wait,apply}} teammate={!!agent}/>}
+      {!route && busy && <p role="status">Loading models…</p>}
     </div></section>
-    {!loading && <Editor key={id} gateway={gateway} agent={agent} models={models} routing={routing} busy={busy} setBusy={setBusy} />}
-  </>
+    <section><h2>Connections and routing</h2><div className="ns-card">
+      <div className="ns-line"><div><strong>Providers</strong><p>{models.filter(selectable).length} available chat models</p></div>
+        <button disabled={busy} onClick={() => open('providers')}>Manage providers</button></div>
+      <div className="ns-line"><div><strong>Fallback and task routing</strong><p>Shared gateway settings</p></div>
+        <button disabled={busy} onClick={() => open('control-plane')}>Control plane</button></div>
+    </div></section>
+  </>;
 }
 
-function Editor({ gateway, agent, models, routing, busy, setBusy }: {
-  gateway: TabProps['gateway']; agent?: Agent; models: ModelInfo[]; routing?: RoutingInfo
-  busy: boolean; setBusy: (busy: boolean) => void
+function Editor({gateway, models, current, route, name, busy, wait, apply, teammate}: {
+  gateway:TabProps['gateway']; models:ModelInfo[]; current:string; route:RoutingInfo; name:string;
+  busy:boolean; wait:(v:boolean)=>void; apply:(id:string)=>Promise<void>; teammate:boolean;
 }) {
-  const [snapshot, setSnapshot] = useState<Data>()
-  const [draft, setDraft] = useState<Choice>(empty)
-  const [rows, setRows] = useState<Choice[]>([])
-  const [notice, setNotice] = useState('')
-  const [detail, setDetail] = useState('')
-  const [context, setContext] = useState('')
-  const settings = gateway?.settings
-  const agentId = agent?.id
-  const main = choice(snapshot?.main)
-  const applied = models.find(m => m.id === main?.model && m.provider === main?.provider)
-  const caps = applied?.capabilities
-  const fallbacks = snapshot?.fallbacks
-  const editable = Array.isArray(fallbacks) && fallbacks.every(item => choice(item))
-  const valid = (c: Choice) => models.some(m => m.id === c.model && m.provider === c.provider)
-  const describe = (c: Choice) => `${c.provider} / ${c.model}`
-  const title = agent ? `${agent.name} (${agent.id})` : 'Jaeger gateway'
-
-  // The gateway route is not an agent default. Only accept a matching scoped snapshot.
-  async function readScope() {
-    if (!settings || !agentId) throw Error()
-    const result = await settings.action('models', 'get-agent-models', { agent_id: agentId })
-    if (result.agent_id !== agentId || result.ok === false || result.error) throw Error()
-    return result
-  }
-  function display(data: Data) {
-    setSnapshot(data)
-    setDraft(choice(data.main) ?? empty)
-    setRows(Array.isArray(data.fallbacks) ? data.fallbacks.map(item => choice(item) ?? empty) : [])
-    setContext(typeof data.model_context_length === 'number' ? String(data.model_context_length) : '')
-  }
-  useEffect(() => {
-    if (!agentId) return
-    let active = true
-    setNotice('Loading agent settings…')
-    readScope().then(data => {
-      if (active) { display(data); setNotice('') }
-    }).catch(() => { if (active) setNotice('Model settings unavailable for this agent.') })
-    return () => { active = false }
-  }, [agentId, settings])
-
-  async function apply(field: string, value: unknown, description: string) {
-    if (!agentId || !settings || !snapshot || busy) return
-    if (!window.confirm(`${title} only: ${description}?`)) return
-    setBusy(true)
-    setDetail('')
-    setNotice('Checking agent settings…')
+  const [draft, change] = useState(current);
+  const [provider, filter] = useState('');
+  const [notice, show] = useState('');
+  const options = models.filter(selectable);
+  const providers = new Map(options.map(m => [m.provider, providerName(m)]));
+  const visible = options.filter(m => !provider || provider === m.provider);
+  const inherited = teammate && !draft;
+  const choice = options.find(m => m.id === (inherited ? route.primary : draft));
+  const saved = models.find(m => m.id === (current || route.primary));
+  const title = choice ? modelTitle(choice) : '';
+  const canSave = draft !== current && (inherited || !!choice);
+  async function run(test: boolean) {
+    if (busy || (test ? !choice : !canSave)) return;
+    if (!test && !window.confirm(teammate ? 'Set '+name+' to '+(inherited?'inherit the gateway default':title)+'?' :
+      'Pin '+title+' for '+name+' and all chats inheriting the gateway default?')) return;
+    wait(true);
+    show(test ? 'Waiting for '+title+'…' : 'Checking saved model…');
     try {
-      const result = await settings.action('models', 'update-agent-model', {
-        agent_id: agentId, field, value,
-      })
-      if (result.ok !== true || result.agent_id !== agentId || result.error) throw Error()
-      const fresh = await readScope()
-      display(fresh)
-      const actual = field === 'main' ? choice(fresh.main) : field === 'fallbacks' && Array.isArray(fresh.fallbacks)
-        ? fresh.fallbacks.map(choice) : fresh[field]
-      setNotice(JSON.stringify(actual) === JSON.stringify(value) ? 'Agent setting confirmed.' : 'Change not confirmed. Showing current settings.')
-    } catch { setNotice('Change unavailable or unconfirmed. Refresh to check the agent’s settings.') }
-    finally { setBusy(false) }
+      if (test && choice) {
+        const ok = await gateway.checkChatModel?.(choice.id);
+        show(ok ? title+' replied.' : 'No verified reply from '+title+'. Check Providers.');
+      } else {
+        await apply(draft);
+        show('Saved and confirmed for '+name+'.');
+      }
+    } catch { show(test ? 'Model test failed. Check Providers.' : 'Save unconfirmed. Refresh to check the current model.'); }
+    finally { wait(false); }
   }
-
-  function preference(field: string, label: string, values?: string[]) {
-    const current = snapshot?.[field]
-    if (!values?.length) return null
-    return <div className="ns-line"><div><strong>{label}</strong></div>
-      <select aria-label={label} disabled={busy} value={typeof current === 'string' ? current : ''}
-        onChange={e => void apply(field, e.target.value, `Set ${label} to ${e.target.value}`)}>
-        <option value="" disabled>Not reported</option>
-        {typeof current === 'string' && !values.includes(current) && <option>{current}</option>}
-        {values.map(v => <option key={v}>{v}</option>)}
-      </select></div>
-  }
-
-  async function showDetail(key: string) {
-    setDetail(key)
-    if (!agentId || !settings) { setNotice('Select an agent with model settings access.'); return }
-    setBusy(true)
-    setNotice('Loading…')
-    try {
-      const data = await settings.action('models', key, { agent_id: agentId })
-      if (data.agent_id !== agentId || data.ok !== true || data.error || typeof data.summary !== 'string' || !data.summary) throw Error()
-      setNotice(data.summary)
-    } catch { setNotice('These settings are unavailable for this agent.') }
-    finally { setBusy(false) }
-  }
-
   return <>
-    <section><h2>Main model</h2><div className="ns-card">
-      <div className="ns-line"><div><strong>{title}</strong>
-        <p>{agent ? main ? describe(main) : 'Main model not reported' : routing?.primary || 'Gateway model unavailable'}</p></div></div>
-      {agent && <div className="ns-line"><div><strong>Provider and model</strong><p>Review the selection before applying.</p></div>
-        <fieldset disabled={busy || !snapshot}><Picker models={models} label="Main" value={draft} change={setDraft} /></fieldset>
-        <button disabled={busy || !snapshot || !valid(draft) || (main?.model === draft.model && main.provider === draft.provider)}
-          onClick={() => void apply('main', draft, `Use ${describe(draft)} as the main model`)}>Apply</button></div>}
-      {!detail && notice && <div className="ns-line" role="status">{notice}</div>}
-    </div></section>
-    <section><h2>Fallback models</h2><div className="ns-card">
-      {editable ? <>
-        {rows.map((row, index) => {
-          const label = `Fallback ${index + 1}`
-          function move(delta: number) {
-            const next = [...rows]
-            next.splice(index, 1)
-            next.splice(index + delta, 0, row)
-            setRows(next)
-          }
-          return <div className="ns-line" key={index}><div><strong>{label}</strong></div>
-            <fieldset disabled={busy}>
-              <Picker label={label} models={models} value={row} change={next => setRows(rows.map((r,i) => index === i ? next : r))} />
-              <button aria-label={`Move ${label} up`} disabled={!index} onClick={() => move(-1)}>↑</button>
-              <button aria-label={`Move ${label} down`} disabled={index === rows.length - 1} onClick={() => move(1)}>↓</button>
-              <button aria-label={`Remove ${label}`} onClick={() => setRows(rows.filter((_,i) => i !== index))}>Remove</button>
-            </fieldset></div>
-        })}
-        <div className="ns-line"><div><strong>Try in order</strong><p>{rows.length ? 'First available model wins.' : 'No fallback selected.'}</p></div>
-          <button disabled={busy || !models.length} onClick={() => setRows([...rows, empty])}>Add fallback</button>
-          <button disabled={busy || !rows.every(valid) || JSON.stringify(rows) === JSON.stringify(fallbacks.map(choice))}
-            onClick={() => void apply('fallbacks', rows, rows.length ? `Set fallback order to ${rows.map(describe).join(' → ')}` : 'Remove all fallbacks')}>Apply fallbacks</button></div>
-      </> : <div className="ns-line"><div><strong>{title}</strong><p>{(!agent && routing?.fallback) || 'Fallback settings unavailable'}</p></div></div>}
-    </div></section>
-    <section><h2>Model defaults</h2><div className="ns-card">
-      {preference('reasoning_effort', 'Reasoning effort', caps?.reasoning_efforts)}
-      {preference('service_tier', 'Speed', caps?.service_tiers ?? (caps?.fast ? ['normal', 'fast'] : undefined))}
-      <div className="ns-line"><div><strong>Context window</strong>
-        <p>{caps?.context_tokens ? `Model limit: ${caps.context_tokens} tokens` : agent ? 'Model limit not reported.' : 'Select an agent to edit defaults.'}</p></div>
-        {snapshot && <><input aria-label="Context window in tokens" type="number" min={1} max={caps?.context_tokens} disabled={busy}
-          value={context} onChange={e => setContext(e.target.value)} />
-          <button disabled={busy || !Number.isSafeInteger(+context) || +context < 1 || +context === snapshot.model_context_length || +context > (caps?.context_tokens ?? Infinity)}
-            onClick={() => void apply('model_context_length', +context, `Set context window to ${context} tokens`)}>Apply</button></>}
-      </div>
-    </div></section>
-    <section><h2>More model settings</h2><div className="ns-card">
-      {more.map(([key, name, description]) => <div className="ns-line" key={key}>
-        <div><strong>{name}</strong><p>{description}</p>{detail === key && <p role="status">{notice}</p>}</div>
-        <button aria-label={`Open ${name}`} disabled={busy} onClick={() => void showDetail(key)}>Open</button>
-      </div>)}
-    </div></section>
-  </>
+    <div className="ns-line"><div><strong>Current model</strong><p>{!current && teammate && 'Inherited · '}{saved ? modelTitle(saved) : current || route.primary}</p></div></div>
+    <div className="ns-line"><strong>Provider</strong>
+      <select aria-label="Provider" value={provider} disabled={busy} onChange={e => {
+        const next = e.target.value;
+        filter(next); show('');
+        if (next && choice?.provider !== next) change(options.find(m => m.provider === next)?.id || '');
+      }}>
+        <option value="">All providers</option>
+        {[...providers].map(([id,label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+    </div>
+    <div className="ns-line"><div><strong>Model</strong>
+      {choice && <p>{providerName(choice)}{choice.capabilities?.context_tokens && ' · '+choice.capabilities.context_tokens.toLocaleString()+' tokens'}</p>}
+      {!!effortLevels(choice).length && <p>Effort · {effortLevels(choice).map(fullEffortLabel).join(', ')}</p>}
+    </div>
+      <ModelSelect models={visible} label="Model" value={draft} change={v => {change(v);show('');if (!v) filter('');}}
+        disabled={busy} inherit={teammate ? 'Use gateway default' : undefined}/>
+      <button disabled={busy || !canSave} onClick={() => void run(false)}>Apply</button>
+    </div>
+    {gateway.checkChatModel && <div className="ns-line"><div><strong>Live check</strong>
+      <p>Sends “Reply with OK” to the selected model. Uses provider quota and leaves defaults unchanged.</p></div>
+      <button disabled={busy || !choice} onClick={() => void run(true)}>Test model</button></div>}
+    {notice && <div className="ns-line" role="status">{notice}</div>}
+  </>;
 }

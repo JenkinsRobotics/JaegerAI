@@ -317,19 +317,17 @@ export class ChatController {
     }
   }
 
+  private routeRevision = 0;
   async followDefault():Promise<boolean>{
-    const sid=this.state.sessionId;
-    const routing=await this.gateway.composer?.followDefault?.(sid);
-    if(!routing||this.state.sessionId!==sid)return false;
-    this.dispatch({type:'routing.set',routing});
-    return true;
+    return !!await this.setPrimary('auto');
   }
 
   async refreshRouting(sessionId?: string | null): Promise<void> {
     const sid = sessionId !== undefined ? sessionId : this.state.sessionId;
     try {
+      const revision = ++this.routeRevision;
       const routing = await this.gateway.getRouting(sid);
-      if (this.state.sessionId !== sid) return;
+      if (revision !== this.routeRevision || this.state.sessionId !== sid) return;
       this.dispatch({ type: 'routing.set', routing });
     } catch {
       // keep the last known routing
@@ -337,19 +335,26 @@ export class ChatController {
   }
 
   /** Change only this conversation's model; never silently change the shared default. */
-  async setPrimary(modelId: string): Promise<RoutingInfo | null> {
+  async setPrimary(modelId: string, effort?: Effort): Promise<RoutingInfo | null> {
     try {
-      const sid=this.state.sessionId;
-      const provider=this.state.models.find(m=>m.id===modelId)?.provider??'Custom';
+      const model=this.state.models.find(m=>m.id===modelId);
+      if(modelId!=='auto' && (!model || model.available===false || model.chatCapable===false))return null;
+      if(effort && !model?.capabilities?.reasoning_efforts?.includes(effort))return null;
+      const sid=this.state.sessionId || (this.state.sessionsLoaded && model ? await this.ensureSession() : null);
+      if(!sid || sid!==this.state.sessionId)return null;
+      const provider=model?.provider??'Custom';
       let routing:RoutingInfo;
       if(modelId==='auto'){
         if(!this.gateway.composer?.followDefault)throw Error('Chat default selection unavailable');
         routing=await this.gateway.composer.followDefault(sid);
       }else{
         if(!this.gateway.composer?.selectModel)throw Error('Chat selection unavailable');
-        routing=await this.gateway.composer.selectModel(sid,provider,modelId);
+        routing=effort ? await this.gateway.composer.selectModel(sid,provider,modelId,effort)
+          : await this.gateway.composer.selectModel(sid,provider,modelId);
+        if(routing.primary!==modelId || (effort && routing.session_effort!==effort))return null;
       }
       if(sid!==this.state.sessionId)return null;
+      this.routeRevision++;
       this.dispatch({ type: 'routing.set', routing });
       return routing;
     } catch (e) {
@@ -785,16 +790,8 @@ export class ChatController {
     if (!this.state.models.length) await this.refreshModels();
     return this.state.models;
   }
-  /** Change the thinking effort through the gateway and report whether it saved. */
   async setEffort(effort: Effort): Promise<boolean> {
-    try {
-      const routing = await this.gateway.setRouting({ reasoning_effort: effort });
-      // Count it as saved only when the gateway echoes the chosen value back.
-      const saved = (routing as { reasoning_effort?: unknown } | null)?.reasoning_effort === effort;
-      if (saved) this.dispatch({ type: 'routing.set', routing });
-      return saved;
-    } catch {
-      return false;
-    }
+    const id = this.state.routing?.primary;
+    return !!id && !!await this.setPrimary(id, effort);
   }
 }

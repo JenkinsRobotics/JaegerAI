@@ -62,3 +62,17 @@ export function effortTitle(save: EffortSave | null): string {
 export function effortNeedsSave(saved: Effort, save: EffortSave | null, chosen: Effort): boolean {
   return chosen !== visibleEffort(saved, save) && save?.state !== 'saving';
 }
+
+export function effortLevels(model?: import('../gateway/types.ts').ModelInfo) {
+  const levels = model?.capabilities?.reasoning_efforts;
+  return model?.available === false ? [] : EFFORTS.filter(e => levels?.includes(e));
+}
+
+export function effectiveEffort(levels: readonly Effort[], value: unknown): Effort {
+  const requested = effortFromValue(value);
+  return levels.filter(e => EFFORTS.indexOf(e) <= EFFORTS.indexOf(requested)).at(-1) ?? levels[0] ?? DEFAULT_EFFORT;
+}
+
+export function fullEffortLabel(e: Effort) {
+  return e === 'xhigh' ? 'Extra high' : e === 'medium' ? 'Medium' : e === 'minimal' ? 'Minimal' : effortLabel(e);
+}

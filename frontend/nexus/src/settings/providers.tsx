@@ -1,3 +1,4 @@
+import { providerName, selectable } from '../gateway/modelCatalog.ts';
 import { useEffect, useState } from 'react'
 import { Intelligence } from '../Intelligence.tsx'
 import type { TabProps } from './shared'
@@ -5,7 +6,7 @@ import type { TabProps } from './shared'
 type Model = Awaited<ReturnType<NonNullable<TabProps['gateway']>['listModels']>>[number]
 type Provider = {
   id: string; name: string; models: Model[]; connected?: boolean; configured?: boolean;
-  external?: boolean; split?: boolean; quotaPct?: number; quotaResetAt?: number; advisory?: string;
+  usesKey?: boolean; external?: boolean; split?: boolean; quotaPct?: number; quotaResetAt?: number; advisory?: string;
 }
 const views = ['Accounts', 'API keys', 'Custom endpoints', 'Local models'] as const
 type View = typeof views[number]
@@ -18,9 +19,10 @@ function group(models: Model[], metadata: unknown) {
   if (Array.isArray(metadata)) for (const row of metadata) {
     if (!row || typeof row.id !== 'string' || !row.id) continue
     providers.set(row.id, {
-      id: row.id, name: typeof row.label === 'string' && row.label || row.id, models: [],
+      id: row.id, name: providerName({ provider: row.id, providerLabel: row.label }), models: [],
       connected: typeof row.connected === 'boolean' ? row.connected : undefined,
       configured: typeof row.key_configured === 'boolean' ? row.key_configured : undefined,
+      usesKey: row.flow === 'api_key',
       external: row.flow === 'external' || row.inherited === true, split: row.split_sign_out === true,
       quotaPct: typeof row.quota_remaining_pct === 'number' ? row.quota_remaining_pct : undefined,
       quotaResetAt: typeof row.quota_reset_at === 'number' ? row.quota_reset_at : undefined,
@@ -31,7 +33,7 @@ function group(models: Model[], metadata: unknown) {
     const rawId = model.provider
     if (!rawId) continue
     const id = providers.has(rawId) ? rawId : (PROVIDER_ID_ALIAS[rawId] && providers.has(PROVIDER_ID_ALIAS[rawId]) ? PROVIDER_ID_ALIAS[rawId] : rawId)
-    const provider: Provider = providers.get(id) ?? { id, name: model.providerLabel || id, models: [] }
+    const provider: Provider = providers.get(id) ?? { id, name: providerName(model), models: [] }
     provider.models.push(model)
     providers.set(id, provider)
   }
@@ -125,7 +127,8 @@ export default function Page({gateway,open}:TabProps) {
   const providers = group(models, metadata.providers)
   const local = models.filter(model => model.isCloud === false)
   const endpoints = Array.isArray(metadata.endpoints) ? metadata.endpoints.filter(e => e && typeof e.id === 'string' && typeof e.name === 'string') : []
-  const others = providers.filter(p => !p.configured && `${p.name} ${p.id}`.toLowerCase().includes(query.trim().toLowerCase()))
+  const keys = providers.filter(p => p.usesKey)
+  const others = keys.filter(p => !p.configured && `${p.name} ${p.id}`.toLowerCase().includes(query.trim().toLowerCase()))
   function show(next: View) {
     setView(next)
     setNotice('')
@@ -141,7 +144,7 @@ export default function Page({gateway,open}:TabProps) {
     try {
       const result = await client?.settings?.action('providers', command, input)
       if (result?.ok !== true || result.available === false) {
-        setNotice(`${label} is unavailable for this Jaeger gateway.`)
+        setNotice(command === 'connect' ? 'No active connection found. Complete provider setup first.' : 'Action unavailable on this gateway.')
       } else {
         setNotice(result.revoked === false ? 'Remote access could not be revoked.' : 'Check the refreshed provider status to confirm the change.')
         refresh(value => value + 1)
@@ -175,14 +178,17 @@ export default function Page({gateway,open}:TabProps) {
       {!loading && view === 'Accounts' && <>
         {!providers.length && <div className="ns-line"><p>Provider accounts unavailable.</p></div>}
         {providers.map(p => <div className="ns-line" key={p.id}>
-          <div><strong>{p.name}</strong>{p.name !== p.id && <small> · {p.id}</small>}<p>{p.connected === undefined ? 'Connection unknown' : p.connected ? 'Connected' : 'Not connected'}{p.external && ' · Managed externally'}{typeof p.quotaPct === 'number' && ` · ${Math.round(p.quotaPct)}% left`}{p.quotaResetAt ? ` · resets ${new Date(p.quotaResetAt * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}</p>
+          <div><strong>{p.name}</strong><p>{p.connected === undefined ? 'Connection unknown' : p.connected ? 'Connected' : 'Not connected'}{p.external && ' · Managed externally'}{typeof p.quotaPct === 'number' && ` · ${Math.round(p.quotaPct)}% left`}{p.quotaResetAt ? ` · resets ${new Date(p.quotaResetAt * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}</p>
+            {p.id === 'google-ai-ultra' && !p.connected && <p>Requires a Google OAuth client and an active grant for Jaeger. Antigravity sign-in is separate.</p>}
+            {p.id === 'agy-gemini' && p.models.some(m => m.id.includes('orchestrator')) && <p>Gemini Orchestrator models come from Antigravity and have no manual effort setting.</p>}
             {p.advisory && <p>{p.advisory}</p>}
-            {!!p.models.length && <details><summary>Catalog models ({p.models.length})</summary>{p.models.map(m => <p key={m.id}>{m.label || m.id}</p>)}</details>}
+            {p.connected && !p.models.some(selectable) && <p>No available chat models</p>}
+            {!!p.models.length && <details><summary>Catalog models ({p.models.length})</summary>{p.models.map(m => <p key={m.id}>{m.label || m.id}{!selectable(m) && ' · Unavailable'}</p>)}</details>}
           </div>
-          {p.configured ? <button onClick={() => { show('API keys'); expand(p.id) }}>API keys</button> : !p.external && (p.connected ? <div>
+          {p.usesKey ? <button onClick={() => { show('API keys'); setAdding(!p.configured); setQuery(p.name); expand(p.id) }}>API keys</button> : !p.external && (p.connected ? <div>
             {p.split && <button disabled={busy} onClick={() => action('sign_out', 'Sign out locally', {provider:p.id}, p.name)}>Sign out locally</button>}
             <button disabled={busy} onClick={() => action('disconnect', 'Disconnect', {provider:p.id}, p.name)}>Disconnect</button>
-          </div> : <button disabled={busy} onClick={() => action('connect', 'Connect account', {provider:p.id})}>Connect account</button>)}
+          </div> : <button disabled={busy} onClick={() => action('connect', 'Connect account', {provider:p.id})}>Recheck connection</button>)}
         </div>)}
         <div className="ns-line"><button onClick={() => { show('API keys'); setAdding(true) }}>Use an API key</button><button onClick={() => show('Local models')}>Local models</button></div>
         {!!authChecks.length && <div className="ns-line"><div><strong>Credential health</strong>
@@ -190,8 +196,8 @@ export default function Page({gateway,open}:TabProps) {
         </div></div>}
       </>}
       {!loading && view === 'API keys' && <>
-        {!providers.some(p => p.configured) && <div className="ns-line"><p>No configured keys confirmed by Jaeger.</p></div>}
-        {providers.filter(p => p.configured).map(keyRow)}
+        {!keys.some(p => p.configured) && <div className="ns-line"><p>No configured keys confirmed by Jaeger.</p></div>}
+        {keys.filter(p => p.configured).map(keyRow)}
         <div className="ns-line"><button aria-expanded={adding} onClick={() => setAdding(!adding)}>{adding ? 'Cancel' : '+ Add key'}</button></div>
         {adding && <>
           <div className="ns-line"><input type="search" aria-label="Search providers" placeholder="Search providers" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setQuery('') }}/><button onClick={() => show('Custom endpoints')}>Custom endpoint</button></div>

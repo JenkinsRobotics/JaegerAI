@@ -6,17 +6,18 @@ import { summarizeAlertPill } from './routine-filter.ts';
 
 export function ModelReceipt({value}: {value:unknown}) {
   if (!value || typeof value !== 'object') return null;
-  const {requested_model, served_model, resolved_model, task_route, fallback_occurred, hinted_skills} = value as Record<string, unknown>;
+  const {requested_model, served_model, resolved_model, task_route, fallback_occurred, hinted_skills, adapter_effort} = value as Record<string, unknown>;
   const served = typeof served_model === 'string' && served_model;
   const hints = Array.isArray(hinted_skills) ? hinted_skills.filter(v => typeof v === 'string').slice(0,3) : [];
   const id = served || resolved_model;
   if (typeof id !== 'string' || !id) return null;
   return <small className="nx-chat-meta-time" style={{whiteSpace:'normal', overflowWrap:'anywhere'}}>
     {served ? 'Served by ' : 'Routed to '}{id}
-    {typeof task_route === 'string' && task_route !== 'default' && ' · ' + task_route}
+    {typeof adapter_effort === 'string' && adapter_effort && ' · Effort ' + adapter_effort}
+    {typeof task_route === 'string' && !['default','client','session_override'].includes(task_route) && ' · ' + task_route}
     {fallback_occurred === true && ' · fallback'}
     {hints.length > 0 && ' · Suggested skills ' + hints.join(', ')}
-    {typeof requested_model === 'string' && requested_model && requested_model !== id && ' · requested ' + requested_model}
+    {typeof requested_model === 'string' && requested_model && requested_model !== id && !(requested_model === resolved_model && requested_model.endsWith(':'+id)) && ' · requested ' + requested_model}
   </small>;
 }
 

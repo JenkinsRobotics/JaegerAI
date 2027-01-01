@@ -1,3 +1,4 @@
+import { modelTitle } from '../gateway/modelCatalog.ts';
 import { WorkspaceDock } from './WorkspaceDock.tsx';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { AudioLines, ChevronDown, Mic, Plus, FileText, FolderOpen, Link, Check, ListPlus, CornerUpRight, Square, X } from 'lucide-react';
@@ -10,7 +11,7 @@ import { type Attachment, safeLink, withAttachments } from './bar.ts';
 import './bar.css';
 import { isStreaming, type ChatState } from './state.ts';
 import type { ModelInfo, RoutingInfo, SessionInteractiveMode, SlashCommandSpec } from '../gateway/index.ts';
-import { EFFORTS, effortFromValue, effortLabel, effortNeedsSave, effortTitle, visibleEffort, type Effort, type EffortSave } from './composer-model.ts';
+import { effortLevels, effectiveEffort, fullEffortLabel as effortLabel, effortNeedsSave, effortTitle, visibleEffort, type Effort, type EffortSave } from './composer-model.ts';
 import { composerDraftStore, type QueuedMessage } from './composer-store.ts';
 import { decideQueueDrain } from './queue-drain.ts';
 import './composer.css';
@@ -30,11 +31,7 @@ export type ComposerProps = {
   holdSend?: boolean;
   onPickModel: (modelId: string) => Promise<boolean>;
   onOpenModels?: () => Promise<ModelInfo[]>;
-  /**
-   * Change the reasoning effort: the gateway's setRouting({ reasoning_effort }) and true when it took the value.
-   * The component reads the current value from `state.routing` (getRouting()); without this prop a choice
-   * cannot be saved and the control reports that it could not change the effort.
-   */
+  /** Pin the current model and its effort to this chat. */
   onSetEffort?: (effort: Effort) => Promise<boolean> | boolean | void;
   /** Optional pinned delegative plan/steering bar docked cleanly above the floating lens. */
   planBar?: ReactNode;
@@ -158,7 +155,11 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
   const awaitingApproval = state.turnState === 'waiting_approval' || state.openRequest !== null;
   const offline = !!disabled;
   const current = currentModel(state.models, state.routing);
-  const savedEffort = effortFromValue(state.routing?.reasoning_effort);
+  const active = state.models.find(m => m.id === state.routing?.primary);
+  const levels = effortLevels(active);
+  const compactName = current.replace(/^Claude /, '').replace(/^Gemini Orchestrator \((.+)\)$/, '$1 Orch.');
+  const savedEffort = effectiveEffort(levels, state.routing?.session_effort || active?.options?.effort || state.routing?.reasoning_effort);
+  useEffect(() => { setEffortSave(null); }, [sid, active?.id]);
   const shownEffort = visibleEffort(savedEffort, effortSave);
   const prompt = withAttachments(text, docs) || (images.length ? 'Describe the attached images.' : '');
   const voice = useBarVoice(state, api, setNotice, (s) => { setText((t) => (t ? t + ' ' + s : s)); textarea.current?.focus(); }, (s) => onSend(s, []), onStop);
@@ -488,20 +489,16 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
     if (!effortNeedsSave(savedEffort, effortSave, chosen)) return;
     if (!onSetEffort) { setEffortSave({ chosen, state: 'failed' }); return; }
     setEffortSave({ chosen, state: 'saving' });
-    composerDraftStore.patch(sid, { effortOverride: chosen });
+
     let ok: boolean;
     try {
       ok = (await onSetEffort(chosen)) !== false;
     } catch {
       ok = false;
     }
+    if(session.current !== sid)return;
     if (!ok) setNotice('Could not change effort.');
     setEffortSave({ chosen, state: ok ? 'saved' : 'failed' });
-  };
-
-  const handlePickModel = async (id: string) => {
-    composerDraftStore.patch(sid, { modelOverride: id });
-    return onPickModel(id);
   };
 
   const chooseFiles = (input: HTMLInputElement | null) => { close(); input?.click(); };
@@ -528,7 +525,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
             {!simple && <button onClick={() => chooseFiles(folder.current)}><FolderOpen />Folder…</button>}
             <hr />
             <button onClick={() => { void onOpenModels?.(); open('models'); }}>Model · {current}</button>
-            <button onClick={() => open('effort')}>Effort · {effortLabel(shownEffort)}</button>
+            {!!levels.length && <button onClick={() => open('effort')}>Effort · {effortLabel(shownEffort)}</button>}
             {onSetSessionMode && (
               <button onClick={() => open('mode')}>Mode · {(state.sessionMode || 'agent').toUpperCase()}</button>
             )}
@@ -545,8 +542,8 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
             <input aria-label="Link URL" placeholder="https://example.com/post" value={url} onChange={(e) => link(e.target.value)} maxLength={2048} />
             <div className="nb-search"><button type="button" onClick={close}>Cancel</button><button disabled={!safeLink(url)}>Attach</button></div>
           </form>}
-          {menu === 'models' && <BarModels api={api} follow={onDefault} effort={shownEffort} setEffort={onSetEffort} state={state} close={close} refresh={onRefresh} pick={handlePickModel} />}
-          {menu === 'effort' && <><small>REASONING EFFORT</small><div role="listbox" aria-label="Reasoning effort">{EFFORTS.map((e) => <button role="option" key={e} aria-selected={shownEffort === e} disabled={effortSave?.state === 'saving'} onClick={() => void chooseEffort(e)}>{effortLabel(e)}{shownEffort === e && <Check />}</button>)}</div></>}
+          {menu === 'models' && <BarModels follow={onDefault} effort={shownEffort} state={state} close={close} refresh={onRefresh} pick={onPickModel} />}
+          {menu === 'effort' && !!levels.length && <><small>Pin effort to this chat · {current}</small><div role="listbox" aria-label="Reasoning effort">{levels.map((e) => <button role="option" key={e} aria-selected={shownEffort === e} disabled={effortSave?.state === 'saving'} onClick={() => void chooseEffort(e)}>{effortLabel(e)}{shownEffort === e && <Check />}</button>)}</div></>}
           {menu === 'mode' && onSetSessionMode && (
             <>
               <small>SESSION MODE</small>
@@ -712,17 +709,17 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
             <button
               className="nx-chat-model-pill"
               disabled={lock}
-              title={current}
+              title={active ? modelTitle(active) : current}
               aria-label="Switch model"
               {...options('models')}
               onClick={(e) => { if (menu !== 'models') void onOpenModels?.(); toggle('models', e.currentTarget); }}
             >
               <span className="nx-chat-model-pill-name">
-                {current}{state.models.find((m) => m.id === state.routing?.primary)?.options?.fast ? ' · Fast' : ''}
+                <span className="model-long">{current}</span><span className="model-short">{compactName}</span>
               </span>
             </button>
           </div>
-          <button
+          {!!levels.length && <button
             className="nx-chat-composer-effort"
             disabled={lock}
             aria-label={'Effort: ' + effortLabel(shownEffort)}
@@ -731,7 +728,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
           >
             <span>{effortLabel(shownEffort)}</span>
             <ChevronDown size={13} aria-hidden="true" />
-          </button>
+          </button>}
           <button
             className="nx-chat-composer-voice"
             disabled={lock}

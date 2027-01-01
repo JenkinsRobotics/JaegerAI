@@ -106,7 +106,7 @@ function AgentSettings({gateway,open}:TabProps){
   const [agents,set]=useState<{id:string;name:string}[]>();
   useEffect(()=>{gateway.navigation?.agents().then(set).catch(()=>set([]))},[gateway]);
   const controls=[
-    {id:'models',label:'Models & Fallbacks',icon:'cpu'},
+    {id:'models',label:'Agent models',icon:'cpu'},
     {id:'providers',label:'Providers & Keys',icon:'zap'},
     {id:'skills',label:'Skills & Importers',icon:'book-open'},
     {id:'tools',label:'Tools & Execution Mode',icon:'settings-cog'},

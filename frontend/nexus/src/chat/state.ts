@@ -504,7 +504,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       return state.sessions.some((s) => s.sessionId === action.session.sessionId) ? state : { ...state, sessions: [action.session, ...state.sessions] };
 
     case 'session.selected':
-      return { ...state, sessionId: action.sessionId, browserRequest: undefined, rows: action.preview ?? [], systemEvents: [], loadingHistory: !!action.loading, pending: null, openRequest: null, turnState: null, todoSteps: [], sessionMode: 'agent', groupTyping: [], groupSettings: null };
+      return { ...state, sessionId: action.sessionId, routing: action.sessionId === state.sessionId ? state.routing : null, browserRequest: undefined, rows: action.preview ?? [], systemEvents: [], loadingHistory: !!action.loading, pending: null, openRequest: null, turnState: null, todoSteps: [], sessionMode: 'agent', groupTyping: [], groupSettings: null };
 
     case 'session.patch':
       return { ...state, sessions: state.sessions.map((s) => (s.sessionId === action.sessionId ? { ...s, ...action.patch } : s)) };

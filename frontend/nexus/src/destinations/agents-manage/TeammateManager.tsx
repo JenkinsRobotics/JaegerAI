@@ -1,3 +1,4 @@
+import { ModelSelect } from '../../ui/ModelSelect.tsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BotDmMessage, BotProfileRecord, Gateway } from '../../gateway/types.ts';
 import {
@@ -68,6 +69,12 @@ export function TeammateManager({ gateway, go, refreshSignal = 0 }: TeammateMana
   const [newName, setNewName] = useState('');
   const [newRole, setNewRole] = useState('');
   const [newInstructions, setNewInstructions] = useState('');
+  const [models, setModels] = useState<Awaited<ReturnType<Gateway['listModels']>>>([]);
+  useEffect(() => {
+    let live = true;
+    gateway.listModels().then(rows => { if(live)setModels(rows); }).catch(() => { if(live)setModels([]); });
+    return () => { live=false; };
+  }, [gateway]);
   const [newModel, setNewModel] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -244,6 +251,7 @@ export function TeammateManager({ gateway, go, refreshSignal = 0 }: TeammateMana
         model: editModel.trim(),
       });
       setTeammates((prev) => prev.map((t) => (t.teammate_id === updated.teammate_id ? updated : t)));
+      if (updated.model_override !== editModel.trim()) throw Error('Model change unconfirmed. Refresh to check.');
       setNotice('Teammate settings saved.');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not save settings.');
@@ -402,14 +410,9 @@ export function TeammateManager({ gateway, go, refreshSignal = 0 }: TeammateMana
               />
             </label>
             <label>
-              Model override (optional)
-              <input
-                type="text"
-                placeholder="Default routing"
-                value={newModel}
-                disabled={busy}
-                onChange={(e) => setNewModel(e.target.value)}
-              />
+              Model
+              <ModelSelect label="New teammate model" models={models} value={newModel} disabled={busy}
+                change={setNewModel} inherit="Use gateway default" />
             </label>
             <div className="jg-agents-actions">
               <button type="submit" className="jg-agents-btn jg-agents-btn-primary" disabled={busy || !newName.trim()}>
@@ -561,8 +564,9 @@ export function TeammateManager({ gateway, go, refreshSignal = 0 }: TeammateMana
                     <textarea rows={4} value={editInstructions} disabled={busy} onChange={(e) => setEditInstructions(e.target.value)} />
                   </label>
                   <label>
-                    Model override
-                    <input value={editModel} disabled={busy} placeholder="Default routing" onChange={(e) => setEditModel(e.target.value)} />
+                    Model
+                    <ModelSelect label="Teammate model" models={models} value={editModel} disabled={busy}
+                      change={setEditModel} inherit="Use gateway default" />
                   </label>
                   <div className="jg-agents-actions">
                     <button type="submit" className="jg-agents-btn jg-agents-btn-primary" disabled={busy}>

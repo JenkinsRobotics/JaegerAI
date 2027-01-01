@@ -157,7 +157,7 @@ export interface Gateway {
   footer?:FooterAPI;
   worldview?: WorldviewAPI;
   composer?: {
-    selectModel?(sid:string|null,provider:string,id:string):Promise<RoutingInfo>;
+    selectModel?(sid:string|null,provider:string,id:string,effort?:string):Promise<RoutingInfo>;
     modelOptions?(provider:string,id:string,patch:ModelOptions):Promise<void>;
     followDefault?(sid:string|null):Promise<RoutingInfo>;
     microphoneEnabled?(): Promise<boolean>;
@@ -340,6 +340,7 @@ export interface Gateway {
   getSessionContext?(sessionId: string): Promise<SessionContextSnapshot>;
   /** Pillar 4: toggle or update per-session disabled context IDs and attached files. */
   updateSessionContext?(sessionId: string, patch: { disabledIds?: string[]; attachedFiles?: string[] }): Promise<SessionContextSnapshot>;
+  checkChatModel?(candidate:string):Promise<boolean>;
   listModels(refresh?:boolean): Promise<ModelInfo[]>;
   getRouting(sessionId?: string | null): Promise<RoutingInfo>;
   setRouting(patch: Record<string, unknown>): Promise<RoutingInfo>;

@@ -17,7 +17,7 @@ export const groups = [
     title: 'Models & Routing',
     description: 'Choose the main model, backup fallbacks, subagents, provider keys, and routing budgets.',
     rows: [
-      { id: 'models', label: 'Models & Fallbacks', icon: 'cpu', description: 'Main model, fallback chain, subagent delegation, and auxiliary models' },
+      { id: 'models', label: 'Agent models', icon: 'cpu', description: 'Set agent defaults, test a model, or open fallback routing' },
       { id: 'providers', label: 'Providers & Keys', icon: 'zap', description: 'Manage the accounts and API keys your agents use for AI models' },
       { id: 'control-plane', label: 'Control Plane', icon: 'chart-line', description: 'Capability tiers, routing, provider health, cooldowns, and budgets' },
     ],

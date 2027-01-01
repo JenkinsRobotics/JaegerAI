@@ -20,7 +20,9 @@ from .compat.hermes.phone_ws_rpc_groups_relay import format_hermes_room
 from .core_groups_store import CoreGroupStore
 from .routes_canonical_ws import PHONE_BRIDGE_STATE_KEY
 from .routes_groups_core import CORE_GROUP_STORE_KEY
+from .routes_models import _decorate_session_routing, validate_chat_selection
 from .routes_helpers import (
+    BOT_ROSTER_KEY,
     external_session_guard,
     has_owner_access,
     is_authenticated_owner_session,
@@ -191,6 +193,9 @@ def _register_composer_model_routes(
         model_id = str(body.get("model") or "").strip()
         if not model_id:
             return web.json_response({"ok": False, "error": "model is required."}, status=400)
+        error = await validate_chat_selection(request, body)
+        if error is not None:
+            return error
         if sid:
             # Session-scoped override MUST NOT mutate the global default primary model!
             if not hasattr(store, "update_session_preferences"):
@@ -206,7 +211,9 @@ def _register_composer_model_routes(
                 return web.json_response(provider_failure(exc), status=422)
             prev_sess = await asyncio.to_thread(store.get_session, sid) if hasattr(store, "get_session") else None
             prev_session_model = str(((prev_sess or {}).get("metadata") or {}).get("model") or "")
-            await asyncio.to_thread(store.update_session_preferences, sid, model=model_id, workspace=None)
+            extra = {"model_effort": body["effort"]} if "effort" in body else {}
+            if not await asyncio.to_thread(store.update_session_preferences, sid, model=model_id, workspace=None, **extra):
+                return web.json_response({"ok": False, "error": "Chat no longer available."}, status=404)
             routing_info = await asyncio.to_thread(routing_provider) if routing_provider is not None else {}
             routing = dict(routing_info.get("routing") or {})
             from .runtime_modules.settings_history_store import record_ui_settings_revision
@@ -221,11 +228,12 @@ def _register_composer_model_routes(
                 after={"session_model": model_id, "routing": dict(routing)},
                 session_id=sid,
             )
-            global_primary = str(routing.get("primary") or routing_info.get("active") or "").strip()
-            routing["session_selection"] = True
-            if global_primary:
-                routing["global_primary"] = global_primary
-            routing["session_model"] = model_id
+            confirmed = await _decorate_session_routing(
+                dict(routing_info), store=store, session_id=sid, roster=request.app.get(BOT_ROSTER_KEY)
+            )
+            routing = confirmed["routing"]
+            if routing.get("session_model") != model_id:
+                return web.json_response({"ok": False, "error": "Selection changed. Refresh the chat."}, status=409)
             return web.json_response({
                 "ok": True,
                 "session_id": sid,
@@ -298,7 +306,8 @@ def _register_composer_model_routes(
         if sid and hasattr(store, "update_session_preferences"):
             prev_sess = await asyncio.to_thread(store.get_session, sid) if hasattr(store, "get_session") else None
             prev_session_model = str(((prev_sess or {}).get("metadata") or {}).get("model") or "")
-            await asyncio.to_thread(store.update_session_preferences, sid, model="", workspace=None)
+            if not await asyncio.to_thread(store.update_session_preferences, sid, model="", workspace=None):
+                return web.json_response({"ok": False, "error": "Chat no longer available."}, status=404)
             from .runtime_modules.settings_history_store import record_ui_settings_revision
 
             await asyncio.to_thread(
@@ -311,21 +320,9 @@ def _register_composer_model_routes(
                 after={"session_model": ""},
                 session_id=sid,
             )
-        routing_info = await asyncio.to_thread(routing_provider) if routing_provider is not None else {}
-        routing = dict(routing_info.get("routing") or {})
-        active = str(routing_info.get("active") or routing.get("primary") or "jaeger")
-        if not routing.get("primary"):
-            routing["primary"] = active
-        routing["session_selection"] = True
-        routing["global_primary"] = str(routing.get("primary") or active)
-        routing["session_model"] = ""
-        return web.json_response({
-            "ok": True,
-            "session_id": sid,
-            "follow_default": True,
-            "active": active,
-            "routing": routing,
-        })
+        info = dict(await asyncio.to_thread(routing_provider)) if routing_provider is not None else {}
+        payload = await _decorate_session_routing(info, store=store, session_id=sid or "", roster=request.app.get(BOT_ROSTER_KEY))
+        return web.json_response({**payload, "ok": True, "session_id": sid, "follow_default": True})
 
     app.router.add_put("/v1/models/selection", put_model_selection)
     app.router.add_put("/v1/models/options", put_model_options)
@@ -544,7 +541,6 @@ def _register_session_with_agent_route(app: web.Application, *, store: Any, bot_
             if body.get("canonical") is True:
                 from .runtime_modules.bot_dm_service import ensure_bot_dm_session_for_store
 
-                from .routes_helpers import BOT_ROSTER_KEY
                 effective_roster = bot_roster if bot_roster is not None else request.app.get(BOT_ROSTER_KEY)
                 canonical_sid = await asyncio.to_thread(
                     ensure_bot_dm_session_for_store, store, resolved, bot_roster=effective_roster

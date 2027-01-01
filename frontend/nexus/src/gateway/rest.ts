@@ -1,3 +1,5 @@
+import { catalog, toRoutingInfo } from './modelCatalog.ts';
+export { toModelInfo, toRoutingInfo } from './modelCatalog.ts';
 import { isRecord, num, text, toStringList } from './wire-values.ts';
 import { browserActions, toBrowserWorkerStatus, toBrowserGrantRecord, toBrowserSessionStatus, toBrowserActionResult, toBrowserRevokeResult, toBrowserStopResult } from './browser-contract.ts';
 export { toBrowserWorkerStatus, toBrowserGrantRecord, toBrowserSessionStatus, toBrowserActionResult, toBrowserRevokeResult, toBrowserStopResult };
@@ -186,60 +188,6 @@ export function toSessionLineage(body: unknown): SessionLineage | null {
   if (!session) return null;
   const list = (value: unknown) => (Array.isArray(value) ? value.map(toLineageNode).filter((n): n is LineageNode => n !== null) : []);
   return { session, parent: toLineageNode(body.parent), ancestors: list(body.ancestors), children: list(body.children) };
-}
-
-const TRANSLATED = new Set(['primary', 'fallback', 'primary_pinned']);
-
-/** `routing_cfg.to_dict()` (`jaeger_models/hybrid_routing.py`) -> the contract's `RoutingInfo`. */
-export function toRoutingInfo(body: unknown): RoutingInfo {
-  const b = isRecord(body) ? body : {};
-  const routing = isRecord(b.routing) ? b.routing : {};
-  const sessionModel = text(routing.session_model, text(b.session_model));
-  const info: RoutingInfo = {
-    primary: sessionModel || text(routing.primary, text(b.active)),
-    fallback: text(routing.fallback),
-    primaryPinned: bool(routing.primary_pinned, bool(b.primary_pinned)),
-  };
-  // The translated slots are not repeated under their wire names.
-  for (const [key, value] of Object.entries(routing)) {
-    if (!TRANSLATED.has(key)) info[key] = value;
-  }
-  return info;
-}
-
-/** One `models[]` entry of `GET /v1/models` -> the contract's `ModelInfo`. */
-export function toModelInfo(entry: unknown): ModelInfo | null {
-  if (!isRecord(entry)) return null;
-  const id = text(entry.id) || text(entry.name);
-  if (!id) return null;
-  const model: ModelInfo = { id, label: text(entry.label, text(entry.name, id)) };
-  const provider = text(entry.provider);
-  if (provider) model.provider = provider;
-  const route=entry.connection_info;
-  if(isRecord(route)&&route.room_eligible===true&&entry.available===true&&entry.chat_capable===true) model.roomCompany=text(route.company);
-  if(text(entry.provider_label)) model.providerLabel=text(entry.provider_label);
-  const u=entry.provider_usage;
-  if(isRecord(u)&&typeof u.remaining_percent==='number'&&u.remaining_percent>=0&&u.remaining_percent<=100){
-    model.usage={remaining_percent:u.remaining_percent};
-    if(text(u.resets_at)) model.usage.resets_at=text(u.resets_at);
-    if(typeof u.five_hour_remaining_percent==='number'&&u.five_hour_remaining_percent>=0&&u.five_hour_remaining_percent<=100){
-      model.usage.five_hour_remaining_percent=u.five_hour_remaining_percent;
-    }
-    if(typeof u.weekly_remaining_percent==='number'&&u.weekly_remaining_percent>=0&&u.weekly_remaining_percent<=100){
-      model.usage.weekly_remaining_percent=u.weekly_remaining_percent;
-    }
-  }
-  const c=entry.capabilities;
-  const strings=(v:unknown)=>Array.isArray(v)?v.filter((s):s is string=>typeof s==='string'):undefined;
-  if(isRecord(c))model.capabilities={fast:c.fast===true,reasoning_efforts:strings(c.reasoning_efforts),service_tiers:strings(c.service_tiers),context_tokens:typeof c.context_tokens==='number'?c.context_tokens:undefined};
-  const o=entry.options;
-  if(isRecord(o))model.options={effort:text(o.effort),fast:o.fast===true,service_tier:text(o.service_tier),extended_context:o.extended_context===true};
-  const scores=entry.scores;
-  if(isRecord(scores))model.scores={coding:typeof scores.coding==='number'?scores.coding:undefined,everyday:typeof scores.everyday==='number'?scores.everyday:undefined};
-  if (typeof entry.is_cloud === 'boolean') model.isCloud = entry.is_cloud;
-  if (entry.available === false) model.available = false;
-  if (entry.chat_capable === false) model.chatCapable = false;
-  return model;
 }
 
 export class RestClient {
@@ -1249,10 +1197,11 @@ export class RestClient {
   };
 
   readonly composer = {
-    selectModel:async(sid:string|null,provider:string,id:string)=>{
-      const data=await this.call<Json>('PUT','/v1/models/selection',{session_id:sid,provider,model:id});
+    selectModel:async(sid:string|null,provider:string,id:string,effort?:string)=>{
+      if(!sid?.trim())throw new Error('Open a chat before selecting a model');
+      const data=await this.call<Json>('PUT','/v1/models/selection',{scope:'chat',session_id:sid,provider,model:id,effort});
       const routing=toRoutingInfo(data);
-      if(data.session_id!==sid||data.provider!==provider||routing.primary!==id)throw new Error('Unconfirmed chat model');
+      if(data.ok!==true||data.session_id!==sid||data.provider!==provider||routing.session_model!==id||routing.primary!==id||(effort && routing.session_effort!==effort))throw new Error('Unconfirmed chat model');
       return routing;
     },
     modelOptions:async(provider:string,id:string,patch:ModelOptions)=>{
@@ -1261,9 +1210,10 @@ export class RestClient {
       if(result.model!==id||result.provider!==provider||!isRecord(saved)||!Object.entries(patch).every(([k,v])=>saved[k]===v))throw new Error('Unconfirmed model options');
     },
     followDefault:async(sid:string|null)=>{
+      if(!sid?.trim())throw new Error('Open a chat first');
       const result=await this.call<Json>('POST','/v1/models/follow-default',{session_id:sid});
       const route=toRoutingInfo(result);
-      if(result.follow_default!==true||!route.primary)throw new Error('Unconfirmed default');
+      if(result.session_id!==sid||result.follow_default!==true||route.session_model!==''||!route.primary)throw new Error('Unconfirmed default');
       return route;
     },
     microphoneEnabled:async () => (await this.mediaPolicy()).policy.microphone_enabled,
@@ -2324,10 +2274,14 @@ export class RestClient {
   async listModels(refresh=false): Promise<ModelInfo[]> {
     const data = await this.call<Json>('GET', refresh?'/v1/models?refresh=1':'/v1/models');
     const entries = Array.isArray(data.models) ? data.models : Array.isArray(data.data) ? data.data : [];
-    // Only chat-capable models belong in a chat picker (`chat_capable`, `model_catalog_service.py:208`);
-    // entries without the flag (the OpenAI-style list) are kept.
-    const chat = entries.filter((entry) => !isRecord(entry) || entry.chat_capable !== false);
-    return chat.map(toModelInfo).filter((m): m is ModelInfo => m !== null);
+    return catalog(entries);
+  }
+
+  async checkChatModel(candidate: string): Promise<boolean> {
+    const check = await this.call<Json>('POST', '/v1/models/routing/check', { candidate, live: true });
+    const row = Array.isArray(check.routes) && check.routes.length === 1 ? check.routes[0] : null;
+    return check.ok === true && check.mode === 'live' && isRecord(row) && row.model_id === candidate &&
+      row.verified === true && !!text(check.reply).trim();
   }
 
   async getRouting(sessionId?: string | null): Promise<RoutingInfo> {

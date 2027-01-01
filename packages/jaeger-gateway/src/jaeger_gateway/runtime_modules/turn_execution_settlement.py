@@ -241,6 +241,10 @@ def settle_turn_execution(
         "elapsed_ms": turn_elapsed_ms,
         "timestamp": time.time(),
     }
+    # This is the adapter setting, not a provider assertion about internal reasoning.
+    adapter_effort = getattr(actual_base, "reasoning_effort", None)
+    if isinstance(adapter_effort, str) and adapter_effort:
+        exec_receipt["adapter_effort"] = adapter_effort
     exec_log = getattr(rt, "_last_turn_execution", None)
     if not isinstance(exec_log, dict):
         exec_log = {}
@@ -266,6 +270,8 @@ def settle_turn_execution(
     result["model_receipt"] = {
         key: exec_receipt[key] for key in ("requested_model", "resolved_model", "served_model", "task_route", "fallback_occurred")
     }
+    if "adapter_effort" in exec_receipt:
+        result["model_receipt"]["adapter_effort"] = exec_receipt["adapter_effort"]
     if owner_actions and result.get("hinted_skills"):
         result["model_receipt"]["hinted_skills"] = result["hinted_skills"]
     session_auto_comp = int((getattr(rt, "_last_auto_compactions", None) or {}).pop(session_id, 0))

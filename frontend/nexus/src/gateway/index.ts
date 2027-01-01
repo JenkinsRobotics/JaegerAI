@@ -484,6 +484,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       }
     },
 
+    checkChatModel: id => rest.checkChatModel(id),
     listModels: (refresh?:boolean) => rest.listModels(refresh),
     getRouting: (sessionId?: string | null) => rest.getRouting(sessionId),
     setRouting: (patch: Record<string, unknown>) => rest.setRouting(patch),
