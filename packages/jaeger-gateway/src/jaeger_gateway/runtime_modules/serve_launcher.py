@@ -139,7 +139,7 @@ def _ensure_runtime_registries(rt: Any) -> None:
             probes["worldview"] = lambda: rt.worldview.health()
         rt.extensions = ExtensionRegistry(rt.store, probes=probes)
     if "plugin_runtime" not in getattr(rt, "__dict__", {}):
-        rt.plugin_runtime = PluginRuntime(rt.store)
+        rt.plugin_runtime = PluginRuntime(rt.store, governor=getattr(rt, "governor", None))
 
 
 def build_runtime_app(
@@ -228,9 +228,7 @@ def build_runtime_app(
         office_asset_resolver=lambda fn: resolve_office_asset(rt, fn),
         global_bus=rt.global_bus,
         awareness_provider=lambda: awareness_state(rt),
-        youtube_store=rt.youtube,
         feed_store=rt.feed,
-        media_archive=rt.media_archive,
         channel_hub=rt.channels,
         channel_config=rt.channel_config,
         channel_ingress=rt.channel_ingress,

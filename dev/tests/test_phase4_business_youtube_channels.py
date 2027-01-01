@@ -48,6 +48,8 @@ async def test_gateway_phase4_business_youtube_and_channels(tmp_path: Path) -> N
             assert r_spend_ok.status == 200
 
             # 2. YouTube Studio Episode + Approval Gate + 32GB Phased Research Plan
+            assert (await client.post("/v1/plugins/install", json={"plugin_id": "youtube-director"})).status == 201
+            assert (await client.put("/v1/plugins/youtube-director", json={"enabled": True})).status == 200
             r_yt_tools = await client.get("/v1/youtube/tools")
             assert r_yt_tools.status == 200
             assert (await r_yt_tools.json())["tools"]["memory_policy"] == "single_heavy_model_per_phase_32gb"

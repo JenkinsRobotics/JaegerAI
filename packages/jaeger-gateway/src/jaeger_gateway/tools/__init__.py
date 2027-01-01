@@ -31,6 +31,7 @@ def make_tool_registrar(runtime: Any, *, registry: Any = None) -> ToolRegFn:
         *,
         read_only: bool = False,
         source: str = "platform",
+        enabled_when: Callable[[], bool] | None = None,
     ) -> None:
         if runtime.portable_core and name.startswith(("pty_", "droid_", "jp01_", "nexus_", "apple_")):
             return
@@ -39,7 +40,12 @@ def make_tool_registrar(runtime: Any, *, registry: Any = None) -> ToolRegFn:
 
         def _wrapped(args: Mapping[str, Any]) -> ToolResult:
             try:
-                return _ok(name, fn(args))
+                if enabled_when is not None and not enabled_when():
+                    return ToolResult(tool_name=name, ok=False, error="Plugin disabled. Check Settings → Plugins.")
+                result = fn(args)
+                if name == "extension_call" and result.get("ok") is False:
+                    return ToolResult(tool_name=name, ok=False, error=_json.dumps(result, ensure_ascii=False))
+                return _ok(name, result)
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Handled exception", exc_info=True)
                 return ToolResult(tool_name=name, ok=False, error=str(exc))
@@ -55,6 +61,7 @@ def make_tool_registrar(runtime: Any, *, registry: Any = None) -> ToolRegFn:
                 read_only=read_only and not external,
                 tier="external_effect" if external else "read_only" if read_only else "write_local",
                 source=source,
+                enabled_when=enabled_when,
             )
         )
 
@@ -86,6 +93,9 @@ def register_all_platform_tools(runtime: Any) -> None:
     reg = make_tool_registrar(runtime)
     register_droid_vision_tools(runtime, reg)
     register_media_browser_tools(runtime, reg)
+    from .tools_youtube import register_youtube_tools
+
+    register_youtube_tools(runtime, reg)
     register_core_chat_tools(runtime, reg)
     register_clarification_tool(runtime)
     register_coding_workspace_tools(runtime, reg)

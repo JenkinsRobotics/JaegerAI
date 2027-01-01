@@ -571,6 +571,18 @@ class DomainToolsetRouter:
         for name in ("tool_search", "tool_describe", "tool_call", "self_health", "ask_user"):
             _add(name)
 
+        # Creator add-ons are optional. Only promote already authorized discovery
+        # and dispatch tools, never the extension management or approval tools.
+        if re.search(
+            r"\b(?:youtu\.be/|youtube|(?:study|watch|reaction|reference|copy|learn from)\b.{0,48}\bvideo"
+            r"|episodes?|narration|finish_video|finish (?:the |my |a )?video"
+            r"|rough[ -]cut|remix plan|study_video|cut_draft|storyboards?|thumbnails?|generative[ -](?:ai|studio)"
+            r"|(?:generate|create|make)\b.{0,32}\b(?:image|illustration))\b", prompt_text or "", re.IGNORECASE,
+        ):
+            _add("extension_list")
+            _add("extension_call")
+            _add("send_chat_media")
+
         # Prioritize authorized room history before engineering tools fill the cap.
         if re.search(r"\b(?:group[ -]?chats?|channel history|room history)\b", prompt_text or "", re.I):
             _add("channel_recall")

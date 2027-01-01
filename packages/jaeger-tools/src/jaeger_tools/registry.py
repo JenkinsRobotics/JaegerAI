@@ -122,9 +122,18 @@ class ToolSpec:
     source: str = "builtin"
     check_fn: Callable[[], bool] | None = None
     tags: tuple[str, ...] = ()
+    # Unlike a cached dependency probe, plugin state may change mid-session.
+    enabled_when: Callable[[], bool] | None = None
     _available_cache: bool | None = field(default=None, init=False, repr=False)
 
     def is_available(self, *, refresh: bool = False) -> bool:
+        if self.enabled_when is not None:
+            try:
+                if not self.enabled_when():
+                    return False
+            except Exception:
+                logger.debug("Tool availability check failed for %s", self.name, exc_info=True)
+                return False
         if self.check_fn is None:
             return True
         if refresh or self._available_cache is None:
@@ -408,7 +417,10 @@ class ToolRegistry:
             return True
 
     def get_spec(self, tool_name: str) -> ToolSpec | None:
-        return self._tools.get(tool_name)
+        spec = self._tools.get(tool_name)
+        if spec is not None and spec.enabled_when is not None and not spec.is_available():
+            return None
+        return spec
 
     def is_read_only(self, tool_name: str) -> bool:
         spec = self._tools.get(tool_name)

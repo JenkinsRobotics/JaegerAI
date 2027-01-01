@@ -45,12 +45,8 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
     from jaeger_hardware import JP01Embodiment, PowerManager, StationFilePowerDriver
     from jaeger_vision import LiveVisionReasoner, RollingFrameBuffer, SharedCameraHub
     from jaeger_vision.live import CameraStream
-    from jaeger_youtube import (
-        FeedStore,
-        MediaArchiveStore,
-        YouTubeReferenceLibrary,
-        YouTubeStudioStore,
-    )
+
+    from ..director_bridge import LazyFeed
 
     pack_dirs: list[Path] = [
         rt.state_dir / "avatars" / "packs",
@@ -82,11 +78,8 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
     rt.avatar_link = AvatarLink(state_dir=rt.state_dir)
     rt.avatar_performer = VirtualPerformer()
     rt.avatar_gate = SafeAvatarGate(rt.avatar_link, rt.avatar_performer)
-    rt.youtube = YouTubeStudioStore(rt.state_dir)
-    rt.youtube_refs = YouTubeReferenceLibrary(rt.state_dir)
-    rt.feed = FeedStore(rt.state_dir)
+    rt.feed = LazyFeed(rt.state_dir)
     rt._video_model_lock = threading.Lock()
-    rt.media_archive = MediaArchiveStore(rt.state_dir)
     rt.channels = ChannelHub(rt.state_dir)
     rt.channels.recover_interrupted_deliveries()
     rt.channel_config = ChannelConfigStore(rt.state_dir)

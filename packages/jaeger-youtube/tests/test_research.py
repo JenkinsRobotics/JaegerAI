@@ -69,3 +69,16 @@ def test_fetch_playlist_items_falls_back_to_local_saved_research(tmp_path: Path,
     assert res["ok"] is True
     assert res["backend"] == "local_research_cache"
     assert res["videos"][0]["video_id"] == "DQJ3F4ZOkzk"
+
+
+def test_truncated_cli_prompt_requires_matching_prefix_and_actual_output():
+    import pytest
+    from jaeger_youtube.av_analysis import _clip_report
+
+    prompt = "Inspect the following frames carefully. " * 16
+    raw = f"Loading...\n> {prompt[:480]} ... (truncated)\nBlue at 00:02\n[ Prompt: 2 t/s ]"
+    assert _clip_report(raw, prompt) == "Blue at 00:02"
+    assert _clip_report("> short\nThe host waves.\n[ Prompt: 3 ]","short") == "The host waves."
+    for bad in ("Loading...", "> unrelated ... (truncated)\nBlue", f"> {prompt}\n[ Prompt: 2 ]"):
+        with pytest.raises(RuntimeError):
+            _clip_report(bad, prompt)

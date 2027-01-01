@@ -96,7 +96,14 @@ def _make_runtime(tmp_path: Path, *, fail_index: bool = False) -> SimpleNamespac
     yt_db = state_dir / "youtube_references.sqlite3"
     _seed_youtube_kb_db(yt_db, tmp_path / "yt_card.md")
 
+    from jaeger_gateway import GatewayStore
+    from jaeger_gateway.plugin_runtime import PluginRuntime
+
+    plugins = PluginRuntime(GatewayStore(state_dir / "gateway.sqlite3"))
+    plugins.install("youtube-director")
+    assert plugins.set_enabled("youtube-director", True)["loaded"]
     return SimpleNamespace(
+        plugin_runtime=plugins,
         portable_core=True,
         state_dir=state_dir,
         tools=ToolRegistry(workspace=tmp_path),
@@ -189,3 +196,19 @@ def test_build_unified_knowledge_facade_reuses_attached_facade(tmp_path: Path) -
         out = res.handler({"query": "quantization", "min_score": "not-a-number"})
         assert out.ok is False
         raise ValueError(out.error)
+
+
+def test_disabled_studio_excludes_cached_youtube_knowledge(tmp_path: Path) -> None:
+    from jaeger_gateway.tools.tools_knowledge_unified import (
+        build_unified_knowledge_facade,
+    )
+
+    runtime = _make_runtime(tmp_path)
+    runtime.unified_knowledge = build_unified_knowledge_facade(runtime)
+    register_knowledge_unified_tools(runtime, make_tool_registrar(runtime))
+    runtime.plugin_runtime.set_enabled("youtube-director", False)
+    result = runtime.tools.execute("knowledge_search", {"query": "quantization"})
+    assert result.ok
+    payload = json.loads(result.output)
+    assert "youtube_kb" not in payload["available_sources"]
+    assert all(hit["source"] != "youtube_kb" for hit in payload["hits"])

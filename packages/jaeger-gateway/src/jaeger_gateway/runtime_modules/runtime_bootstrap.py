@@ -347,6 +347,11 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
         rt.governor.register_idle_preempt_hook(lambda reason: rt.minecraft.pause(reason=reason))
         rt.cognition.register_idle_life_handler("minecraft", lambda ctx: idle_game_tick(rt, ctx))
     rt.store = GatewayStore(rt.state_dir / "modular_gateway.sqlite3")
+    from ..director_bridge import director
+    from ..plugin_runtime import PluginRuntime
+
+    rt.plugin_runtime = PluginRuntime(rt.store, governor=rt.governor)
+    rt.modules.bind_plugin("youtube_studio", lambda: director(rt) is not None)
     rt.store.awake.on_change = rt.cognition.signal_wake
     try:
         rt.store.prune_abandoned_sessions()
@@ -410,7 +415,6 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
         tool_aliases={"bash": "shell", "terminal": "shell", "run_shell": "shell"},
     )
     rt.browser_manager = BrowserWorkerManager(rt.state_dir, workspace=rt.workspace)
-    rt._browser_session = None
     rt._supervised_browser_instance = None
     rt._verbatim_anchors = {}
     rt._task_model_cache = {}

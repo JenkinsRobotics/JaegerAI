@@ -56,6 +56,18 @@ def test_roomlink_attachments_become_clickable_text_links(tmp_path: Path) -> Non
 
 def test_roomlink_registers_youtube_tools(tmp_path: Path) -> None:
     registry = ToolRegistry(workspace=tmp_path, name="test_roomlink")
+    from jaeger_gateway import ModularGatewayRuntime
+
     register_roomlink_extra_tools(registry, state_dir=tmp_path)
-    assert registry.get_spec("youtube_latest_playlist_video") is not None
-    assert registry.get_spec("youtube_search") is not None
+    assert registry.get_spec("youtube_latest_playlist_video") is None
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    try:
+        rt.plugin_runtime.install("youtube-director")
+        assert rt.plugin_runtime.set_enabled("youtube-director", True)["loaded"]
+        register_roomlink_extra_tools(registry, state_dir=rt.state_dir, runtime=rt)
+        assert registry.get_spec("youtube_latest_playlist_video") is not None
+        assert registry.get_spec("youtube_search") is not None
+        rt.plugin_runtime.set_enabled("youtube-director", False)
+        assert registry.get_spec("youtube_latest_playlist_video") is None
+    finally:
+        rt.close()

@@ -66,7 +66,10 @@ def build_unified_knowledge_facade(
     youtube_kb_db: Path | str | None = None,
 ) -> UnifiedKnowledgeFacade:
     """Construct (or reuse) a `UnifiedKnowledgeFacade` wired to all available runtime stores."""
-    existing = getattr(runtime, "unified_knowledge", None)
+    from ..director_bridge import director
+
+    enabled = director(runtime) is not None
+    existing = getattr(runtime, "unified_knowledge", None) if enabled else None
     if isinstance(existing, UnifiedKnowledgeFacade):
         return existing
 
@@ -75,8 +78,8 @@ def build_unified_knowledge_facade(
         learning_store=getattr(runtime, "learning", None) or getattr(runtime, "learning_store", None),
         wiki_store=getattr(runtime, "wiki", None) or getattr(runtime, "wiki_store", None),
         knowledge_index=_resolve_knowledge_index(runtime),
-        youtube_kb=getattr(runtime, "youtube_kb", None),
-        youtube_kb_db=_resolve_youtube_kb_db(runtime, youtube_kb_db),
+        youtube_kb=getattr(runtime, "youtube_kb", None) if enabled else None,
+        youtube_kb_db=_resolve_youtube_kb_db(runtime, youtube_kb_db) if enabled else None,
     )
 
 

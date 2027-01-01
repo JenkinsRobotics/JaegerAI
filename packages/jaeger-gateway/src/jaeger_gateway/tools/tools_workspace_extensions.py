@@ -29,7 +29,7 @@ def _resolve_plugin_runtime(runtime: Any, explicit: PluginRuntime | None = None)
     existing = getattr(runtime, "plugin_runtime", None)
     if isinstance(existing, PluginRuntime):
         return existing
-    pr = PluginRuntime(runtime.store)
+    pr = PluginRuntime(runtime.store, governor=getattr(runtime, "governor", None))
     runtime.plugin_runtime = pr
     return pr
 
@@ -66,6 +66,8 @@ def _handle_extension_scaffold(
     args: Mapping[str, Any],
 ) -> dict[str, Any]:
     pr = _resolve_plugin_runtime(runtime, plugin_runtime)
+    if str(args.get("plugin_id") or "").strip() == "youtube-director":
+        raise ValueError("Install YouTube Director through Market or Settings → Plugins.")
     plugin = scaffold_extension(
         pr,
         plugin_id=str(args.get("plugin_id") or "").strip(),
@@ -111,6 +113,8 @@ def _handle_extension_manage(
     if not plugin_id:
         return {"ok": False, "error": "plugin_id is required."}
 
+    if plugin_id == "youtube-director":
+        raise ValueError("Manage YouTube Director through Settings → Plugins.")
     if action == "enable":
         if not bool(args.get("owner_approved", False)):
             test_res = test_extension(pr, plugin_id)
@@ -180,7 +184,7 @@ def register_workspace_extension_tools(
     """Register the 5 workspace-extension lifecycle tools on runtime.tools."""
     reg(
         "extension_list",
-        "List installed modular Python workspace extensions, their health, active callable tools, and rollback snapshots.",
+        "Discover installed workspace extensions and their callable schemas, including video study, editing and generative media when enabled.",
         {
             "type": "object",
             "properties": {

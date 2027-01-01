@@ -127,16 +127,19 @@ def supervised_browser_tool(
 
 
 def youtube_browse_session(rt: Any) -> Any:
+    from ..director_bridge import require_director
+
+    studio = require_director(rt)
     from jaeger_youtube.browse import YouTubeBrowserSession
 
-    if rt._browser_session is not None:
-        return rt._browser_session
+    if studio.browser_session is not None:
+        return studio.browser_session
     client = rt.browser_manager.ensure_client()
-    rt._browser_session = YouTubeBrowserSession(
+    studio.browser_session = YouTubeBrowserSession(
         client,
         estop_active=lambda: bool(rt.governor.snapshot().get("estop_active")),
     )
-    return rt._browser_session
+    return studio.browser_session
 
 
 def emit_sidebar_browser_open(rt: Any, url: str, *, title: str = "", autoplay: bool = True) -> dict[str, Any]:
@@ -170,8 +173,9 @@ def youtube_browse(rt: Any, action: str, *, url: str, direction: str, approval: 
     if action == "approve":
         return {"approval": session.approve("owner_authorized_youtube_browse")}
     if action == "stop":
-        session.stop()
-        rt._browser_session = None
+        from ..director_bridge import require_director
+
+        require_director(rt).close()
         return {"stopped": True}
     if action == "open":
         res = session.open(url, approval=approval or "")

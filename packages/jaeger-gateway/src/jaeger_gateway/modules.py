@@ -13,7 +13,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -138,8 +138,8 @@ MODULE_CATALOG: tuple[ModuleSpec, ...] = (
         id="youtube_studio",
         kind="capability",
         label="YouTube Knowledge & Studio",
-        description="Playlist ingestion, transcript deduplication, watch-along recall, and episode tools",
-        default_enabled=True,
+        description="Managed by YouTube Director in Settings → Plugins.",
+        default_enabled=False,
         requires_hardware=False,
         tier=2,
     ),
@@ -263,6 +263,7 @@ class ModuleToggleRegistry:
             self._enabled["voice_duplex"] = True
         self._updated_at: float = 0.0
         self._listeners: list[Any] = []
+        self._plugin_states: dict[str, Callable[[], bool]] = {}
         self._load()
 
     def add_change_listener(self, listener: Any) -> None:
@@ -334,7 +335,7 @@ class ModuleToggleRegistry:
             "version": 2 if existing_providers else 1,
             "preset": self._preset,
             "updated_at": self._updated_at,
-            "modules": {mod_id: bool(self._enabled[mod_id]) for mod_id in MODULE_SPECS},
+            "modules": {mod_id: bool(self._enabled[mod_id]) for mod_id in MODULE_SPECS if mod_id not in self._plugin_states},
         }
         if existing_providers:
             payload["providers"] = existing_providers
@@ -342,10 +343,17 @@ class ModuleToggleRegistry:
         tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         os.replace(tmp, self._path)
 
+    def bind_plugin(self, module_id: str, active: Callable[[], bool]) -> None:
+        """Retain the status ID but retire its separate writable system switch."""
+        with self._lock:
+            self._plugin_states[module_id] = active
+
     def is_enabled(self, module_id: str) -> bool:
         with self._lock:
             if module_id not in MODULE_SPECS:
                 raise KeyError(f"Unknown module: {module_id}")
+            if module_id in self._plugin_states:
+                return self._plugin_states[module_id]()
             return bool(self._enabled[module_id])
 
     def snapshot(self, runtime_overlay: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
@@ -353,6 +361,8 @@ class ModuleToggleRegistry:
             overlay = runtime_overlay or {}
             modules_out: dict[str, dict[str, Any]] = {}
             for spec in MODULE_CATALOG:
+                if spec.id in self._plugin_states:
+                    continue
                 ov = overlay.get(spec.id) or {}
                 item: dict[str, Any] = {
                     "id": spec.id,
@@ -408,6 +418,8 @@ class ModuleToggleRegistry:
 
     def set_module(self, module_id: str, enabled: bool | None = None) -> tuple[dict[str, Any], dict[str, bool]]:
         key = str(module_id or "").strip().lower()
+        if key in self._plugin_states:
+            raise ValueError("Use Settings → Plugins to manage this capability.")
         if key not in MODULE_SPECS:
             raise ValueError(f"Unknown module: {module_id!r}")
         with self._lock:
@@ -427,6 +439,8 @@ class ModuleToggleRegistry:
             key = str(k or "").strip().lower()
             if key not in MODULE_SPECS:
                 raise ValueError(f"Unknown module: {k!r}")
+            if key in self._plugin_states:
+                raise ValueError("Use Settings → Plugins to manage this capability.")
             cleaned[key] = bool(v)
         with self._lock:
             changed: dict[str, bool] = {}

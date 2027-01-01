@@ -78,6 +78,8 @@ async def test_directive_acceptance_identity_mcp_droid_and_otio(tmp_path: Path) 
             assert (await client.post("/v1/embodiment/droid/act", json={"action": "center"})).status == 200
 
             # 6. Episode 01 OTIO timeline export + Media Archive (genuine vs reconstructed provenance)
+            assert (await client.post("/v1/plugins/install", json={"plugin_id": "youtube-director"})).status == 201
+            assert (await client.put("/v1/plugins/youtube-director", json={"enabled": True})).status == 200
             r_ep = await client.post(
                 "/v1/youtube/episodes",
                 json={"title": "Episode 01 — Awakening", "target_duration_s": 360},

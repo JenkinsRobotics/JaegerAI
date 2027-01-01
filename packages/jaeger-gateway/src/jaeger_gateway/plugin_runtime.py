@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import importlib.util
+import threading
 import json
 import logging
 from pathlib import Path
@@ -90,8 +92,11 @@ class PluginRuntime:
         slot_registry: ExtensionSlotRegistry | None = None,
         catalog_dir: Path | None = None,
         enforce_catalog_gate: bool = False,
+        governor: Any = None,
     ) -> None:
         self._store = store
+        self._governor = governor
+        self._model_lock = threading.Lock()
         self._plugins_dir = Path(plugins_dir) if plugins_dir is not None else Path(store.db_path).parent / "plugins"
         self._slot_registry = (
             slot_registry
@@ -254,6 +259,37 @@ class PluginRuntime:
             items.append(entry)
         return items
 
+    @contextmanager
+    def _model_slot(self, model: str, estimated_gb: float):
+        """Serialize plugin inference against the instance's existing model lease."""
+        from jaeger_orchestration import PriorityTier
+
+        if self._governor is None:
+            raise RuntimeError("No Gateway resource governor attached.")
+        if not self._model_lock.acquire(blocking=False):
+            raise RuntimeError("Another extension is running local inference.")
+        try:
+            status = self._governor.snapshot()
+            if status["active_heavy_model"] or status["estop_active"]:
+                raise RuntimeError("Local inference is busy or stopped.")
+            acquired, reason = self._governor.acquire_heavy_model(
+                model, estimated_gb=estimated_gb, tier=PriorityTier.OWNER_WORK, owner_tag="market-plugin"
+            )
+            if not acquired:
+                raise RuntimeError(f"Local inference unavailable: {reason}")
+            try:
+                yield
+            finally:
+                self._governor.release_heavy_model(model)
+        finally:
+            self._model_lock.release()
+
+    def _context(self, plugin_id: str, config: dict[str, Any]) -> PluginContext:
+        return PluginContext(
+            plugin_id, config, slot_registry=self._slot_registry,
+            state_dir=Path(self._store.db_path).parent.resolve(), model_slot=self._model_slot,
+        )
+
     def _autoload_enabled(self) -> None:
         manifests, _ = self._discover_manifests()
         db_rows = self._db_rows()
@@ -270,13 +306,20 @@ class PluginRuntime:
                     teardown()
                 except Exception:
                     logger.debug("Plugin teardown error for %s", plugin_id, exc_info=True)
+            for service in loaded.context.services.values():
+                close = getattr(service, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        logger.warning("Plugin service close failed for %s", plugin_id, exc_info=True)
             sys.modules.pop(loaded.module_name, None)
         self._slot_registry.unregister_plugin(plugin_id)
 
     def _load_plugin(self, manifest: PluginManifest, config: dict[str, Any]) -> bool:
         self._unload_plugin(manifest.id)
         if not manifest.entry:
-            ctx = PluginContext(manifest.id, config, slot_registry=self._slot_registry)
+            ctx = self._context(manifest.id, config)
             self._loaded[manifest.id] = _LoadedPlugin(manifest.id, "", None, ctx)
             self._health[manifest.id] = (True, "")
             return True
@@ -312,7 +355,7 @@ class PluginRuntime:
             module = importlib.util.module_from_spec(spec)
             sys.modules[mod_name] = module
             spec.loader.exec_module(module)
-            ctx = PluginContext(manifest.id, config, slot_registry=self._slot_registry)
+            ctx = self._context(manifest.id, config)
             register = getattr(module, "register", None)
             if callable(register):
                 register(ctx)
@@ -398,6 +441,10 @@ class PluginRuntime:
             )
         return items
 
+    def service(self, plugin_id: str, name: str) -> Any | None:
+        loaded = self._loaded.get(plugin_id)
+        return loaded.context.services.get(name) if loaded else None
+
     def get_plugin(self, plugin_id: str) -> dict[str, Any]:
         manifests, _ = self._discover_manifests()
         if plugin_id not in manifests:
@@ -455,6 +502,10 @@ class PluginRuntime:
             raise FileExistsError(f"Plugin {plugin_id!r} is already installed.")
         catalog_item = _CATALOG_BY_ID[plugin_id]
         m = catalog_item.manifest
+        source = catalog_item.entry_source
+        if catalog_item.bundled_module:
+            module_path = Path(__file__).parent / "market_plugins" / f"{catalog_item.bundled_module}.py"
+            source = module_path.read_text(encoding="utf-8")
         self._plugins_dir.mkdir(parents=True, exist_ok=True)
         plugin_dir.mkdir(parents=False, exist_ok=False)
         manifest_payload = {
@@ -472,7 +523,7 @@ class PluginRuntime:
         }
         (plugin_dir / "plugin.json").write_text(json.dumps(manifest_payload, indent=2) + "\n", encoding="utf-8")
         if m.entry:
-            (plugin_dir / m.entry).write_text(catalog_item.entry_source, encoding="utf-8")
+            (plugin_dir / m.entry).write_text(source, encoding="utf-8")
         now = _utc_now()
         with self._store._connect() as conn:
             conn.execute(
@@ -518,7 +569,13 @@ class PluginRuntime:
                 (plugin_id, 1 if enabled else 0, json.dumps(stored_cfg), source, now, now),
             )
         if enabled:
-            self._load_plugin(manifest, self._effective_config(manifest, stored_cfg))
+            loaded = self._load_plugin(manifest, self._effective_config(manifest, stored_cfg))
+            catalog_entry = _CATALOG_BY_ID.get(plugin_id)
+            if not loaded and catalog_entry and catalog_entry.bundled_module:
+                # The Settings button must not report a broken bundled add-on as enabled.
+                with self._store._connect() as conn:
+                    conn.execute("UPDATE gateway_plugins SET enabled = 0 WHERE id = ?", (plugin_id,))
+                raise ValueError(self._health[plugin_id][1] or "Plugin failed to load.")
         else:
             self._unload_plugin(plugin_id)
             self._health.pop(plugin_id, None)

@@ -396,7 +396,12 @@ def create_gateway_app(
     extensions = extension_registry or ExtensionRegistry(store, probes={"kanban": board_probe} if board_probe else {})
     if business_store_provider is None:
         business_store_provider = lambda: business_store
-    plugins = plugin_runtime or PluginRuntime(store)
+    plugins = plugin_runtime or PluginRuntime(store, governor=governor)
+    from .director_bridge import StoreView, director_middleware
+
+    app.middlewares.append(director_middleware(plugins))
+    youtube_store = StoreView(plugins, "episodes")
+    media_archive = StoreView(plugins, "archive")
     register_extension_routes(app, extensions)
     register_plugin_routes(app, plugins)
     register_extension_slot_routes(app, plugins.slot_registry)
@@ -437,7 +442,7 @@ def create_gateway_app(
         inbox.initialize()
     register_agent_profile_routes(app, store)
     from .navigation_market import read_market
-    register_navigation_routes(app, store, inbox=inbox, readers={
+    register_navigation_routes(app, store, inbox=inbox, plugin_runtime=plugins, readers={
         'market': partial(read_market, extensions=extensions, plugin_runtime=plugins, runtime=navigation_runtime),
         'agents': partial(read_agents, runtime=navigation_runtime),
         'connections': partial(read_connections, runtime=navigation_runtime),
@@ -620,7 +625,7 @@ def create_gateway_app(
     )
     register_intake_routes(app, intake_store=intake_store)
     register_feed_youtube_routes(
-        app, feed_store=feed_store, youtube_store=youtube_store, models_provider=models_provider,
+        app, feed_store=feed_store, youtube_store=youtube_store, models_provider=models_provider, state_dir=Path(store.db_path).parent,
         workflows_engine=workflows_engine, dry_run_simulator=dry_run_simulator,
     )
     register_business_routes(app, extensions=extensions, store_provider=business_store_provider)
@@ -639,6 +644,8 @@ def create_gateway_app(
         models_provider=models_provider,
         status_port=module_status_port,
     )
+    if isinstance(active_modules, ModuleToggleRegistry):
+        active_modules.bind_plugin("youtube_studio", lambda: plugins.service("youtube-director", "studio") is not None)
     register_identity_routes(
         app, identity_store=identity_store, owner_forecast_provider=owner_forecast_provider,
         calibration_controller=calibration_controller,

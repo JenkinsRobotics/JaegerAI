@@ -270,6 +270,10 @@ def _run_isolated_validation(plugin_dir: Path, entry_name: str | None, *, timeou
         "        self.hooks = {}\n"
         "        self.tools = []\n"
         "        self.slots = []\n"
+        "        self.model_slot = None\n"
+        "        self.state_dir = pdir.parent.parent\n"
+        "    def register_service(self, name, service):\n"
+        "        if service is None: raise ValueError('service required')\n"
         "    def on(self, name, cb):\n"
         "        if not callable(cb): raise TypeError('hook not callable')\n"
         "        self.hooks.setdefault(name, []).append(cb)\n"
@@ -628,7 +632,7 @@ def call_extension_tool(
         runtime._health[plugin_id] = (False, str(exc))
         raise RuntimeError(f"Extension tool {plugin_id}.{tool_name} failed: {exc}") from exc
     return {
-        "ok": True,
+        "ok": not (isinstance(output, Mapping) and output.get("ok") is False),
         "plugin_id": plugin_id,
         "tool_name": tool_name,
         "output": output,

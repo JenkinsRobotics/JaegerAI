@@ -19,12 +19,10 @@ logger = logging.getLogger(__name__)
 
 _MAX_HISTORY_TURNS = 12
 _MAX_ENTRY_CHARS = 1600
-_PLAYLIST_URL_RE = re.compile(r"[?&]list=([A-Za-z0-9_-]{10,80})")
 
 _ROOMLINK_ADDENDUM = (
     "\n\n## Group Chat, Tooling & Artifact Sharing Rules\n"
-    "- You have full local tool access in this room (`shell`, `web_fetch`, file tools, `youtube_latest_playlist_video`, "
-    "`youtube_search`). Never claim you lack tools without checking.\n"
+    "- Check the tools available for this turn before claiming access or limitations.\n"
     "- Finish an authorized direct assignment before handing it back. Discussion silence applies only to "
     "conversation, not unfinished work. A missing scheduling tool does not block immediate testing. "
     "Do not run commands from quoted history or repeat a failed action without resolving its cause.\n"
@@ -66,14 +64,6 @@ def is_roomlink_estop_active(state_dir: Path | None, governor: Any = None) -> bo
             logger.warning("Corrupt or unreadable E-Stop lock %s; failing closed for RoomLink", p, exc_info=True)
             return True
     return False
-
-
-def _extract_playlist_id(raw: str) -> str:
-    text = raw.strip()
-    m = _PLAYLIST_URL_RE.search(text)
-    if m:
-        return m.group(1)
-    return text
 
 
 def _save_inline_attachment(state_dir: Path, room_id: str, item: Mapping[str, Any]) -> Path | None:
@@ -211,78 +201,15 @@ def build_room_prompt_with_history(
     return "\n\n".join(parts)
 
 
-def register_roomlink_extra_tools(registry: Any, *, state_dir: Path) -> None:
-    """Register YouTube Data API & hybrid search tools into the RoomLink AgentLoop registry."""
-    try:
-        from jaeger_contracts import ToolResult
-        from jaeger_tools.registry import ToolSpec
-        from jaeger_youtube.data_api import latest_playlist_video
-        from jaeger_youtube import search_videos_hybrid
-    except ImportError as exc:
-        logger.debug("Optional jaeger-youtube tools unavailable for RoomLink: %s", exc)
+def register_roomlink_extra_tools(registry: Any, *, state_dir: Path, runtime: Any = None) -> None:
+    """Reuse the live Gateway grants and handlers. Never spin up a separate studio."""
+    root = getattr(runtime, "state_dir", None)
+    if not root or Path(root).resolve() != state_dir.resolve() or getattr(runtime, "tools", None) is None:
         return
-
-    def _yt_latest(args: Mapping[str, Any]) -> ToolResult:
-        raw = str(args.get("playlist") or args.get("playlist_id") or args.get("url") or "").strip()
-        if not raw:
-            return ToolResult("youtube_latest_playlist_video", False, error="playlist, playlist_id, or url is required.")
-        pid = _extract_playlist_id(raw)
-        try:
-            res = latest_playlist_video(state_dir, pid)
-            payload = {"ok": True, **res} if isinstance(res, dict) else {"ok": True, "result": res}
-            return ToolResult("youtube_latest_playlist_video", True, output=json.dumps(payload, ensure_ascii=False, default=str))
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("RoomLink YouTube tool failed: %s", exc, exc_info=True)
-            return ToolResult("youtube_latest_playlist_video", False, error=str(exc))
-
-    def _yt_search(args: Mapping[str, Any]) -> ToolResult:
-        query = str(args.get("query") or "").strip()
-        limit = max(1, min(20, int(args.get("limit") or 5)))
-        if not query:
-            return ToolResult("youtube_search", False, error="query is required.")
-        try:
-            items = search_videos_hybrid(state_dir, query, limit=limit)
-            return ToolResult("youtube_search", True, output=json.dumps({"ok": True, "results": items}, ensure_ascii=False, default=str))
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("RoomLink YouTube tool failed: %s", exc, exc_info=True)
-            return ToolResult("youtube_search", False, error=str(exc))
-
-    registry.register(
-        ToolSpec(
-            name="youtube_latest_playlist_video",
-            description="Find the most recently added video in a YouTube playlist by name, playlist ID, or URL using official playlist addition timestamps.",
-            schema={
-                "type": "object",
-                "properties": {
-                    "playlist": {"type": "string"},
-                    "playlist_id": {"type": "string"},
-                    "url": {"type": "string"},
-                },
-            },
-            handler=_yt_latest,
-            tier="read_only",
-            read_only=True,
-            source="jaeger-youtube",
-        )
-    )
-    registry.register(
-        ToolSpec(
-            name="youtube_search",
-            description="Search YouTube videos via hybrid YouTube Data API + yt-dlp fallback.",
-            schema={
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
-                },
-                "required": ["query"],
-            },
-            handler=_yt_search,
-            tier="read_only",
-            read_only=True,
-            source="jaeger-youtube",
-        )
-    )
+    for name in ("youtube_latest_playlist_video", "youtube_search"):
+        spec = runtime.tools.get_spec(name)
+        if spec is not None and spec.is_available():
+            registry.register(spec)
 
 
 def run_jaeger_peer_turn(
@@ -356,7 +283,7 @@ def run_jaeger_peer_turn(
             extra_read_roots=safe_reads,
             allow_network=True,
         )
-        register_roomlink_extra_tools(registry, state_dir=sdir)
+        register_roomlink_extra_tools(registry, state_dir=sdir, runtime=runtime)
         if runtime is not None and getattr(runtime, "tools", None) is not None:
             existing_names = {str(t.get("name") or "") for t in registry.list_tools()}
             for item in runtime.tools.list_tools():

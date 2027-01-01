@@ -13,6 +13,7 @@ def read_market(store, params, *, extensions=None, plugin_runtime=None, runtime=
                 dict(id=row['id'], label=row['label'], description=row['description'],
                      installed=row['installed'], installable=False)
                 for row in extensions.snapshot()
+                if not (plugin_runtime is not None and row["id"] in {"youtube","creator"} and not row["installed"])
             )
         if plugin_runtime is not None:
             for entry in plugin_runtime.list_catalog():
