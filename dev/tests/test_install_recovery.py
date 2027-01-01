@@ -88,7 +88,7 @@ case "$*" in
   '-m ensurepip --upgrade') echo repaired > "$HOME/pip-ready" ;;
   '-m pip install '*) test -f "$HOME/pip-ready" ;;
   *install-packages.py*) exit 0 ;;
-  *build-webui.py*) test -f "$HOME/allow-build" || exit 130 ;;
+  *build-webui.py*) echo "$*" > "$HOME/build-args"; test -f "$HOME/allow-build" || exit 130 ;;
   *doctor.py*|*ensure_starter_skills*) exit 0 ;;
   *) exec "$REAL_PYTHON" "$@" ;;
 esac
@@ -103,6 +103,7 @@ esac
     (tmp_path / "allow-build").touch()
     retry = install(env)
     assert retry.returncode == 0, retry.stderr
+    assert "--cache-only" in (tmp_path / "build-args").read_text().split()
     assert (tmp_path / ".jaeger/identity.json").read_text() == "{}"
 
 
