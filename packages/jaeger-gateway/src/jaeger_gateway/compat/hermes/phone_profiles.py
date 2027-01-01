@@ -66,23 +66,30 @@ def session_profile(row):
     src = str(md.get("source") or "").strip().lower()
     if md.get("internal") or md.get("hidden") or src == "external_channel" or src in INTERNAL_LISTING_SOURCES:
         return None
-    kind = row.get("kind") or md.get("kind")
-    if kind == "agent_chat":
-        raw_bot_id = md.get("bot_id") or md.get("agent_id") or row.get("agent_id")
-        if isinstance(raw_bot_id, str):
-            raw_bot_id = resolve_agent_id(raw_bot_id)
-            if raw_bot_id.strip().lower() in _RESERVED:
-                return "default"
-        return _id(raw_bot_id)
-    if kind in (None, "", "chat"):
-        raw_agent = md.get("bot_id") or md.get("agent_id") or row.get("agent_id")
-        if isinstance(raw_agent, str) and raw_agent.strip():
-            resolved = resolve_agent_id(raw_agent.strip())
-            specialist = _id(resolved)
-            if specialist:
-                return specialist
+    if row.get("room_id") or md.get("room_id") or src == "bot_room" or row.get("source") == "bot_room":
+        return None
+    kinds = (row.get("kind"), md.get("kind"))
+    if any(kind not in (None, "", "chat", "agent_chat") for kind in kinds):
+        return None
+
+    # Preserve unassigned legacy chats without choosing between conflicting owners.
+    owners = set()
+    for record in (md, row):
+        for key in ("bot_id", "agent_id", "owner_agent"):
+            if key not in record:
+                continue
+            value = record[key]
+            if not isinstance(value, str) or not value or value != value.strip():
+                return None
+            owner = resolve_agent_id(value)
+            if owner in _RESERVED:
+                owner = "default"
+            elif not _id(owner):
+                return None
+            owners.add(owner)
+    if not owners and "agent_chat" not in kinds:
         return "default"
-    return None
+    return owners.pop() if len(owners) == 1 else None
 
 def home_id(profile, store=None):
     if profile == "default":

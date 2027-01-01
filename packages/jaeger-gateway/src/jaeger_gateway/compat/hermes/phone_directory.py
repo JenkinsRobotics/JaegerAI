@@ -48,7 +48,7 @@ class PhoneDirectory:
             raise ContractValidationError(4004, "Unknown phone profile or session") from exc
         if not isinstance(row, dict):
             raise ContractValidationError(4004, "session not found")
-        if session_profile(row) != profile:
+        if not profile or session_profile(row) != profile:
             raise ContractValidationError(4004, "session profile mismatch")
         if (row.get("metadata") or {}).get("source") == "external_channel":
             raise ContractValidationError(4004, "external session")
@@ -138,7 +138,7 @@ class PhoneDirectory:
                 limit=200, offset=start, search=search or "", include_archived=(archived_mode != "exclude"),
                 include_external=False, visibility=caller.approvals.sessions)
             for row in raw:
-                if session_profile(row) != profile:
+                if not profile or session_profile(row) != profile:
                     continue
                 is_arch = bool(row.get("archived") or (row.get("metadata") or {}).get("archived") or row.get("status") == "archived")
                 if archived_mode == "exclude" and is_arch:
