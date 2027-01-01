@@ -34,7 +34,10 @@ def test_master_registry_metadata_and_all_47_requirements_have_valid_modules() -
     graph = ModuleGraph.from_repo(REPO_ROOT, compute_hashes=False)
     valid_modules = set(graph.module_names())
 
-    assert data["updated_utc"] == "2026-12-28T00:00:00Z"
+    receipt = REPO_ROOT / "docs/evidence/receipts/rcpt_rc_group_review.json"
+    latest = json.loads(receipt.read_text(encoding="utf-8"))
+    assert data["updated_utc"] == latest["executed_utc"] == "2027-01-01T17:29:17Z"
+    assert latest["requirement_ids"] == ["B-04"] and latest["outcome"] == "pass"
     assert data["status_source"] == "jaeger-status"
     assert len(data["requirements"]) == 47
 
