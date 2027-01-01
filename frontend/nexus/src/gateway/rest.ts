@@ -1,3 +1,6 @@
+import { isRecord, num, text, toStringList } from './wire-values.ts';
+import { browserActions, toBrowserWorkerStatus, toBrowserGrantRecord, toBrowserSessionStatus, toBrowserActionResult, toBrowserRevokeResult, toBrowserStopResult } from './browser-contract.ts';
+export { toBrowserWorkerStatus, toBrowserGrantRecord, toBrowserSessionStatus, toBrowserActionResult, toBrowserRevokeResult, toBrowserStopResult };
 // Plain HTTP layer of the gateway client: sessions, models, routing and health.
 //
 // Shapes read from the gateway source (`packages/jaeger-gateway/src/jaeger_gateway/`):
@@ -30,7 +33,7 @@ import {
   type MailStewardSettingsPatch,
   type MailStewardStatusSnapshot,
 } from './mail-steward.ts';
-import type { WorkPlanProposal, SlashSkillEntry, SlashCommandSpec, SessionModeInfo, SessionInteractiveMode, NavigationAgent, AgentIdentityPatch, AgentIdentityProfile, AgentIdentityResponse, RemoteHostRecord, MemoryRecordKind, MemoryRecordScope, ProjectMemoryScopeMode, MemoryRecord, MemoryRecordListQuery, MemoryRecordListResult, MemoryExplanation, MemoryRecordUpdateInput, MemoryForgetOptions, MemoryForgetResult, MemoryCitationInput, MemoryCitationResult, ProjectMemoryScope, OnboardingStatus, OnboardingCompleteInput, SystemBackupCreateInput, SystemBackupDbEntry, SystemBackupDetailResult, SystemBackupDiscoveredDb, SystemBackupListQuery, SystemBackupListResult, SystemBackupManifest, SystemBackupPruneInput, SystemBackupPruneReport, SystemBackupPruneResult, SystemBackupRestoreInput, SystemBackupRestoreReport, SystemBackupRestoreResult, SystemBackupVerifyReport, SystemBackupVerifyResult, BrowserActionInput, WorktreeCounts, WorktreeDetailQuery, WorktreeDetailResult, WorktreeGcInput, WorktreeGcResult, WorktreeLease, WorktreeListQuery, WorktreeListResult, WorktreeMergeInput, WorktreeMergeResponse, WorktreeMergeResult, WorktreeReleaseInput, WorktreeReleaseOutcome, WorktreeReleaseResponse, WorktreeRestoreResult, WorktreeSnapshotResult, SubagentAutoResumeDispatchError, SubagentAutoResumeResult, SubagentCheckpointInput, SubagentContinuationEntry, SubagentContinueInput, SubagentContinueResult, SubagentResumeAssignment, SubagentResumeCounts, SubagentResumeDetailQuery, SubagentResumeDetailResult, SubagentResumeEvent, SubagentResumeItem, SubagentResumeListQuery, SubagentResumeListResult, SubagentResumeSpec, SubagentResumeSpecInput, SubagentResumeSpecResult, SubagentResumeStopInput, SubagentResumeStopResult, SubagentValidateInput, SubagentValidateResult, DeliveryLedgerListResult, DeliveryLedgerQuery, DeliveryLedgerRecoverResult, DeliveryLedgerStats, DeliveryObligationRecord, GatewayReliabilityStatus, IdleRestartActiveMap, IdleRestartStatus, RestartCancelResult, RestartDrainInput, RestartDrainResult, RuntimeLockOwner, BrowserActionName, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserSessionStatus, BrowserSnapshotHeading, BrowserStatusResult, BrowserStopResult, BrowserWorkerStatus, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, SystemModuleEntry, SystemModulePreset, SystemModulesSnapshot, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpAuthState, McpCatalogInstallInput, McpCatalogPreset, McpOAuthClearResult, McpOAuthCompleteInput, McpOAuthCompleteResult, McpOAuthFlow, McpOAuthPublicToken, McpOAuthRefreshResult, McpOAuthStartInput, McpOAuthStartResult, McpOAuthStatusResult, McpServer, McpServerPatchInput, McpServersOverview, McpServerTool, McpServerToolsResult, McpToolPermission, McpToolPolicy, McpToolPolicyPatchInput, McpToolPolicyPatchResult, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionCheckpoint, SessionCompressResult, SessionContextItem, SessionContextSnapshot, SessionDiffInfo, SessionRewindResult, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { WorkPlanProposal, SlashSkillEntry, SlashCommandSpec, SessionModeInfo, SessionInteractiveMode, NavigationAgent, AgentIdentityPatch, AgentIdentityProfile, AgentIdentityResponse, RemoteHostRecord, MemoryRecordKind, MemoryRecordScope, ProjectMemoryScopeMode, MemoryRecord, MemoryRecordListQuery, MemoryRecordListResult, MemoryExplanation, MemoryRecordUpdateInput, MemoryForgetOptions, MemoryForgetResult, MemoryCitationInput, MemoryCitationResult, ProjectMemoryScope, OnboardingStatus, OnboardingCompleteInput, SystemBackupCreateInput, SystemBackupDbEntry, SystemBackupDetailResult, SystemBackupDiscoveredDb, SystemBackupListQuery, SystemBackupListResult, SystemBackupManifest, SystemBackupPruneInput, SystemBackupPruneReport, SystemBackupPruneResult, SystemBackupRestoreInput, SystemBackupRestoreReport, SystemBackupRestoreResult, SystemBackupVerifyReport, SystemBackupVerifyResult, BrowserActionInput, WorktreeCounts, WorktreeDetailQuery, WorktreeDetailResult, WorktreeGcInput, WorktreeGcResult, WorktreeLease, WorktreeListQuery, WorktreeListResult, WorktreeMergeInput, WorktreeMergeResponse, WorktreeMergeResult, WorktreeReleaseInput, WorktreeReleaseOutcome, WorktreeReleaseResponse, WorktreeRestoreResult, WorktreeSnapshotResult, SubagentAutoResumeDispatchError, SubagentAutoResumeResult, SubagentCheckpointInput, SubagentContinuationEntry, SubagentContinueInput, SubagentContinueResult, SubagentResumeAssignment, SubagentResumeCounts, SubagentResumeDetailQuery, SubagentResumeDetailResult, SubagentResumeEvent, SubagentResumeItem, SubagentResumeListQuery, SubagentResumeListResult, SubagentResumeSpec, SubagentResumeSpecInput, SubagentResumeSpecResult, SubagentResumeStopInput, SubagentResumeStopResult, SubagentValidateInput, SubagentValidateResult, DeliveryLedgerListResult, DeliveryLedgerQuery, DeliveryLedgerRecoverResult, DeliveryLedgerStats, DeliveryObligationRecord, GatewayReliabilityStatus, IdleRestartActiveMap, IdleRestartStatus, RestartCancelResult, RestartDrainInput, RestartDrainResult, RuntimeLockOwner, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserStatusResult, BrowserStopResult, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, SystemModuleEntry, SystemModulePreset, SystemModulesSnapshot, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpAuthState, McpCatalogInstallInput, McpCatalogPreset, McpOAuthClearResult, McpOAuthCompleteInput, McpOAuthCompleteResult, McpOAuthFlow, McpOAuthPublicToken, McpOAuthRefreshResult, McpOAuthStartInput, McpOAuthStartResult, McpOAuthStatusResult, McpServer, McpServerPatchInput, McpServersOverview, McpServerTool, McpServerToolsResult, McpToolPermission, McpToolPolicy, McpToolPolicyPatchInput, McpToolPolicyPatchResult, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionCheckpoint, SessionCompressResult, SessionContextItem, SessionContextSnapshot, SessionDiffInfo, SessionRewindResult, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -59,18 +62,6 @@ export class DestinationUnsupportedError extends GatewayHttpError {
 }
 
 type Json = Record<string, unknown>;
-
-function isRecord(value: unknown): value is Json {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function num(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-function text(value: unknown, fallback = ''): string {
-  return typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : fallback;
-}
 
 function secondsToMs(value: unknown): number {
   const n = typeof value === 'number' && Number.isFinite(value) ? value : typeof value === 'string' && Number.isFinite(Number(value)) ? Number(value) : 0;
@@ -3536,9 +3527,8 @@ export class RestClient {
   async executeSupervisedBrowserAction(sessionId: string, input: BrowserActionInput): Promise<BrowserActionResult> {
     const sid = sessionId.trim();
     if (!sid) throw new Error('Session id is required.');
-    const validActions: BrowserActionName[] = ['pause', 'resume', 'select', 'back', 'forward', 'reload', 'resize', 'open', 'observe', 'scroll', 'screenshot', 'click', 'type'];
-    if (!validActions.includes(input.action)) {
-      throw new Error('Action must be one of ' + validActions.join(', ') + '.');
+    if (!browserActions.includes(input.action)) {
+      throw new Error('Action must be one of ' + browserActions.join(', ') + '.');
     }
     const payload: Json = { action: input.action };
     if (input.page_id) payload.page_id = input.page_id;
@@ -5277,10 +5267,6 @@ function requirePluginId(raw: string): string {
   return id;
 }
 
-function toStringList(raw: unknown): string[] {
-  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
-}
-
 function toPluginSettingField(raw: unknown): PluginSettingField | null {
   if (!isRecord(raw)) return null;
   const key = text(raw.key).trim();
@@ -5909,115 +5895,6 @@ export function toObjectiveRollup(raw: unknown): ObjectiveRollup | null {
     counts,
     summary: text(raw.summary),
     jobs,
-  };
-}
-
-export function toBrowserWorkerStatus(raw: unknown): BrowserWorkerStatus {
-  const r = isRecord(raw) ? raw : {};
-  const port = num(r.port);
-  const pid = num(r.pid);
-  const result: BrowserWorkerStatus = {
-    mode: text(r.mode) || 'unknown',
-    running: r.running === true,
-    port: port !== null ? port : null,
-  };
-  if (pid !== null) result.pid = pid;
-  if (isRecord(raw)) result.raw = raw;
-  return result;
-}
-
-export function toBrowserGrantRecord(raw: unknown): BrowserGrantRecord | null {
-  if (!isRecord(raw)) return null;
-  const pageId = text(raw.page_id).trim();
-  const url = text(raw.url).trim();
-  if (!pageId || !url) return null;
-  const rec: BrowserGrantRecord = {
-    ...(typeof raw.paused === 'boolean' ? {paused: raw.paused} : {}),
-    ...(typeof raw.selected === 'boolean' ? {selected: raw.selected} : {}),
-    url,
-    origin: text(raw.origin).trim(),
-    page_id: pageId,
-    interactive: raw.interactive === true,
-    expires_in_s: num(raw.expires_in_s) ?? 0,
-  };
-  const sid = text(raw.session_id).trim();
-  if (sid) rec.session_id = sid;
-  return rec;
-}
-
-export function toBrowserSessionStatus(raw: unknown): BrowserSessionStatus | null {
-  if (!isRecord(raw)) return null;
-  const sid = text(raw.session_id).trim();
-  if (!sid) return null;
-  const activeGrants = (Array.isArray(raw.active_grants) ? raw.active_grants : [])
-    .map(toBrowserGrantRecord)
-    .filter((g): g is BrowserGrantRecord => g !== null);
-  return {
-    session_id: sid,
-    stopped: raw.stopped === true,
-    in_flight: num(raw.in_flight) ?? 0,
-    total_grants_used: num(raw.total_grants_used) ?? 0,
-    max_total_grants: num(raw.max_total_grants) ?? 20,
-    max_active_grants: num(raw.max_active_grants) ?? 4,
-    grant_ttl_s: num(raw.grant_ttl_s) ?? 600,
-    active_grants: activeGrants,
-  };
-}
-
-export function toBrowserActionResult(raw: unknown): BrowserActionResult {
-  const r = isRecord(raw) ? raw : {};
-  const headings: BrowserSnapshotHeading[] | undefined = Array.isArray(r.headings)
-    ? r.headings
-        .filter(isRecord)
-        .map((h) => ({ level: text(h.level), text: text(h.text) }))
-    : undefined;
-  const out: BrowserActionResult = {
-    ok: isRecord(raw) && r.ok !== false,
-  };
-  if (typeof r.page_id === 'string') out.page_id = r.page_id;
-  if (isRecord(r.viewport)) {
-    const width = num(r.viewport.width), height = num(r.viewport.height);
-    if (width && height) out.viewport = {width, height};
-  }
-  if (Array.isArray(r.elements)) out.elements = r.elements.slice(0, 80).filter(isRecord)
-    .filter(el => Number.isSafeInteger(el.index))
-    .map(el => ({index: Number(el.index), tag: text(el.tag), text: text(el.text).slice(0, 120)}));
-  if (typeof r.action === 'string') out.action = r.action;
-  if (typeof r.url === 'string') out.url = r.url;
-  if (typeof r.origin === 'string') out.origin = r.origin;
-  if (typeof r.title === 'string') out.title = r.title;
-  if (typeof r.text === 'string') out.text = r.text;
-  if (headings) out.headings = headings;
-  if (typeof r.mime === 'string') out.mime = r.mime;
-  if (typeof r.png_base64 === 'string') out.png_base64 = r.png_base64;
-  const bytes = num(r.bytes);
-  if (bytes !== null) out.bytes = bytes;
-  if (typeof r.untrusted === 'boolean') out.untrusted = r.untrusted;
-  if (typeof r.note === 'string') out.note = r.note;
-  return out;
-}
-
-export function toBrowserRevokeResult(raw: unknown): BrowserRevokeResult | null {
-  if (!isRecord(raw)) return null;
-  const sid = text(raw.session_id).trim();
-  const pid = text(raw.page_id).trim();
-  if (!sid || !pid) return null;
-  return {
-    session_id: sid,
-    page_id: pid,
-    origin: text(raw.origin).trim(),
-    closed: raw.closed === true,
-  };
-}
-
-export function toBrowserStopResult(raw: unknown): BrowserStopResult | null {
-  if (!isRecord(raw)) return null;
-  const sid = text(raw.session_id).trim();
-  if (!sid) return null;
-  return {
-    session_id: sid,
-    stopped: raw.stopped !== false,
-    closed_pages: toStringList(raw.closed_pages),
   };
 }
 

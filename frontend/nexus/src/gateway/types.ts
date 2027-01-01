@@ -1,3 +1,5 @@
+import type { BrowserActionInput, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserStatusResult, BrowserStopResult } from './browser-contract.ts';
+export type * from './browser-contract.ts';
 // The one contract between Nexus and the Jaeger gateway. Every screen imports the gateway from
 // `src/gateway`; nothing else may open a socket or call the backend.
 //
@@ -2704,95 +2706,6 @@ export interface ObjectivePlanResult {
 export interface ObjectiveAdvanceResult {
   mutated_count: number;
   rollup: ObjectiveRollup;
-}
-
-export type BrowserActionName = 'select' | 'pause' | 'resume' | 'back' | 'forward' | 'reload' | 'resize' | 'open' | 'observe' | 'scroll' | 'screenshot' | 'click' | 'type';
-export type BrowserScrollDirection = 'up' | 'down';
-
-export interface BrowserWorkerStatus {
-  mode: string;
-  running: boolean;
-  port: number | null;
-  pid?: number | null;
-  raw?: Record<string, unknown>;
-}
-
-export interface BrowserGrantRecord {
-  selected?: boolean;
-  paused?: boolean;
-  session_id?: string;
-  url: string;
-  origin: string;
-  page_id: string;
-  interactive: boolean;
-  expires_in_s: number;
-}
-
-export interface BrowserSessionStatus {
-  session_id: string;
-  stopped: boolean;
-  in_flight: number;
-  total_grants_used: number;
-  max_total_grants: number;
-  max_active_grants: number;
-  grant_ttl_s: number;
-  active_grants: BrowserGrantRecord[];
-}
-
-export interface BrowserStatusResult {
-  local_only: boolean;
-  worker: BrowserWorkerStatus;
-  session?: BrowserSessionStatus;
-}
-
-export interface BrowserGrantInput {
-  url: string;
-  interactive?: boolean;
-}
-
-export interface BrowserActionInput {
-  action: BrowserActionName;
-  page_id?: string;
-  direction?: BrowserScrollDirection | '390x844' | '540x720' | '720x540' | '1280x800' | '1440x900';
-  selector?: string;
-  element?: number;
-  text?: string;
-}
-
-export interface BrowserSnapshotHeading {
-  level: string;
-  text: string;
-}
-
-export interface BrowserActionResult {
-  page_id?: string;
-  viewport?: { width: number; height: number };
-  elements?: Array<{ index: number; tag: string; text: string }>;
-  ok: boolean;
-  action?: string;
-  url?: string;
-  origin?: string;
-  title?: string;
-  text?: string;
-  headings?: BrowserSnapshotHeading[];
-  mime?: string;
-  png_base64?: string;
-  bytes?: number;
-  untrusted?: boolean;
-  note?: string;
-}
-
-export interface BrowserRevokeResult {
-  session_id: string;
-  page_id: string;
-  origin: string;
-  closed: boolean;
-}
-
-export interface BrowserStopResult {
-  session_id: string;
-  stopped: boolean;
-  closed_pages: string[];
 }
 
 // ── P1-2 / M4: Gateway reliability (idle restart, runtime lock, delivery ledger) ──

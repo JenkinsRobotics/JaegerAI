@@ -1,3 +1,6 @@
+import { isRecord, stringValue as text } from './wire-values.ts';
+import { toHistoryMessage } from './history.ts';
+export { toHistoryMessage };
 import { fitPhotos } from './photo-budget.ts';
 // The one gateway client for Nexus. Implements the contract in `types.ts` on top of the JSON-RPC
 // WebSocket (`ws.ts`) and the plain HTTP routes (`rest.ts`), and translates the gateway's own
@@ -30,7 +33,6 @@ import {
   type GatewayEvent,
   type GatewayOptions,
   type HistoryMessage,
-  type HistoryToolCall,
   type RequestApprovalChoice,
   type PendingPrompt,
   type RequestDecision,
@@ -56,64 +58,6 @@ function newClientId(): string {
   const cryptoApi = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
   if (cryptoApi?.randomUUID) return cryptoApi.randomUUID();
   return `nexus-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function text(value: unknown): string {
-  return typeof value === 'string' ? value : '';
-}
-
-/** `StoredMessageRecord` -> `HistoryMessage`. System and tool rows and internal bookkeeping rows are skipped. */
-export function toHistoryMessage(row: unknown): HistoryMessage | null {
-  if (!isRecord(row)) return null;
-  const role = row.role === 'user' ? 'user' : row.role === 'assistant' ? 'assistant' : null;
-  if (!role) return null;
-  const metadata = isRecord(row.metadata) ? row.metadata : {};
-  if (metadata.internal === true) return null;
-  const presentation = Array.isArray(metadata.presentation) ? metadata.presentation : [];
-  const thinking = presentation
-    .filter((part) => isRecord(part) && part.type === 'thinking' && typeof part.text === 'string')
-    .map((part) => text(part.text))
-    .join('');
-  const tools: HistoryToolCall[] = [];
-  for (let i = 0; i < presentation.length; i++) {
-    const part = presentation[i];
-    if (!isRecord(part) || part.type !== 'tool') continue;
-    const rawStatus = text(part.status).toLowerCase();
-    const status: HistoryToolCall['status'] =
-      rawStatus === 'failed' || rawStatus === 'error'
-        ? 'error'
-        : rawStatus === 'running'
-          ? 'running'
-          : 'complete';
-    const toolName = text(part.toolName) || text(part.tool_name) || text(part.tool) || 'tool';
-    const callId = text(part.callId) || text(part.call_id) || `hist_tool_${i}`;
-    const entry: HistoryToolCall = { callId, tool: toolName, status };
-    if (part.arguments !== undefined) entry.args = part.arguments;
-    else if (part.args !== undefined) entry.args = part.args;
-    const output = text(part.output) || text(part.output_preview);
-    if (output) entry.output = output;
-    const err = text(part.error);
-    if (err) entry.error = err;
-    if (typeof part.durationMs === 'number' && Number.isFinite(part.durationMs)) entry.durationMs = part.durationMs;
-    else if (typeof part.duration_ms === 'number' && Number.isFinite(part.duration_ms)) entry.durationMs = part.duration_ms;
-    tools.push(entry);
-  }
-  const created = typeof row.created_at === 'number' ? row.created_at : 0;
-  const message: HistoryMessage = {
-    id: String(row.id ?? ''),
-    role,
-    content: text(row.content),
-    createdAt: Math.round(created * 1000),
-  };
-  if (typeof metadata.error === 'string' && metadata.error) message.error = metadata.error;
-  if (thinking) message.thinking = thinking;
-  if (tools.length > 0) message.tools = tools;
-  if (Object.keys(metadata).length > 0) message.metadata = metadata;
-  return message;
 }
 
 const VALID_APPROVAL_CHOICES: ReadonlySet<RequestApprovalChoice> = new Set(['approve', 'allow_session', 'allow_always', 'deny']);
