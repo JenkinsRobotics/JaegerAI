@@ -2,11 +2,12 @@
 
 from functools import cached_property
 from pathlib import Path
+from typing import Any
 
+from . import capture
 from .director_media import DirectorMedia
 from .finish import PARAMETERS, finish_video
 from .production import MediaArchiveStore, export_episode_to_otio
-from .research import YouTubeReferenceLibrary
 from .studio import (
     EPISODE_STAGES,
     YouTubeStudioStore,
@@ -24,7 +25,7 @@ ACTIONS = (
     "research_plan",
     "toolchain",
 )
-_SCHEMA = {
+_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
     "required": ["action"],
@@ -60,10 +61,6 @@ class Director(DirectorMedia):
     @cached_property
     def episodes(self):
         return YouTubeStudioStore(self.root)
-
-    @cached_property
-    def references(self):
-        return YouTubeReferenceLibrary(self.root)
 
     @cached_property
     def archive(self):
@@ -163,4 +160,11 @@ def register_studio(ctx):
         lambda args: finish_video(director, args),
         parameters=PARAMETERS,
         description="Add original WAV narration to a Director cut, verify both tracks and archive a local MP4 for owner review.",
+    )
+
+    ctx.register_tool(
+        "capture_window",
+        lambda args: capture.capture_window(director.root, args),
+        parameters=capture.PARAMETERS,
+        description="For long references, capture only 12 seconds from a public YouTube URL. Then study_video on the returned filename from 0. Capture alone does not watch it.",
     )

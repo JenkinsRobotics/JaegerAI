@@ -8,7 +8,7 @@ Use the matching Gateway, Loop and Tools packages from this branch. YouTube Dire
 
 In **Settings → Plugins**, find **YouTube Director**, click **Install** if needed and then **Enable**. Check for **Active**. The switch applies to all workspaces sharing this Gateway instance. Installing Generative Studio is optional.
 
-This switch controls five extension actions and the eight existing tools for playlist lookup, audiovisual watching, research, frame analysis, search, supervised browsing, studio projects and media archiving. Group chats, phone sessions and additional workspaces use the same grant. Agents cannot activate Director through extension management. The former Studio module switch has no authority.
+This switch controls six extension actions and the eight existing tools for playlist lookup, audiovisual watching, research, frame analysis, search, supervised browsing, studio projects and media archiving. Group chats, phone sessions and additional workspaces use the same grant. Agents cannot activate Director through extension management. The former Studio module switch has no authority.
 
 **Disable** blocks new calls to those tools, the corresponding Gateway endpoints, feed promotion and YouTube knowledge search. It clears the supervised YouTube browser session. An export already in progress can finish. The ordinary feed remains available. Re-enable to reopen saved episodes. Disabling does not erase files or revoke general workspace file access.
 
@@ -18,6 +18,7 @@ This switch controls five extension actions and the eight existing tools for pla
 
 - Install FFmpeg and FFprobe. URL intake uses yt-dlp. Local inference uses the existing joint audiovisual llama-cli under the instance's `bin/video-inference` and a compatible model and projector under `models`.
 - Provide an authorized YouTube link, ID or a filename from `<state_dir>/video-intake/`. If the network source refuses access, use an authorized local MP4, MOV, MKV or WebM up to 120 MiB. Keep that file available for recall. A changed file gets its own study record.
+- For long videos, call `capture_window` with a public YouTube URL and a whole-second `start_s`. This takes up to 12 seconds and checks both tracks. Pass its returned filename to `study_video` at offset 0. Add `reference_start_s` to clip-relative observations. A capture alone gives no evidence of the contents. The downloader checks the plugin's private `.venv/bin/yt-dlp` first and otherwise uses the installed CLI. Use a current yt-dlp with its JavaScript runtime.
 - `study_video` analyzes up to 12 seconds at 4 fps with synchronized audio. It stores measured cuts, quiet intervals, a suggested technique and unverified model notes in `director.sqlite3` keyed by file digest and start time. This is shared evidence that survives restarts. Model weights stay unchanged.
 - Omit `start_s` to resume at the first gap. Report `covered_s` against `duration_s`. A null `next_start_s` can leave a container tail under 40 ms. Model estimates can be wrong. Use the measured times for editing. A quiet interval means at least 150 ms below −40 dB. Neither a quiet interval nor the absence of one identifies spoken words.
 - `remix_plan` takes the same source and an original `topic`. It returns up to four studied windows and 18 shots with image prompts and suggested avatar and audio cues. Each window has its own time origin. Window boundaries are identified separately from detected scene changes. Pass the next window's `start_s` for later material.
@@ -36,7 +37,7 @@ The workflow draws on the image and cinema tools in [Open Generative AI](https:/
 
 ## Agent example
 
-Discover active schemas with `extension_list`. Call `extension_call` with a payload like the following, checking both the receipt and the output before reporting success.
+Discover active schemas with `extension_list`. Call `extension_call` with a payload like the following, checking both the receipt and the output before reporting success. On strict clients, serialize the inner object into the string field `arguments_json` and leave `arguments` empty.
 
 ```json
 {"plugin_id":"youtube-director","tool_name":"study_video","arguments":{"source":"pilot.mp4"}}

@@ -409,7 +409,7 @@ BUILTIN_CATALOG: tuple[CatalogPlugin, ...] = (
             id="youtube-director", name="YouTube Director", version="1.0.0",
             description="Manage episodes, scripts, playlists, reference videos, archive, avatar cues, narrated MP4 cuts and OTIO exports. Enable in Settings → Plugins.",
             author="JaegerAI", category="creative", entry="plugin.py", hooks=(),
-            tools=("episode", "study_video", "remix_plan", "cut_draft", "finish_video"), tags=("youtube", "video", "vtuber", "editing"),
+            tools=("episode", "capture_window", "study_video", "remix_plan", "cut_draft", "finish_video"), tags=("youtube", "video", "vtuber", "editing"),
             settings_schema=(),
         ),
         bundled_module="youtube_director",

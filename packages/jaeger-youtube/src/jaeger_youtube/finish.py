@@ -5,9 +5,10 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
-PARAMETERS = {
+PARAMETERS: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
     "required": ["episode_id", "draft", "narration"],

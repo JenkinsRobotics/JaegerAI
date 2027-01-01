@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import cached_property
 from pathlib import Path
 from typing import Any
+
+from .research import YouTubeReferenceLibrary
 
 logger = logging.getLogger(__name__)
 
 
 class DirectorMedia:
     """The plugin receives its model lease and storage root from the host."""
+
+    root: Path
+    model_slot: Callable[..., Any]
+
+    @cached_property
+    def references(self) -> YouTubeReferenceLibrary:
+        return YouTubeReferenceLibrary(self.root)
 
     def watch_video(
         self, video_id: str, start: float, seconds: float, *, playlist: str = ""

@@ -92,6 +92,7 @@ async def test_settings_one_switch_for_studio(tmp_path, monkeypatch):
             assert (await status())["loaded"] is True
             assert set((await status())["tools"]) == {
                 "episode",
+                "capture_window",
                 "study_video",
                 "remix_plan",
                 "cut_draft",

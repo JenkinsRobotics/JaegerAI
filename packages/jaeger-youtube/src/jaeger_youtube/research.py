@@ -25,6 +25,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -528,7 +529,7 @@ def measure_scene_pacing(
     }
 
 
-def synthesize_style_brief(references: list[Mapping[str, Any]], *, topic: str = "") -> dict[str, Any]:
+def synthesize_style_brief(references: Sequence[Mapping[str, Any]], *, topic: str = "") -> dict[str, Any]:
     """Distill a structured production Style DNA brief from ingested reference videos/playlists."""
     if not references:
         return {

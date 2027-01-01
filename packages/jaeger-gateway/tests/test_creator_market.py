@@ -396,3 +396,97 @@ def test_overlaps_and_gaps_do_not_inflate_coverage():
 
     assert _coverage([(0, 12), (4, 16), (20, 32)]) == (28, 16)
     assert _coverage([(4, 16)]) == (12, 0)
+
+
+def test_strict_model_extension_payload_reaches_director(runtime, tmp_path):
+    """Group models that close untyped objects to {} need a typed JSON transport."""
+    import json
+
+    from jaeger_gateway.tools import make_tool_registrar
+    from jaeger_models.providers import _to_openai_tools
+    from jaeger_tools import ToolRegistry
+
+    pr, _, _ = runtime
+    rt = SimpleNamespace(
+        plugin_runtime=pr, portable_core=False, tools=ToolRegistry(workspace=tmp_path)
+    )
+    register_workspace_extension_tools(rt, make_tool_registrar(rt))
+    schemas = _to_openai_tools(rt.tools.list_tools())
+    params = next(
+        t["function"] for t in schemas if t["function"]["name"] == "extension_call"
+    )["parameters"]
+    assert params["properties"]["arguments_json"]["type"] == "string"
+    call = {"plugin_id": VIDEO, "tool_name": "episode", "arguments": {}}
+    for invalid in ("[1]", "bad", '{"action":"list","action":"create"}'):
+        assert not rt.tools.execute(
+            "extension_call", dict(call, arguments_json=invalid)
+        ).ok
+    encoded = json.dumps({"action": "create", "title": "Group test"})
+    assert not rt.tools.execute(
+        "extension_call",
+        dict(call, arguments={"action": "list"}, arguments_json=encoded),
+    ).ok
+    result = rt.tools.execute("extension_call", dict(call, arguments_json=encoded))
+    assert (
+        result.ok
+        and json.loads(result.output)["output"]["episode"]["title"] == "Group test"
+    )
+    missing = rt.tools.execute("extension_call", dict(call, tool_name="study_video"))
+    assert (
+        not missing.ok
+        and "arguments_json" in missing.error
+        and "source" in missing.error
+    )
+    assert len(pr.service(VIDEO, "studio").episodes.list_episodes()) == 1
+
+
+def test_capture_validates_window_and_reuses_only_verified_media(runtime, tmp_path):
+    import shutil
+    import subprocess
+
+    pr, _, _ = runtime
+    for source, start in [
+        ("file:///tmp/private.mp4", 0),
+        ("abcdefghijk", -1),
+        ("abcdefghijk", True),
+    ]:
+        assert not invoke(pr, VIDEO, "capture_window", source=source, start_s=start)[
+            "ok"
+        ]
+    intake = tmp_path / "video-intake"
+    intake.mkdir(exist_ok=True)
+    path = intake / "abcdefghijk-12-24.mp4"
+    path.write_text("invalid")
+    assert not invoke(pr, VIDEO, "capture_window", source="abcdefghijk", start_s=12)[
+        "ok"
+    ]
+    path.unlink()
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        pytest.skip("FFmpeg media tools unavailable")
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=160x90:d=12",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=d=12",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "aac",
+            str(path),
+        ],
+        check=True,
+    )
+    result = invoke(
+        pr, VIDEO, "capture_window", source="https://youtu.be/abcdefghijk", start_s=12
+    )
+    assert result["source"] == path.name
+    assert result["status"] == "captured" and result["reference_start_s"] == 12
+    assert result["clip_duration_s"] == pytest.approx(12, abs=0.05)

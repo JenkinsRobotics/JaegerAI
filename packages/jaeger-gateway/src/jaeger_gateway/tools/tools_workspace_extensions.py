@@ -7,6 +7,7 @@ keeps ``scripts/prompt_surface.py check`` unchanged.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -161,6 +162,13 @@ def _handle_extension_manage(
     }
 
 
+def _unique_arguments(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate argument key.")
+    return obj
+
+
 def _handle_extension_call(
     runtime: Any,
     plugin_runtime: PluginRuntime | None,
@@ -172,6 +180,22 @@ def _handle_extension_call(
     tool_args = args.get("arguments")
     if tool_args is not None and not isinstance(tool_args, Mapping):
         return {"ok": False, "error": "arguments must be an object."}
+    encoded = args.get("arguments_json")
+    if encoded is not None and encoded != "":
+        if tool_args:
+            return {"ok": False, "error": "Use only one of arguments or arguments_json."}
+        if not isinstance(encoded, str) or len(encoded) > 131072:
+            return {"ok": False, "error": "arguments_json must be a string of up to 131072 characters."}
+        try:
+            tool_args = json.loads(encoded, object_pairs_hook=_unique_arguments)
+        except (ValueError, RecursionError):
+            return {"ok": False, "error": "Supply one valid JSON object with unique keys in arguments_json."}
+        if not isinstance(tool_args, dict):
+            return {"ok": False, "error": "arguments_json must encode a JSON object."}
+    if not tool_args:
+        for entry in list_extension_tools(pr, plugin_id=plugin_id):
+            if entry["name"] == tool_name and (required := entry["parameters"].get("required")):
+                return {"ok": False, "error": f"Missing {', '.join(required)}. Pass these fields as a JSON object string in arguments_json."}
     return call_extension_tool(pr, plugin_id, tool_name, tool_args or {})
 
 
@@ -262,13 +286,17 @@ def register_workspace_extension_tools(
     )
     reg(
         "extension_call",
-        "Invoke a callable tool exposed by an enabled workspace extension.",
+        "Invoke an enabled extension tool. Use extension_list for its schema. Prefer arguments_json for nonempty inputs.",
         {
             "type": "object",
             "properties": {
                 "plugin_id": {"type": "string"},
                 "tool_name": {"type": "string"},
-                "arguments": {"type": "object"},
+                "arguments": {"type": "object", "description": "Object form for clients supporting free-form keys. Otherwise pass {}."},
+                "arguments_json": {
+                    "type": "string", "maxLength": 131072,
+                    "description": 'Tool inputs serialized as one JSON object, for example {"source":"pilot.mp4","start_s":0}. Leave arguments empty.',
+                },
             },
             "required": ["plugin_id", "tool_name"],
         },
