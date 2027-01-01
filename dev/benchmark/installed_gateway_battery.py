@@ -187,7 +187,7 @@ def confirm_omlx(relay, state, result):
 
 
 def run_case(
-    root, venv, folder, task, relay_url, deadline, *, omlx=None, ollama_running=True
+    root, venv, folder, task, relay_url, deadline, *, omlx=None, ollama_running=True, ui_dist=None
 ):
     folder.mkdir()
     projects = folder / "work"
@@ -221,6 +221,8 @@ def run_case(
         JAEGER_APPROVAL_TIMEOUT_S="10",
         JAEGER_UNATTENDED_APPROVAL_TIMEOUT_S="10",
     )
+    if ui_dist is not None:
+        env["JAEGER_UI_DIST"] = str(ui_dist)
     if omlx:
         env.update(
             OMLX_BASE_URL=relay_url,
@@ -331,6 +333,7 @@ def main():
     parser.add_argument(
         "--cases", nargs="+", choices=[t.id for t in battery.TASKS] + [COLUMN_LABELS.id]
     )
+    parser.add_argument("--ui-dist", type=Path, help="Explicit Nexus build for the temporary Gateway's local login")
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument(
         "--omlx-model", help="Exact bare local oMLX model ID, requires OMLX_API_KEY"
@@ -350,6 +353,9 @@ def main():
         args.omlx_model and os.environ.get("OMLX_API_KEY", "").strip()
     ):
         parser.error("Supply an oMLX model and set OMLX_API_KEY")
+    ui_dist = args.ui_dist.resolve() if args.ui_dist else None
+    if ui_dist is not None and not (ui_dist / "index.html").is_file():
+        parser.error("--ui-dist must point at a built Nexus directory")
     root = args.root.resolve()
     venv = args.venv.resolve()
     if (
@@ -405,6 +411,7 @@ def main():
                         args.timeout,
                         omlx=omlx,
                         ollama_running=running,
+                        ui_dist=ui_dist,
                     )
                 finally:
                     relay.shutdown()

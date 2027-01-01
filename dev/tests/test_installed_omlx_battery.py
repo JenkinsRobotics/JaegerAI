@@ -477,3 +477,13 @@ def test_answer_preview_and_observed_tool_order_are_both_verified(tmp_path):
         assert not installed.check_persistence(
             db, "private prompt", {**row, **mismatch}
         )["verified"]
+
+
+def test_installed_battery_can_use_an_explicit_isolated_ui(trial, tmp_path, monkeypatch):
+    ui = tmp_path / "built-ui"
+    ui.mkdir()
+    (ui / "index.html").write_text("<title>Test</title>")
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--ui-dist", str(ui)])
+    assert installed.main() == 0
+    assert len(trial.launches) == 3
+    assert all(env["JAEGER_UI_DIST"] == str(ui.resolve()) for env in trial.launches)
