@@ -23,17 +23,17 @@
   overflow-wrap: anywhere;
 }
 .jg-main :is(.jg-page-header-actions, .work-actions, .work-hero, .ns-line, .conn-toolbar, .nd-agents .frame > header) { flex-wrap: wrap; gap: 8px; min-width: 0; }
-.jg-main :is(.jg-page-header-actions, .jg-tab-bar, .ns-content, .work-nav, .nx-settings-tabs, .nm-tabs, .conn-toolbar, .subagent-filters, .portal-page-sticky-bar) :is(button:not([role=switch]), input[type=search], select) {
+.jg-main :is(.jg-page-header-actions, .jg-tab-bar:not(:where(.jg-wb-tabs, .nx-session-tabs *)), .ns-content, .work-nav, .nx-settings-tabs, .nm-tabs, .conn-toolbar, .subagent-filters, .portal-page-sticky-bar) :is(button:not([role=switch]), input[type=search], select) {
   min-height: var(--page-control);
   max-width: 100%;
 }
-.jg-main :is(.jg-tab-bar, .nx-settings-tabs, .nm-tabs, .subagent-filters, .work-nav, .portal-page-sticky-bar nav) {
+.jg-main :is(.jg-tab-bar:not(:where(.jg-wb-tabs, .nx-session-tabs *)), .nx-settings-tabs, .nm-tabs, .subagent-filters, .work-nav, .portal-page-sticky-bar nav) {
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
   scroll-padding-inline: var(--page-gutter);
 }
-.jg-main :is(.jg-tab-bar, .nx-settings-tabs, .nm-tabs, .subagent-filters, .work-nav, .portal-page-sticky-bar nav) button { flex-shrink: 0; }
+.jg-main :is(.jg-tab-bar:not(:where(.jg-wb-tabs, .nx-session-tabs *)), .nx-settings-tabs, .nm-tabs, .subagent-filters, .work-nav, .portal-page-sticky-bar nav) button { flex-shrink: 0; }
 .jg-main :is(.nd-view, .jg-work-shell, .ns, .nx-workspace-settings, .nx-brief, .work-view) :focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 .jg-main .nx-brief-grid { gap: 16px 24px; margin-block: 16px; }
 .jg-main .nx-brief-grid li { padding: 0; }

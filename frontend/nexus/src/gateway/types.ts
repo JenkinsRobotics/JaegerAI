@@ -710,7 +710,7 @@ export interface Gateway {
   clearMcpOAuth?(name: string): Promise<McpOAuthClearResult>;
   listMcpServerTools?(name: string): Promise<McpServerToolsResult>;
   patchMcpServerPolicy?(name: string, patch: McpToolPolicyPatchInput): Promise<McpToolPolicyPatchResult>;
-
+  createSessionClient?(): Gateway;
   connect(): Promise<void>;
   close(): void;
   openSession(sessionId: string): Promise<HistoryMessage[]>;

@@ -89,6 +89,23 @@ test(
       const history = await gateway.openSession(created.sessionId);
       assert.deepEqual(history, []);
 
+      // Reproduce a second pane selecting a different session on the same authenticated origin.
+      assert.ok(gateway.createSessionClient);
+      const split = gateway.createSessionClient();
+      const other = await split.createSession('Split pane check');
+      let unexpected = 0;
+      const off = gateway.onEvent(event => { if (event.type === 'history') unexpected++; });
+      try {
+        await split.connect();
+        assert.deepEqual(await split.openSession(other.sessionId), []);
+        assert.equal(unexpected, 0);
+      } finally {
+        off();
+        split.close();
+      }
+      await gateway.deleteSession(other.sessionId);
+      assert.deepEqual(await gateway.openSession(created.sessionId), []);
+
       const models = await gateway.listModels();
       assert.ok(models.length > 0);
       for (const model of models) assert.ok(model.id && model.label, JSON.stringify(model));

@@ -392,6 +392,8 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
   const ensureGeneration = (sessionId: string): number => generations.get(sessionId) ?? 0;
 
   return {
+    // One socket tracks one active transcript. Split panes share the origin and credentials only.
+    createSessionClient: () => createGateway({ ...options, url: origin }),
     connect: () => { globalEvents.start(); return socket.connect(); },
     close: () => { globalEvents.close(); socket.close(); },
 

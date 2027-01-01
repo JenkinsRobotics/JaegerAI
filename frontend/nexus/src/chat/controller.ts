@@ -9,7 +9,7 @@ import { composerDraftStore } from './composer-store.ts';
 import { emptyState, isStreaming, reduce, retryImages, retryInputId, retryPrompt, type ChatAction, type ChatState } from './state.ts';
 
 export type ChatListener = (state: ChatState) => void;
-export type ChatControllerOptions = { resumeSessionId?: string; startBlank?: boolean; initialSessionId?: string; healthIntervalMs?: number; now?: () => number };
+export type ChatControllerOptions = { secondary?: boolean; resumeSessionId?: string; startBlank?: boolean; initialSessionId?: string; healthIntervalMs?: number; now?: () => number };
 
 const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : typeof e === 'string' ? e : e ? String(e) : 'Unknown error');
 
@@ -380,7 +380,7 @@ export class ChatController {
     this.userNavigated = true;
     if (!this.state.sessionId) composerDraftStore.adopt(sessionId);
     try {
-      if (typeof window !== 'undefined') window.localStorage.setItem('jaeger.nexus.lastSessionId', sessionId);
+      if (!this.options.secondary && typeof window !== 'undefined') window.localStorage.setItem('jaeger.nexus.lastSessionId', sessionId);
     } catch {
       // ignore storage errors
     }
@@ -424,7 +424,7 @@ export class ChatController {
         this.sessionSeq++;
         if (adoptEarly) composerDraftStore.adopt(session.sessionId);
         try {
-          if (typeof window !== 'undefined') window.localStorage.setItem('jaeger.nexus.lastSessionId', session.sessionId);
+          if (!this.options.secondary && typeof window !== 'undefined') window.localStorage.setItem('jaeger.nexus.lastSessionId', session.sessionId);
         } catch {
           // ignore storage errors
         }

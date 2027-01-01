@@ -2,7 +2,7 @@ import { Intelligence } from '../Intelligence.tsx';
 import { Drawer, Routines } from './AgentPanel.tsx';
 // Nexus chat as a standalone module. The host mounts <ChatModule gateway={Gateway} initialSessionId? /> or calls mountChat().
 // Everything the screen knows comes from one ChatController, which is the only code in this module that touches the gateway.
-import { useEffect, useMemo, useRef, useSyncExternalStore, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {createPortal} from 'react-dom';
 import {useContext} from 'react';
@@ -15,6 +15,7 @@ import {EdgeSheet} from './EdgeSheet.tsx';
 import {WorkspaceTool} from '../layout-editor/Tools.tsx';
 import type { Gateway } from '../gateway/index.ts';
 import { ChatController } from './controller.ts';
+import { usePaneController } from './usePaneController.ts';
 import { installShortcuts, matchShortcut } from './shortcuts.ts';
 import { Composer, currentModel } from './Composer.tsx';
 import { ConversationRail } from './ConversationRail.tsx';
@@ -88,11 +89,11 @@ export type ChatModuleProps = {
   onCloseSplit?: () => void;
 };
 
-export function ChatModule({ gateway, initialSessionId, controller: provided, shortcuts = 'document', onReady, name = 'Jaeger', suggestions = [], simple, estopActive = false, startBlank, onRoutines, onTogglePane, onSessionChange, chatRequest, tourRequest, onOpenLayouts, onOpenSettings, isSplitChild = false, onCloseSplit }: ChatModuleProps) {
-  const initialRequest=useRef(chatRequest);
-  const [created] = useState(() => provided ?? new ChatController(gateway, { initialSessionId, startBlank:initialRequest.current?true:startBlank }));
-  const controller = created;
-  const state = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState);
+export function ChatModule({ gateway: hostGateway, initialSessionId, controller: provided, shortcuts = 'document', onReady, name = 'Jaeger', suggestions = [], simple, estopActive = false, startBlank, onRoutines, onTogglePane, onSessionChange, chatRequest, tourRequest, onOpenLayouts, onOpenSettings, isSplitChild = false, onCloseSplit }: ChatModuleProps) {
+  const initialRequest = useRef(chatRequest);
+  const { controller, state, gateway } = usePaneController(hostGateway, {
+    initialSessionId, secondary: isSplitChild, startBlank: !!initialRequest.current || startBlank,
+  }, provided, onReady);
   const [drawer, setDrawer] = useState<'chats'|'agent'|'tour'|'files'|'setup'|null>(null);
   useEffect(()=>{if(tourRequest)setDrawer('tour');},[tourRequest]);
   const closeDrawer = () => setDrawer(null);
@@ -241,7 +242,10 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   const [contextOpen, setContextOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
-  const [splitOpen, setSplitOpen] = useState(false);
+  const view = useContext(View);
+  const [localSplit, setLocalSplit] = useState(false);
+  const splitOpen = !isSplitChild && !!gateway.createSessionClient && (view?.splitOpen ?? localSplit);
+  const setSplitOpen = view?.setSplitOpen ?? setLocalSplit;
   const [coverWorkspaceOpen, setCoverWorkspaceOpen] = useState(false);
   const [sessionDiff, setSessionDiff] = useState<SessionDiffInfo | null>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -259,14 +263,6 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   const [observedSetup, setObservedSetup] = useState<ObservedSetupSignals>(() => readObservedSetupSignals());
   const autoCompletedRef = useRef(false);
   const root = useRef<HTMLElement>(null);
-
-  // Start once; stop listening when unmounted.
-  useEffect(() => {
-    let alive = true;
-    void controller.start().then(() => { if (alive) onReady?.(controller); });
-    return () => { alive = false; void controller.dispose(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controller]);
 
   useEffect(()=>{
     if(!chatRequest)return;
@@ -295,7 +291,6 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [controller, shortcuts]);
 
-  const view = useContext(View);
   const leftOpen=!!view?.rail||drawer==='chats';
   const overlayRight=!simple&&!view?.wide&&!view?.sideOpen;
   const rightOpen=drawer==='files'||drawer==='agent'||!!view?.sideOpen||!!view?.overviewOpen;
@@ -316,12 +311,12 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   }
   const request=useRef(view?.chatToggle);
   useEffect(()=>{
-    if(request.current!==view?.chatToggle){request.current=view?.chatToggle;toggleLeft();}
+    if(!isSplitChild && request.current!==view?.chatToggle){request.current=view?.chatToggle;toggleLeft();}
   },[view?.chatToggle]);
   useEffect(()=>{if(view?.wide&&(drawer==='chats'||drawer==='files'))closeDrawer();},[view?.wide]);
   const leftControl=<button className="nx-open-rail" aria-label={leftOpen?'Hide chat list':'Open chat list'} title={leftOpen?'Hide chat list':'Show chat list'} aria-expanded={leftOpen} onClick={toggleLeft}>
     <FooterIcon name={leftOpen?'arrow-bar-left':'arrow-bar-right'}/></button>;
-  const rightControl=<button className="nx-side-toggle" aria-label={rightOpen?'Hide Overview sidebar':'Show Overview sidebar'} title={rightOpen?'Hide Overview sidebar':'Show Overview sidebar'} aria-pressed={rightOpen} onClick={toggleRight}><FooterIcon name="sidebar-right"/></button>;
+  const rightControl=<button className="nx-side-toggle" aria-label={rightOpen?'Hide right sidebar':'Show right sidebar'} title={rightOpen?'Hide right sidebar':'Show right sidebar'} aria-pressed={rightOpen} onClick={toggleRight}><FooterIcon name="sidebar-right"/></button>;
   useEffect(()=>onSessionChange?.(state.sessionId ?? null),[state.sessionId,onSessionChange]);
   const offline = state.connection !== 'open' || state.healthFailed;
   const empty = state.rows.length === 0 && !state.pending;
@@ -779,7 +774,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         <header className="nx-chat-bar" data-window-drag="">
           <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={toggleRight} rewind={()=>setRewindOpen(true)} review={()=>setReviewOpen(true)} tasks={()=>setTasksOpen(true)}/>
           <div data-slot="portal-chat-bar-tools">
-            {!isSplitChild && (
+            {!isSplitChild && gateway.createSessionClient && (
               <button
                 type="button"
                 className="nx-split-chat-btn"
@@ -789,7 +784,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
                 onClick={() => {
                   const next = !splitOpen;
                   setSplitOpen(next);
-                  if (next && (leftOpen || view?.rail)) toggleLeft();
+                  if (next) closeDrawer();
                 }}
               >
                 <Columns2 size={14} aria-hidden="true" />

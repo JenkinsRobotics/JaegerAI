@@ -20,6 +20,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+
 from playwright.sync_api import sync_playwright
 
 GROUP_ID = "duo_audit_1"
@@ -280,6 +281,31 @@ def open_group_room(page, safe: dict, viewport_id: str, failures: list[str]) -> 
 
 
 
+def check_panel_controls(browser, base_url: str, failures: list[str]) -> None:
+    """Measure before focus can silently scroll the whole panel into view."""
+    page = browser.new_page(viewport={"width": 1344, "height": 918})
+    page.route("**/*", lambda route: handle_route(route, route.request, base_url))
+    try:
+        page.goto(base_url + "/#/chat", wait_until="domcontentloaded")
+        toggle = page.locator("button.nx-side-toggle:visible").first
+        toggle.wait_for(timeout=5000)
+        if toggle.get_attribute("aria-pressed") != "true":
+            toggle.click(timeout=2000)
+        bar = page.locator(".jg-wb-group-bar:visible").first
+        bar.wait_for(timeout=3000)
+        for width in (390, 344, 540):
+            page.set_viewport_size({"width": width, "height": 844})
+            page.get_by_role("button", name="Close right sidebar").wait_for(timeout=3000)
+            page.wait_for_function(
+                "w => document.querySelector('.jg-wb-group-bar')?.clientWidth < w", arg=width, timeout=3000,
+            )
+            overflow = bar.evaluate("(el) => el.scrollWidth - el.clientWidth")
+            if overflow > 1:
+                failures.append(f"[Toolbar] {width}px drawer clips panel controls by {overflow}px")
+    finally:
+        page.close()
+
+
 REPORT: list[dict] = []
 
 
@@ -303,7 +329,7 @@ def run_audit(dist_dir: Path, screenshots_dir: Path | None) -> list[str]:
                 ctx = browser.new_context(viewport={"width": vp["w"], "height": vp["h"]}, device_scale_factor=2)
                 page = ctx.new_page()
                 page_errors: list[str] = []
-                page.on("pageerror", lambda e: page_errors.append(str(e)))
+                page.on("pageerror", lambda e, errors=page_errors: errors.append(str(e)))
                 page.route("**/*", lambda r, req=None, bu=base_url: handle_route(r, req, bu))
                 start_failure = len(failures)
                 safe = vp["safe"]
@@ -411,6 +437,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 REPORT.append(row)
                 print(f"{vp['id']} ({vp['w']}x{vp['h']}): " + " ".join(f"{k}={v}" for k, v in checks.items())
                       + f" | group bar={row['groupBarHeight']}px transcript={row['transcriptHeight']}px", flush=True)
+            check_panel_controls(browser, base_url, failures)
             browser.close()
     finally:
         server.shutdown()

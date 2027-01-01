@@ -55,7 +55,8 @@ import { StatusBar } from './status/StatusBar.tsx';
 import { StatusSheet, type StatusSheetSection } from './status/StatusSheet.tsx';
 import { onOpenStatusSheet } from './status/statusEvents.ts';
 import { openStatusSheetView } from './status/status-sheet-state.ts';
-import { WorkView, type WorkTabId } from './work/WorkView.tsx';
+import { useWindowChoice } from './ui/windowChoice.ts';
+import { WorkView, WORK_TABS } from './work/WorkView.tsx';
 import { PageHeader } from './ui/PageHeader.tsx';
 import { TabBar } from './ui/TabBar.tsx';
 import { ShortcutHelpModal } from './ui/ShortcutHelpModal.tsx';
@@ -166,7 +167,7 @@ function App() {
   const [chatRequest, setChatRequest] = useState<{ sid?: string } | undefined>(undefined);
   const [settingsRequest, setSettingsRequest] = useState<{ tab: string }>({ tab: '' });
   const [footerTarget, setFooterTarget] = useState<Target | null>(null);
-    const [workTab, setWorkTab] = useState<WorkTabId>('artifacts');
+  const [workTab, setWorkTab] = useWindowChoice('artifacts', WORK_TABS, 'artifacts');
   const [statusSheetOpen, setStatusSheetOpen] = useState(false);
   const [statusSheetSection, setStatusSheetSection] = useState<StatusSheetSection>('overview');
   const [macTab, setMacTab] = useState<'monitor' | 'droid' | 'stack'>('monitor');

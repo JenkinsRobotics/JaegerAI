@@ -43,7 +43,8 @@ export function TabBar<T extends string = string>({
     const reveal = () => {
       const tab = root.querySelector<HTMLElement>('[aria-selected=true]');
       if (!tab || root.scrollWidth <= root.clientWidth) return;
-      const parent = root.getBoundingClientRect(), item = tab.getBoundingClientRect();
+      const parent = root.getBoundingClientRect();
+      const item = (tab.closest('.jg-tab-item-wrap') ?? tab).getBoundingClientRect();
       if (item.right > parent.right) root.scrollLeft += item.right - parent.right;
       if (item.left < parent.left) root.scrollLeft -= parent.left - item.left;
     };

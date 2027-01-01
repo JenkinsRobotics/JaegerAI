@@ -15,6 +15,12 @@
   flex-shrink: 0;
 }
 
+/* In a panel toolbar, leave room for the fixed picker and menu. */
+.jg-tab-bar.jg-wb-tabs {
+  flex-shrink: 1;
+  padding-inline: 0;
+}
+
 .jg-tab-bar::-webkit-scrollbar {
   display: none;
 }
@@ -75,9 +81,21 @@
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
+  max-width: 100%;
+}
+
+.jg-tab-item-wrap .jg-tab-btn {
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.jg-tab-item-wrap .jg-tab-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .jg-tab-close {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;

@@ -1,3 +1,4 @@
+import { useWindowChoice } from '../ui/windowChoice.ts';
 import { useEffect, useState } from 'react';
 import type { PageProps } from './shared';
 import { TabBar, type TabItem } from '../ui/TabBar.tsx';
@@ -17,7 +18,7 @@ export const AGENTS_TABS: readonly TabItem<AgentsTabId>[] = [
 ];
 
 export default function Page({ gateway, go, back }: PageProps) {
-  const [tab, setTab] = useState<AgentsTabId>('teammates');
+  const [tab, setTab] = useWindowChoice<AgentsTabId>('agents', AGENTS_TABS.map(t => t.id), 'teammates');
   const [machineName, setMachineName] = useState('Local machine');
   const [refreshSignal, setRefreshSignal] = useState(0);
 

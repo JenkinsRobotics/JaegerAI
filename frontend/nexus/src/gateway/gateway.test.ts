@@ -81,6 +81,29 @@ async function withGateway(overrides: Record<string, Handler> | undefined, recon
   }
 }
 
+test('split chat keeps history and socket lifetime local to each pane', async () => {
+  await withGateway(undefined, undefined, async ({ gateway, state }) => {
+    const primary = collector(), secondary = collector();
+    gateway.onEvent(primary.handler);
+    const left = await gateway.openSession(SESSION);
+    assert.ok(gateway.createSessionClient);
+    const other = gateway.createSessionClient();
+    other.onEvent(secondary.handler);
+    const original = state.snapshot;
+    try {
+      state.snapshot = { ...original, messages: [] };
+      await other.openSession(SESSION);
+      assert.deepEqual(secondary.of('history'), [{ type: 'history', messages: [] }]);
+      assert.deepEqual(primary.of('history'), [{ type: 'history', messages: left }]);
+    } finally {
+      other.close();
+      state.snapshot = original;
+    }
+    assert.deepEqual(await gateway.openSession(SESSION), left);
+    assert.equal(secondary.of('history').length, 1);
+  });
+});
+
 test('connect opens the socket, runs client.hello and reports connection states', async () => {
   await withGateway(undefined, undefined, async ({ server, gateway }) => {
     const seen = collector();
