@@ -1,6 +1,6 @@
 {
   "schema": "jaeger-master-requirements/v1",
-  "updated_utc": "2026-12-28T00:00:00Z",
+  "updated_utc": "2027-01-01T17:29:17Z",
   "status_source": "jaeger-status",
   "acceptance_rules": {
     "category_threshold_pct": 80.0,
@@ -586,18 +586,19 @@
       "implementation_status": "partial",
       "integration_status": "integrated",
       "maturity_impl": "live_verified",
-      "maturity_ops": "integration_tested",
+      "maturity_ops": "live_verified",
       "test_evidence": [
-        "packages/jaeger-gateway/tests/test_core_groups_api.py"
+        "packages/jaeger-gateway/tests/test_core_groups_api.py",
+        "frontend/nexus/src/chat/group-switch.test.ts",
+        "packages/jaeger-gateway/tests/test_group_chat_tool_execution.py"
       ],
-      "runtime_verification": "Wave 3 isolated_runtime Gateway software probe passed (receipt rcpt_wave3_isolated_runtime_qualification.json); real-world GUI/UI/owner-migration/physical-HIL remains Wave 4",
+      "runtime_verification": "Isolated Chromium and native group API on 725a209af. Two subscription-backed agents reconciled a divided review and retained the decision across reload. Desktop only.",
       "verification_receipts": [
-        "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
+        "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json",
+        "docs/evidence/receipts/rcpt_rc_group_review.json"
       ],
       "owner_acceptance": "pending",
-      "remaining_blockers": [
-        "Isolated live runtime verification"
-      ],
+      "remaining_blockers": [],
       "modules": [
         "jaeger-gateway",
         "jaeger-events"
