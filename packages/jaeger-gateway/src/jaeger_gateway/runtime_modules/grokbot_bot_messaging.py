@@ -21,6 +21,7 @@ from .coordination_stream import (
     resolve_exchange_origin,
     set_exchange_chain_id,
 )
+from .worker_lifecycle import spawn_worker
 
 logger = logging.getLogger(__name__)
 
@@ -330,7 +331,7 @@ def send_async_bot_message(
     paused_lease = _pause_caller_local_lease_if_needed(rt, target_bot) if wait else None
     try:
         try:
-            agent_id = rt.subagents.spawn(
+            agent_id = spawn_worker(rt,
                 prompt,
                 role=dst,
                 parent_profile=profile,

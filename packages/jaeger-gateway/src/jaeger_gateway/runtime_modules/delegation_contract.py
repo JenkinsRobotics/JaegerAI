@@ -9,7 +9,10 @@ from typing import Any
 from jaeger_contracts.completion import normalize_completion
 from jaeger_orchestration.output_contract import append_output_contract
 from jaeger_orchestration.worker_batches import (
-    DEFAULT_BATCH_FANOUT_CAP, WorkerBatchRunner, WorkerBrief, validate_worker_output,
+    DEFAULT_BATCH_FANOUT_CAP,
+    WorkerBatchRunner,
+    WorkerBrief,
+    validate_worker_output,
 )
 
 from ..work_completion import verify_workspace_completion
@@ -49,7 +52,17 @@ def describe(task, files, schema):
     return append_output_contract(task, schema) if schema is not None else task
 
 
-def settle(result: dict[str, Any], workspace: Path, files, schema):
+def file_snapshot(workspace, files):
+    """Use the same bounded, symlink-safe reader at admission and settlement."""
+    initial = {}
+    for name in files or ():
+        proof = verify_workspace_completion(workspace, {"artifacts": [name]})
+        for receipt in proof.get("artifacts", ()):
+            initial[receipt["path"]] = receipt["sha256"]
+    return initial
+
+
+def settle(result: dict[str, Any], workspace: Path, files, schema, initial=None):
     if not files and schema is None:
         return
     issues = []
@@ -60,6 +73,9 @@ def settle(result: dict[str, Any], workspace: Path, files, schema):
             issues.append(proof["error"])
         else:
             contract["receipts"] = proof["artifacts"]
+            for receipt in proof["artifacts"]:
+                if (initial or {}).get(receipt["path"]) == receipt["sha256"]:
+                    issues.append(f"Required deliverable unchanged since dispatch: {receipt['path']}")
     if schema is not None:
         content = result.get("content") or ""
         try:

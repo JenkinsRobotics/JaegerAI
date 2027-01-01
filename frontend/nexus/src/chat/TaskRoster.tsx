@@ -81,15 +81,22 @@ export function TaskRoster({ state, controller, gateway, offline, onClose }: Tas
     });
   };
 
+  const stopWorker = async (card: TaskCard) => {
+    if (!card.worker || !gateway.messageSubagent) throw new Error('Refresh to stop this worker.');
+    await gateway.messageSubagent(card.worker.agentId, '', 'abort', card.worker);
+  };
+
   const handleStopAllSubagents = async () => {
-    if (!gateway.stopSubagent || activeSubagents.length === 0) return;
+    if (!gateway.messageSubagent || activeSubagents.length === 0) return;
     setBusyId('stop-all');
     setNotice('');
     setError('');
     try {
-      await Promise.all(activeSubagents.map((c) => gateway.stopSubagent!(c.agentId!, 'Stopped from task roster')));
-      setNotice('Stopped ' + activeSubagents.length + ' background subagent' + (activeSubagents.length === 1 ? '' : 's') + '.');
+      const results = await Promise.allSettled(activeSubagents.map(stopWorker));
+      const failures = results.filter(r => r.status === 'rejected').length;
       await refresh();
+      setNotice('Stop requested for ' + (results.length - failures) + ' of ' + results.length + ' workers.');
+      if (failures) setError('Some workers changed. Review the latest activity.');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to stop subagents.');
     } finally {
@@ -111,9 +118,9 @@ export function TaskRoster({ state, controller, gateway, offline, onClose }: Tas
       } else if (action === 'stop' && card.kind === 'turn') {
         await controller.stop();
         setNotice('Stop requested for current turn.');
-      } else if (action === 'stop' && card.kind === 'subagent' && card.agentId && gateway.stopSubagent) {
-        await gateway.stopSubagent(card.agentId, 'Stopped from task roster');
-        setNotice('Stopped ' + card.title + '.');
+      } else if (action === 'stop' && card.kind === 'subagent' && card.agentId && gateway.messageSubagent) {
+        await stopWorker(card);
+        setNotice('Stop requested for ' + card.title + '.');
         await refresh();
       } else if (action === 'cancel' && card.kind === 'run' && card.runId && gateway.cancelRun) {
         await gateway.cancelRun(card.runId);
@@ -135,7 +142,7 @@ export function TaskRoster({ state, controller, gateway, offline, onClose }: Tas
     setError('');
     try {
       if (mode === 'message' && gateway.messageSubagent) {
-        await gateway.messageSubagent(card.agentId, text, 'steer');
+        await gateway.messageSubagent(card.agentId, text, 'steer', card.worker);
         setNotice('Sent message to ' + card.title + '.');
       } else if (mode === 'resume' && gateway.resumeSubagent) {
         await gateway.resumeSubagent(card.agentId, text);
@@ -187,7 +194,7 @@ export function TaskRoster({ state, controller, gateway, offline, onClose }: Tas
           {card.kind === 'approval' && card.state === 'waiting_input' && (
             <button type="button" className="nx-roster-btn" onClick={onClose}>Answer in chat</button>
           )}
-          {card.canStop && (card.kind === 'turn' || (card.kind === 'subagent' && gateway.stopSubagent)) && (
+          {card.canStop && (card.kind === 'turn' || (card.kind === 'subagent' && gateway.messageSubagent)) && (
             <button type="button" className="nx-roster-btn nx-roster-btn-danger" disabled={isBusy || offline} onClick={() => void handleCardAction(card, 'stop')}>
               <Square size={11} aria-hidden="true" /> Stop
             </button>
@@ -252,7 +259,7 @@ export function TaskRoster({ state, controller, gateway, offline, onClose }: Tas
             <span className="nx-task-badge">{counts.total}</span>
           </div>
           <div className="nx-roster-head-actions">
-            {activeSubagents.length > 0 && gateway.stopSubagent && (
+            {activeSubagents.length > 0 && gateway.messageSubagent && (
               <button type="button" className="nx-roster-btn nx-roster-btn-danger" disabled={busyId === 'stop-all' || offline} onClick={() => void handleStopAllSubagents()}>
                 Stop {scope === 'session' ? 'in this chat' : 'across chats'} ({activeSubagents.length})
               </button>

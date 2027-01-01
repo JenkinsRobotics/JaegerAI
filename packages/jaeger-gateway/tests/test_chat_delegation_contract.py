@@ -2,8 +2,8 @@
 import json
 
 import pytest
-from jaeger_gateway.runtime_modules.subagent_delegator import resume_subagent
 from jaeger_gateway.runtime import ModularGatewayRuntime
+from jaeger_gateway.runtime_modules.subagent_delegator import resume_subagent
 from jaeger_gateway.sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from jaeger_models import ReplayModel
 
@@ -109,3 +109,15 @@ def test_subscription_wire_preserves_optional_worker_brief_fields():
                        "output_schema": {"type": "object", "properties": {}, "required": []}},
     }
     assert "strict" not in other
+
+
+def test_unchanged_old_file_cannot_prove_new_delivery(chat):
+    rt, ws = chat
+    (ws / "proof.txt").write_text("before")
+    rt._background_model = lambda **kw: ReplayModel([{"content": "Finished."}] * 3)
+    row = dispatch(rt, task="Create new proof.txt", deliverables=["proof.txt"])
+    result = rt.subagents.await_result(row["agent_id"])
+    assert result["status"] == "failed" and "unchanged" in result["error"]
+    rt._background_model = writer
+    row = dispatch(rt, task="Update proof.txt", deliverables=["proof.txt"])
+    assert rt.subagents.await_result(row["agent_id"])["contract"]["status"] == "verified"

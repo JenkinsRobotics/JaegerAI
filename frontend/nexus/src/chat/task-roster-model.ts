@@ -34,6 +34,7 @@ export type TaskCard = {
   readOnly?: boolean;
   steps?: number;
   progressText?: string;
+  worker?: SubagentRun;
   progressEvents?: SubagentProgressEvent[];
   startedAt: number | null;
   endedAt: number | null;
@@ -255,7 +256,8 @@ export function buildTaskRoster({ state, subagents = [], runs = [], readIds = ne
       state: cardState,
       bucket,
       needsYou,
-      sessionId: sub.originSession || sub.directSession || undefined,
+      sessionId: sub.originSession || undefined,
+      worker: sub,
       directSession: sub.directSession || undefined,
       agentId: sub.agentId,
       role: sub.role || undefined,

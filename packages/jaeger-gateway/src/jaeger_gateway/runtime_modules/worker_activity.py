@@ -102,6 +102,8 @@ def _worker_row(rt: Any, agent: dict[str, Any], chats: dict[str, str | None]) ->
     activity_state = _derive_worker_activity_state(
         str(row.get("status") or ""), progress, finished_at=row.get("finished_at")
     )
+    if activity_state in {"thinking", "executing"} and agent.get("execution_started_at", 0) is None:
+        activity_state = "queued"
     row["activity_state"] = activity_state
     # Reconcile stale "running" status when a terminal event or finish timestamp is already present.
     if row.get("status") == "running" and activity_state in ("completed", "cancelled", "failed"):
@@ -139,7 +141,7 @@ def worker_activity(rt: Any) -> dict[str, Any]:
     chats: dict[str, str | None] = {}
     for agent in rt.subagents.list_agents(include_completed=True, limit=24):
         rows.append(_worker_row(rt, agent, chats))
-    return {"ok": True, "subagents": rows}
+    return {"ok": True, "subagents": rows, "running_count": sum(a.get("status") == "running" for a in rows)}
 
 
 def worker_detail(rt: Any, agent_id: str) -> dict[str, Any]:

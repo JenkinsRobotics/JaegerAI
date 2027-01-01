@@ -45,14 +45,13 @@ from jaeger_models import (
     ConversationCacheMarkStore,
     HybridRoutingStore,
     ModelUsageLedger,
-    ProviderConfigStore,
     PreflightGate,
+    ProviderConfigStore,
     SharedProviderRestRegistry,
     load_secrets_into_env,
 )
 from jaeger_orchestration import (
     AssignmentRuntime,
-    SubagentResumeController,
     BotExchangeStore,
     BotRoster,
     CheckBackStore,
@@ -64,6 +63,7 @@ from jaeger_orchestration import (
     ResourceGovernor,
     RoutineStore,
     SubagentOrchestrator,
+    SubagentResumeController,
     SystemMonitor,
     TaskBoard,
     TaskBoardDispatcher,
@@ -94,7 +94,11 @@ from ..soak import SoakMonitor
 from ..store import GatewayStore
 from ..stream import SessionEventHub
 from ..tool_workspace import ToolWorkspace
-from .approval_policy import AutoReviewAuditStore, GatewayApprovalInspector, UndoReceiptStore
+from .approval_policy import (
+    AutoReviewAuditStore,
+    GatewayApprovalInspector,
+    UndoReceiptStore,
+)
 from .assignment_coordinator import (
     check_back_and_assignments_tick,
     list_dispatchable_specialists,
@@ -120,7 +124,6 @@ from .execution_mode_service import load_auto_review_config, load_autonomy_mode
 from .grokbot_team_service import routines_and_follow_ups_tick
 from .instance_lock import resolve_effective_state_dir
 from .mcp_registry_service import is_mcp_globally_enabled
-from .settings_extended_domains import load_startup_settings
 from .memory_wiki_service import (
     evolve_auto_skill,
     read_auto_skill,
@@ -140,13 +143,13 @@ from .runtime_config_helpers import (
     runtime_source_root,
 )
 from .runtime_embodiment_bootstrap import init_embodiment_and_vision
+from .settings_extended_domains import load_startup_settings
 from .subsystem_supervisor import build_runtime_subsystem_supervisor
 from .system_soak_service import (
     on_system_pressure,
     on_system_sample,
     record_soak_sample,
 )
-
 
 # Injection seam: embedders and tests may override the default for registering the
 # network residency backends (Ollama / oMLX). ``None`` follows the environment flag.
@@ -179,6 +182,7 @@ def _init_core_stores(
     rt.state_dir = resolve_effective_state_dir(state_dir, portable_core=portable_core)
     rt.state_dir.mkdir(parents=True, exist_ok=True)
     from jaeger_reliability.storage_guard import rescue_corrupt_json_files
+
     from .config_hot_reload import ConfigHotReloader
     from .process_watchdog import StartupWatchdog
 
@@ -457,6 +461,7 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
         events=rt.events,
         mailbox=rt.mailbox,
         mailbox_factory=TurnMailbox,
+        on_retire=lambda aid: rt._subagent_meta.pop(aid, None),
         max_depth=2,
         max_workers=4,
     )

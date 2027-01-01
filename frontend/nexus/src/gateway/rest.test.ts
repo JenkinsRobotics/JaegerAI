@@ -655,6 +655,9 @@ test('G2 subagent list, check, steer, stop and resume client methods', async () 
     assert.equal(steered.delivered, true);
     assert.deepEqual(lastSteer, { message: 'Focus on routes_autonomy_board.py', kind: 'steer' });
 
+    await rest.messageSubagent('sub_1', '', 'abort', detail);
+    assert.deepEqual(lastSteer, { message: '', kind: 'abort', started_at: detail.startedAt, control_revision: 1 });
+    await assert.rejects(rest.messageSubagent('other', '', 'abort', detail), /Refresh/);
     const stopped = await rest.stopSubagent('sub_1', 'Owner stopped');
     assert.equal(stopped.stopped, true);
     assert.equal(stopped.status, 'cancelled');

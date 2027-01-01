@@ -81,7 +81,7 @@ def validate_worker(result, meta, workspace, files, schema):
         result.update(ok=False, verdict="incomplete", content=reason, error=reason,
                       verification={"status": "blocked", "issues": [reason]})
     elif result.get("ok") is not False and result.get("verdict", "complete") in ("complete", "completed", ""):
-        settle(result, workspace, files, schema)
+        settle(result, workspace, files, schema, meta.get("initial_files"))
     worker_receipt(result, meta)
 
 

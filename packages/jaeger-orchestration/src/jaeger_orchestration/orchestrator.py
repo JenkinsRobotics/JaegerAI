@@ -30,9 +30,13 @@ from typing import Any
 
 from jaeger_contracts import EventBusPort, ExecutionLoopPort, SandboxProfile
 
-from .delegation import DelegationContext, DelegationRequest, DelegationResult, ToolBudget
+from .delegation import (
+    DelegationContext,
+    DelegationRequest,
+    DelegationResult,
+    ToolBudget,
+)
 from .step_run_links import link_run_to_step, unlink_run_from_step
-
 
 _BARE_INTENT_CLAUSE_RE = re.compile(
     r"^(?:(?:i(?:['’]ll| will)|let me|i am going to|i['’]m going to)\s+)"
@@ -205,6 +209,8 @@ class SubagentOrchestrator:
         mailbox_factory: Callable[[], Any] | None = None,
         max_depth: int = 3,
         max_workers: int = 4,
+        history_limit: int = 128,
+        on_retire: Callable[[str], None] | None = None,
         name: str = "jaeger_orchestration",
     ) -> None:
         self._name = name
@@ -213,6 +219,9 @@ class SubagentOrchestrator:
         self._mailbox = mailbox
         self._mailbox_factory = mailbox_factory
         self._max_depth = max(1, int(max_depth))
+        self._history_limit = max(1, int(history_limit))
+        self._on_retire = on_retire
+        self._settled: list[str] = []
         self._pool = ThreadPoolExecutor(max_workers=max(1, int(max_workers)))
         self._lock = threading.Lock()
         self._futures: dict[str, Future[Mapping[str, Any]]] = {}
@@ -280,6 +289,7 @@ class SubagentOrchestrator:
                 "is_autonomous": bool(is_autonomous),
                 "status": "running",
                 "started_at": now,
+                "execution_started_at": None,
                 "finished_at": None,
                 "steps": 0,
                 "verdict": "",
@@ -288,36 +298,6 @@ class SubagentOrchestrator:
             }
             if live_mb is not None:
                 self._live_mailboxes[child_id] = live_mb
-
-        def _deliver(result: dict[str, Any]) -> None:
-            """Record each failed channel without rewriting or retrying settled work."""
-            result.pop("delivery_failures", None)
-            status = result["status"]
-            record = self.get_agent(child_id) or {}
-            deliveries: list[tuple[str, Callable[[], Any]]] = []
-            if self._mailbox is not None:
-                kind = "background_result" if status == "completed" else "background_error"
-                deliveries.append(("mailbox", lambda: self._mailbox.send(
-                    child_id, parent_id, {"kind": kind, "result": result},
-                )))
-            if self._events is not None:
-                event = {key: record.get(key) for key in ("agent_id", "role", "goal_id", "verdict", "steps", "title", "summary")}
-                event["ts"] = record["finished_at"]
-                deliveries.append(("events", lambda: self._events.publish(
-                    f"subagent.{status}", event, session_id=parent_id,
-                )))
-            if on_complete is not None:
-                deliveries.append(("callback", lambda: on_complete(dict(result))))
-            for channel, deliver in deliveries:
-                try:
-                    deliver()
-                except Exception as exc:
-                    result.setdefault("delivery_failures", []).append(channel)
-                    with self._lock:
-                        self._agents[child_id]["delivery_failures"] = list(result["delivery_failures"])
-                    logging.getLogger(__name__).warning(
-                        "Worker result delivery failed on %s", channel, exc_info=_sanitized_trace(exc)
-                    )
 
         def _run() -> Mapping[str, Any]:
             try:
@@ -420,7 +400,7 @@ class SubagentOrchestrator:
                     result["structured_result"] = structured.to_dict()
                 if run_link_board is not None and eff_context.step_id:
                     unlink_run_from_step(run_link_board, child_id, final_status=status)
-                _deliver(result)
+                self._deliver(child_id, parent_id, on_complete, result)
                 return result
             except Exception as exc:
                 err_res = {
@@ -444,7 +424,7 @@ class SubagentOrchestrator:
                         rec["error"] = err_res["error"][:240]
                 if run_link_board is not None and (step_id or (context.step_id if context is not None else "")):
                     unlink_run_from_step(run_link_board, child_id, final_status=err_res["status"])
-                _deliver(err_res)
+                self._deliver(child_id, parent_id, on_complete, err_res)
                 if err_res["status"] == "cancelled":
                     return err_res
                 raise
@@ -468,7 +448,9 @@ class SubagentOrchestrator:
             if on_start is not None:
                 on_start(child_id)
             with self._lock:
-                self._futures[child_id] = self._pool.submit(_run)
+                future = self._futures[child_id] = self._pool.submit(_run)
+            # Immediate callbacks may run synchronously. Never register inside the lock.
+            future.add_done_callback(lambda _: self._retire_history(child_id))
         except Exception:
             with self._lock:
                 self._agents.pop(child_id, None)
@@ -476,6 +458,50 @@ class SubagentOrchestrator:
                 self._live_mailboxes.pop(child_id, None)
             raise
         return child_id
+
+    def _deliver(self, child_id: str, parent_id: str, on_complete, result: dict[str, Any]) -> None:
+        """Record each failed channel without rewriting or retrying settled work."""
+        result.pop("delivery_failures", None)
+        status = result["status"]
+        record = self.get_agent(child_id) or {}
+        deliveries: list[tuple[str, Callable[[], Any]]] = []
+        if self._mailbox is not None:
+            kind = "background_result" if status == "completed" else "background_error"
+            deliveries.append(("mailbox", lambda: self._mailbox.send(
+                child_id, parent_id, {"kind": kind, "result": result},
+            )))
+        if self._events is not None:
+            event = {key: record.get(key) for key in ("agent_id", "role", "goal_id", "verdict", "steps", "title", "summary")}
+            event["ts"] = record["finished_at"]
+            deliveries.append(("events", lambda: self._events.publish(
+                f"subagent.{status}", event, session_id=parent_id,
+            )))
+        if on_complete is not None:
+            deliveries.append(("callback", lambda: on_complete(dict(result))))
+        for channel, deliver in deliveries:
+            try:
+                deliver()
+            except Exception as exc:
+                result.setdefault("delivery_failures", []).append(channel)
+                with self._lock:
+                    self._agents[child_id]["delivery_failures"] = list(result["delivery_failures"])
+                logging.getLogger(__name__).warning(
+                    "Worker result delivery failed on %s", channel, exc_info=_sanitized_trace(exc)
+                )
+
+    def _retire_history(self, completed: str) -> None:
+        """Bound completed runs only after delivery and callbacks have finished."""
+        with self._lock:
+            self._settled.append(completed)
+            if len(self._settled) <= self._history_limit:
+                return
+            old = self._settled.pop(0)
+            self._agents.pop(old, None)
+            self._profiles.pop(old, None)
+            self._delegation_results.pop(old, None)
+            self._futures.pop(old, None)
+        if self._on_retire:
+            self._on_retire(old)
 
     def delegate(
         self,
@@ -652,10 +678,11 @@ class SubagentOrchestrator:
     def list_agents(self, *, include_completed: bool = True, limit: int = 20) -> list[dict[str, Any]]:
         with self._lock:
             items = [dict(v) for v in self._agents.values()]
-        if not include_completed:
-            items = [a for a in items if a.get("status") == "running"]
         items.sort(key=lambda a: float(a.get("started_at") or 0.0), reverse=True)
-        return items[: max(1, int(limit))]
+        active = [a for a in items if a.get("finished_at") is None]
+        if not include_completed:
+            return [a for a in active if a["status"] == "running"]
+        return active + [a for a in items if a.get("finished_at") is not None][:max(1, int(limit))]
 
     def result_ready(self, agent_id: str) -> bool:
         """The final result can be read without waiting for the handoff callback."""

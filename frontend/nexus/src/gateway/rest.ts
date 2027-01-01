@@ -1866,11 +1866,13 @@ export class RestClient {
     agentId: string,
     message: string,
     kind: 'steer' | 'instruction' | 'abort' = 'steer',
+    run?: SubagentRun,
   ): Promise<SubagentMessageResult> {
+    if (run && (run.agentId !== agentId || !run.startedAt)) throw new Error('Refresh the worker before sending a command.');
     const data = await this.call<Json>(
       'POST',
       '/v1/autonomy/subagents/' + encodeURIComponent(agentId) + '/message',
-      { message, kind },
+      run ? { message, kind, started_at: run.startedAt, control_revision: run.controlRevision } : { message, kind },
     );
     if (data.ok === false) {
       throw new GatewayHttpError(text(data.error) || 'Failed to message subagent.', 400);

@@ -223,7 +223,7 @@ export interface Gateway {
   /** G2 check one subagent's safe detail and controls (GET /v1/autonomy/subagents/{agent_id}). */
   getSubagent?(agentId: string): Promise<SubagentRun>;
   /** G2 steer or message a running subagent (POST /v1/autonomy/subagents/{agent_id}/message). */
-  messageSubagent?(agentId: string, message: string, kind?: 'steer' | 'instruction' | 'abort'): Promise<SubagentMessageResult>;
+  messageSubagent?(agentId: string, message: string, kind?: 'steer' | 'instruction' | 'abort', run?: SubagentRun): Promise<SubagentMessageResult>;
   /** G2 stop a running subagent (POST /v1/autonomy/subagents/{agent_id}/stop). */
   stopSubagent?(agentId: string, reason?: string): Promise<SubagentStopResult>;
   /** G2 resume a finished or stopped subagent with a follow-up prompt (POST /v1/autonomy/subagents/{agent_id}/resume). */

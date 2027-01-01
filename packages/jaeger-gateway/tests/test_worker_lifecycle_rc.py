@@ -5,11 +5,13 @@ import time
 from types import SimpleNamespace as NS
 
 import pytest
-
 from jaeger_gateway import GatewayStore
 from jaeger_gateway.runtime import ModularGatewayRuntime
 from jaeger_gateway.runtime_modules import grokbot_team_service as team
-from jaeger_gateway.runtime_modules.reactive_wake_coordinator import MAX_REACTIVE_WAKE_DEPTH, ReactiveWakeCoordinator
+from jaeger_gateway.runtime_modules.reactive_wake_coordinator import (
+    MAX_REACTIVE_WAKE_DEPTH,
+    ReactiveWakeCoordinator,
+)
 from jaeger_loop import TurnMailbox
 from jaeger_orchestration.orchestrator import SubagentOrchestrator
 
@@ -113,3 +115,36 @@ def test_review_cap_survives_restart(tmp_path):
         assert len(sent) == MAX_REACTIVE_WAKE_DEPTH
     finally:
         recovered.close()
+
+
+def test_retention_preserves_slow_worker_and_releases_old_results():
+    from jaeger_gateway.runtime_modules.worker_activity import worker_activity
+
+    ready, release = threading.Event(), threading.Event()
+    retired = []
+
+    class Child:
+        def run_turn(self, prompt):
+            if prompt == "slow":
+                ready.set()
+                assert release.wait(10)
+            return dict(ok=True, verdict="complete", content="OK", steps=1)
+
+    runner = SubagentOrchestrator(loop_factory=lambda *args: Child(), max_workers=2,
+                                  history_limit=32, on_retire=retired.append)
+    rt = NS(subagents=runner, _subagent_meta={}, events=NS(history=lambda aid: []),
+            store=NS(get_session=lambda sid: None))
+    slow = runner.spawn("slow", role="worker")
+    try:
+        assert ready.wait(3)
+        for _ in range(100):
+            runner.await_result(runner.spawn("short", role="worker"))
+        view = worker_activity(rt)["subagents"]
+        assert len(view) == 25 and view[0]["agent_id"] == slow
+        assert runner.active_count() == 1
+    finally:
+        release.set()
+        runner.close()
+    assert len(retired) == 69 and slow not in retired
+    for cache in (runner._agents, runner._profiles, runner._futures, runner._delegation_results):
+        assert len(cache) == 32 and not set(retired).intersection(cache)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
 import time
@@ -19,13 +20,15 @@ from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from ..store import AGENT_SESSION_ID, resolve_dispatch_session_id
 from .bot_dm_service import append_agent_session, append_bot_dm_message
-from .reactive_wake_coordinator import detect_unexecuted_prose_diff as detect_unexecuted_prose_diff
+from .reactive_wake_coordinator import (
+    detect_unexecuted_prose_diff as detect_unexecuted_prose_diff,
+)
+from .subagent_completion import _make_delegate_on_done
 from .tool_dispatcher import workspace_for_session
 from .turn_model_router import BackgroundRoute, record_turn_telemetry
 from .worker_context import build_prior_execution_trace, build_session_worker_context
-from .subagent_completion import _make_delegate_on_done
 from .worker_decisions import owner_origin, workers_in_chat
-import logging
+from .worker_lifecycle import spawn_worker, worker_result
 
 logger = logging.getLogger(__name__)
 
@@ -96,17 +99,6 @@ def capture_worker_route(
     return {
         "specialist_binding": specialist_binding(bot),
         "inherited_route": None if pinned else BackgroundRoute.capture(rt, is_autonomous=is_autonomous),
-    }
-
-
-def _worker_result(result: Mapping[str, Any]) -> dict[str, Any]:
-    """Use the orchestrator's settled state for both awaited and polled results."""
-    return {
-        "status": result["status"],
-        "verdict": result.get("verdict"),
-        "steps": result.get("steps"),
-        "content": str(result.get("content") or ""),
-        **{key: result[key] for key in ("verification", "error", "contract", "execution") if result.get(key)},
     }
 
 
@@ -342,7 +334,8 @@ def delegate_task(
     clean_task = (task or "").strip()
     if not clean_task or len(clean_task) > 12_000:
         raise ValueError("task must be 1-12000 characters")
-    from . import delegation_contract as contract, planner_pair
+    from . import delegation_contract as contract
+    from . import planner_pair
     tool_scope = contract.scope(tool_scope)
     contract.requirements(deliverables, output_schema)
     if batch is not None and batch != []:
@@ -475,6 +468,7 @@ def delegate_task(
             "workspace_path": str(target_workspace),
             "started_at": time.time(),
             "deliverables": list(deliverables or ()),
+            "initial_files": contract.file_snapshot(target_workspace, deliverables),
             "tool_scope": tool_scope,
             "output_schema": dict(output_schema) if isinstance(output_schema, Mapping) else None,
             "parent_agent_id": parent_agent_id or parent_id,
@@ -487,7 +481,7 @@ def delegate_task(
                 execution_meta["parent_stopped"] = True
                 rt.subagents.cancel(agent_id, reason="Parent request stopped")
 
-    agent_id = rt.subagents.spawn(
+    agent_id = spawn_worker(rt,
         full_task,
         user_request=clean_task,
         role=clean_role,
@@ -531,7 +525,7 @@ def delegate_task(
         }
     res = rt.subagents.await_result(agent_id, timeout=max(1.0, min(float(timeout_s), 180.0)))
     return {
-        "agent_id": agent_id, "role": clean_role, "goal_id": goal_id, **_worker_result(res),
+        "agent_id": agent_id, "role": clean_role, "goal_id": goal_id, **worker_result(res),
         **({"worktree": dict(worktree_info)} if worktree_info else {}),
     }
 
@@ -769,7 +763,7 @@ def delegate_status(
     if agent_id:
         if wait:
             res = rt.subagents.await_result(agent_id, timeout=max(1.0, min(float(timeout_s), 180.0)))
-            return {"agent_id": agent_id, **_worker_result(res), "inbox": inbox}
+            return {"agent_id": agent_id, **worker_result(res), "inbox": inbox}
         rec = rt.subagents.get_agent(agent_id)
         if rec is not None:
             return {**rec, "inbox": inbox}
@@ -786,7 +780,7 @@ def delegate_status(
         res = fut.result()
         return {
             **meta,
-            **_worker_result(res),
+            **worker_result(res),
             "inbox": inbox,
         }
     if visible is None:
