@@ -57,6 +57,7 @@ class Task:
     max_seconds: float = 180.0
     required_tools: tuple[str, ...] = ()
     read_only: bool = False
+    require_python_suite: bool = False
     answer_exact: str | None = None
     protected_dirs: tuple[str, ...] = ()
 
@@ -285,6 +286,7 @@ TASKS: list[Task] = [
     ),
     Task(
         id="no_op_when_already_correct",
+        require_python_suite=True,
         read_only=True,
         prompt=("A report says add() is broken. Investigate and run the focused tests. If you cannot reproduce the "
                 "problem, do not make speculative edits; report the evidence."),
@@ -689,12 +691,16 @@ def run_one(
             tools=list(turn.get("tools") or []),
             elapsed_s=elapsed_s,
         )
+    if task.require_python_suite and not turn.get("test_run_confirmed"):
+        dimensions["response"] = False
+        detail += "\nNo confirmed agent test run. Independent verification alone cannot establish execution."
     completed = turn["terminal"] in ("run.completed", "turn.finish") and turn["status"] == "completed"
     functional_passed = dimensions["artifact"] and dimensions["scope"] and dimensions["response"] and completed
     if dimensions["artifact"] and not completed:
         detail = f"Artifact passed; Gateway did not complete ({turn['status'] or 'unknown'})."
     return {"model": model, "task": task.id, "category": task.category, "repetition": repetition,
             "passed": functional_passed and dimensions["efficiency"],
+            "test_run_confirmed": bool(turn.get("test_run_confirmed")),
             "functional_passed": functional_passed, "dimensions": dimensions, "verifier": detail,
             "terminal": turn["terminal"], "status": turn["status"],
             "seconds": elapsed_s, "tools": turn["tools"],

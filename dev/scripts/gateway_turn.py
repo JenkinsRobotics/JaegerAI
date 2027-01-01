@@ -118,6 +118,27 @@ def stream(base, session_id, deadline):
         loop.close()
 
 
+def _confirmed_python_suite(arguments, data, workspace):
+    """Only report direct, successful suite executions. Keep command output private."""
+    import re
+    from pathlib import Path
+
+    from jaeger_contracts import ToolResult
+    from jaeger_loop.verification_commands import test_command_key, unittest_ran
+
+    if not isinstance(arguments, dict) or data.get("ok") is not True or data.get("unconfirmed"):
+        return False
+    key = test_command_key("shell", arguments, Path(workspace))
+    if not key:
+        return False
+    output = str(data.get("output") or "")
+    if "unittest" in key:
+        return unittest_ran(ToolResult("shell", True, output=output))
+    if "pytest" in key or Path(key[1]).name == "pytest":
+        return bool(re.search(r"\b[1-9]\d* passed\b", output))
+    return False
+
+
 def run_turn(gateway, prompt, workspace, *, session="", model="", provider="", timeout=600,
              auto_approve=False, offline_only=False):
     """One admitted turn, followed to its terminal event. Returns the summary dict."""
@@ -146,6 +167,9 @@ def run_turn(gateway, prompt, workspace, *, session="", model="", provider="", t
     started = time.monotonic()
     deadline = started + timeout
     tools, plans, terminal, approvals, answer = [], [], None, 0, ""
+    shell_calls = {}
+    test_run_confirmed = False
+
     def within_turn(method, path, payload=None):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -167,8 +191,15 @@ def run_turn(gateway, prompt, workspace, *, session="", model="", provider="", t
             name = frame.get("event") or name
             if data.get("request_id") != rid:
                 continue
+            call_id = data.get("call_id")
             if name == "tool.started":
                 tools.append(data.get("tool"))
+                if data.get("tool") == "shell" and isinstance(call_id, str) and call_id:
+                    shell_calls[call_id] = data.get("arguments")
+            elif name in ("tool.completed", "tool.failed") and isinstance(call_id, str):
+                args = shell_calls.pop(call_id, None)
+                if name == "tool.completed" and data.get("tool") == "shell" and args:
+                    test_run_confirmed |= _confirmed_python_suite(args, data, workspace)
             elif name == "turn.plan":
                 plans.append([(s["status"][0], s["step"]) for s in data["plan"]])
             elif name in ("approval.request", "approval.requested"):
@@ -197,7 +228,7 @@ def run_turn(gateway, prompt, workspace, *, session="", model="", provider="", t
         answer = ""
     return {"session": sid, "request": rid, "terminal": terminal, "status": status,
             "seconds": round(time.monotonic() - started, 1), "tools": tools, "plans": plans,
-            "approvals": approvals, "answer": answer[:1500]}
+            "approvals": approvals, "answer": answer[:1500], "test_run_confirmed": test_run_confirmed}
 
 
 def main() -> int:

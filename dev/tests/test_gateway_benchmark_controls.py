@@ -402,3 +402,33 @@ def test_elapsed_deadline_fences_only_this_request(tmp_path, mode, monkeypatch):
     )
     assert result["tools"] == ([] if mode == "admission_slow" else ["read_file"])
     assert result["terminal"] is None
+
+
+@pytest.mark.parametrize("outcome", ["confirmed", "wrong_request", "wrong_call", "failed", "no_tests", "echo"])
+def test_test_execution_receipt_matches_the_active_turn(tmp_path, monkeypatch, outcome):
+    submitted = {}
+
+    def request(_base, method, path, body=None, **kwargs):
+        if path == "/v1/sessions":
+            return {"session": {"session_id": "sid"}}
+        if method == "POST":
+            submitted.update(body)
+            return {"ok": True, "request_id": submitted["request_id"]}
+        return {"messages": [{"role": "assistant", "metadata": submitted, "content": "Tests passed."}]}
+
+    def events(*_):
+        rid = submitted["request_id"]
+        cmd = "echo OK" if outcome == "echo" else "python3 -B -m unittest -q test_calc"
+        yield "tool.started", {"tool": "shell", "request_id": rid, "call_id": "1", "arguments": {"command": cmd}}
+        count = 0 if outcome == "no_tests" else 1
+        yield "tool.completed", {
+            "tool": "shell", "call_id": "2" if outcome == "wrong_call" else "1",
+            "request_id": "other" if outcome == "wrong_request" else rid,
+            "ok": outcome != "failed", "output": "-" * 70 + f"\nRan {count} test in 0.001s\n\nOK",
+        }
+        yield "run.completed", {"request_id": rid}
+
+    monkeypatch.setattr(gateway, "call", request)
+    monkeypatch.setattr(gateway, "stream", events)
+    result = gateway.run_turn("fixture", "run the tests", str(tmp_path))
+    assert result["test_run_confirmed"] is (outcome == "confirmed")
