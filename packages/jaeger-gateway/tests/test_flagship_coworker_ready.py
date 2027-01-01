@@ -109,6 +109,8 @@ def test_avatar_link_loopback_control(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_gateway_hybrid_routing_onboarding_and_briefing(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("minecraft")
+    assert rt.plugin_runtime.set_enabled("minecraft", True)["loaded"]
     app = rt.build_app()
     try:
         async with TestClient(TestServer(app)) as client:

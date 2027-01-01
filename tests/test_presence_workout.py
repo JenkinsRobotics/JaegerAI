@@ -93,7 +93,12 @@ def _build_presence_app(
         },
         allow_loopback_unauthenticated=False,
     )
-    app = create_gateway_app(store=store, coordinator=coord, hub=hub, auth=auth)
+    from jaeger_gateway.plugin_runtime import PluginRuntime
+
+    plugins = PluginRuntime(store)
+    plugins.install("fitness-coach")
+    assert plugins.set_enabled("fitness-coach", True)["loaded"]
+    app = create_gateway_app(store=store, coordinator=coord, hub=hub, auth=auth, plugin_runtime=plugins)
     if clock is not None:
         svc = app[WORKOUT_SERVICE_KEY]
         svc._clock = clock  # noqa: SLF001 - inject deterministic clock for isolated test

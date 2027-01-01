@@ -196,6 +196,11 @@ async def _execute_probes_against_isolated_server(tmp_root: Path) -> dict[str, A
             auth=auth,
             portable_core=False,
         )
+        # Qualify optional workflows in this disposable profile only.
+        for plugin_id in ("personal-finance", "shopping-travel"):
+            runtime.plugin_runtime.install(plugin_id)
+            if not runtime.plugin_runtime.set_enabled(plugin_id, True)["loaded"]:
+                raise RuntimeError(f"Could not enable isolated workflow {plugin_id}")
         app = runtime.build_app(serve_ui=False, auth=auth)
         runner = web.AppRunner(app)
         await runner.setup()

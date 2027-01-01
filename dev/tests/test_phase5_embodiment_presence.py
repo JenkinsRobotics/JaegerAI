@@ -13,6 +13,8 @@ from jaeger_gateway import ModularGatewayRuntime
 @pytest.mark.asyncio
 async def test_gateway_phase5_embodiment_estop_and_presence(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.plugin_runtime.install("minecraft")
+    assert rt.plugin_runtime.set_enabled("minecraft", True)["loaded"]
     try:
         app = rt.build_app(serve_ui=False)
         async with TestClient(TestServer(app)) as client:
