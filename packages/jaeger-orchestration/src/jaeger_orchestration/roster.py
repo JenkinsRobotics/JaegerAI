@@ -128,9 +128,15 @@ class SpecialistBot:
     use_worktree: bool = True
     kind: str = "agent"
     aliases: tuple[str, ...] = ()
+    retired: bool = False
+    temporary: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
+        # Preserve legacy lifecycle markers without changing ordinary roster records.
+        for flag in ("retired", "temporary"):
+            if not data[flag]:
+                del data[flag]
         data["aliases"] = list(self.aliases)
         return data
 
@@ -148,7 +154,9 @@ class SpecialistBot:
             specialty=str(raw.get("specialty") or "").strip(),
             instructions=str(raw.get("instructions") or "").strip(),
             model_override=str(raw.get("model_override") or "").strip(),
-            enabled=bool(raw.get("enabled", True)),
+            enabled=bool(raw.get("enabled", True)) and not raw.get("retired", False),
+            retired=bool(raw.get("retired", False)),
+            temporary=bool(raw.get("temporary", False)),
             builtin=bool(raw.get("builtin", False)),
             created_at=float(raw.get("created_at") or 0.0),
             approval_level=_clean_approval_level(raw.get("approval_level"), "full_access"),
@@ -358,7 +366,9 @@ class BotRoster:
                             if model_override is not None
                             else existing.model_override
                         ),
-                        enabled=bool(enabled),
+                        enabled=bool(enabled) and not existing.retired,
+                        retired=existing.retired,
+                        temporary=existing.temporary,
                         builtin=existing.builtin,
                         created_at=existing.created_at or now,
                         approval_level=_clean_approval_level(approval_level, existing.approval_level) if approval_level is not None else existing.approval_level,

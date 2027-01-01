@@ -100,3 +100,25 @@ def test_configured_roster_respects_empty_and_hidden_entries(device, tmp_path):
     bots[:] = [NS(bot_id=OWNER, retired=True)]
     state.update_section("custom_profiles", lambda _: {"rivet": {}, "unrelated": {}})
     assert {row["id"] for row in _jaeger_agent_roster(state, directory.store)} == {"default", "unrelated"}
+
+
+def test_retired_flag_survives_roster_reload_and_an_unrelated_save(tmp_path):
+    import json
+
+    from jaeger_orchestration.roster import BotRoster
+
+    roster_file = tmp_path / "bot_roster.json"
+    roster_file.write_text(json.dumps({"bots": [
+        {"bot_id": "rivet", "name": "Alias"},
+        {"bot_id": OWNER, "enabled": True, "retired": True},
+        {"bot_id": "worker", "temporary": True},
+    ]}))
+    store = GatewayStore(tmp_path / "reload.db")
+    store.bot_roster = BotRoster(tmp_path, seed_specialists=False)
+    directory = PhoneDirectory(store, None, None)
+    assert OWNER not in directory.rows()
+    assert "worker" not in directory.rows()
+    store.bot_roster.upsert(bot_id="peer", name="Peer", specialty="Review")
+    store.bot_roster = BotRoster(tmp_path, seed_specialists=False)
+    assert set(directory.rows()) == {"peer"}
+    assert store.bot_roster.get("rivet") is not None
