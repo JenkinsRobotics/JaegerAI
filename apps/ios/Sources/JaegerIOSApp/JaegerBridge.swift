@@ -11,7 +11,7 @@ final class JaegerBridge: NSObject, WKScriptMessageHandler {
     var onLiveActivity: ((String, String, String, String, Double?, Bool) -> Void)?
     var onHandoff: ((String, String) -> Void)?
     private(set) var pageReady = false
-    private var pendingIntent: (action: String, prompt: String?)?
+    private var pendingIntent: (action: String, prompt: String?, queued: Date)?
 
     static func makeUserScripts() -> [WKUserScript] {
         [WKUserScript(source: BridgeCodec.viewportFitCoverScript,
@@ -34,7 +34,9 @@ final class JaegerBridge: NSObject, WKScriptMessageHandler {
             controller?.forwardCapabilitiesAndNetwork()
             if let queued = pendingIntent {
                 pendingIntent = nil
-                sendIntentAction(action: queued.action, prompt: queued.prompt)
+                if Date().timeIntervalSince(queued.queued) < 30 {
+                    sendIntentAction(action: queued.action, prompt: queued.prompt)
+                }
             }
         case .reload:
             onReload?()
@@ -135,7 +137,7 @@ final class JaegerBridge: NSObject, WKScriptMessageHandler {
 
     func sendIntentAction(action: String, prompt: String?) {
         guard pageReady, let webView else {
-            pendingIntent = (action, prompt)
+            pendingIntent = (action, prompt, Date())
             return
         }
         webView.evaluateJavaScript(BridgeCodec.intentActionScript(action: action, prompt: prompt), completionHandler: nil)

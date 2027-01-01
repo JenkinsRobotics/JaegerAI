@@ -19,11 +19,11 @@ enum JaegerAudioSession {
                     // Audio session changes are best-effort (e.g., Simulator or backgrounded state).
                 }
             }
-            if session.recordPermission == .undetermined {
-                session.requestRecordPermission { granted in
+            if AVAudioApplication.shared.recordPermission == .undetermined {
+                AVAudioApplication.requestRecordPermission { granted in
                     if granted { activate() }
                 }
-            } else if session.recordPermission == .granted {
+            } else if AVAudioApplication.shared.recordPermission == .granted {
                 activate()
             }
             return

@@ -58,6 +58,7 @@ final class JaegerSceneDelegate: UIResponder, UIWindowSceneDelegate {
             guard let self, let window else { return }
             if window.rootViewController == nil { window.rootViewController = controller }
             window.makeKeyAndVisible()
+            ShortcutInbox.drain(controller)
             if let url = self.pending {
                 self.pending = nil
                 controller.handleDeepLink(url)

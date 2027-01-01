@@ -1,3 +1,5 @@
+import { setIOSAudioSession } from '../shell/iosBridge.ts';
+import type { VoiceDoor } from './voiceSessionClient.ts';
 // Standalone full-duplex live voice hook for Home & Droid Face mode.
 // Reuses the exact same AudioWorklet VAD + barge-in + Kokoro sentence-streaming TTS pipeline
 // as Chat, driving getSharedSpeaker() so Home's Stage animates real-time 5-vowel lip-sync.
@@ -22,7 +24,7 @@ export interface HomeLiveVoiceState {
   lastHeard: string;
   lastReply: string;
   error: string;
-  toggle: () => Promise<boolean>;
+  toggle: (door?: VoiceDoor) => Promise<boolean>;
   stop: () => void;
   interrupt: () => void;
   speakProactive: (text: string) => boolean;
@@ -73,6 +75,7 @@ export function useHomeLiveVoice(opts: {
 
   const stop = useCallback(() => {
     interrupt();
+    if (ctlRef.current) setIOSAudioSession('idle');
     ctlRef.current?.abort();
     ctlRef.current = null;
     if (convRef.current) {
@@ -105,7 +108,7 @@ export function useHomeLiveVoice(opts: {
     };
   }, [stop]);
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (door: VoiceDoor = 'composer') => {
     stop();
     const api = gateway?.composer;
     if (!gateway || !api || typeof navigator === 'undefined' || !navigator.mediaDevices) {
@@ -145,7 +148,7 @@ export function useHomeLiveVoice(opts: {
         activeSessionRef.current = targetSid;
       }
 
-      const rec = await voiceSessionStore.openDoor('composer', targetSid ?? undefined);
+      const rec = await voiceSessionStore.openDoor(door, targetSid ?? undefined);
       if (signal.aborted) return false;
       if (!rec) throw new Error(voiceSessionStore.getSnapshot().error || 'Could not open the voice session.');
       if (rec.session_id) activeSessionRef.current = rec.session_id;
@@ -292,12 +295,12 @@ export function useHomeLiveVoice(opts: {
     }
   }, [gateway, interrupt, stop]);
 
-  const toggle = useCallback(async () => {
+  const toggle = useCallback(async (door?: VoiceDoor) => {
     if (active) {
       stop();
       return false;
     }
-    return start();
+    return start(door);
   }, [active, start, stop]);
 
   const speakProactive = useCallback((text: string): boolean => {

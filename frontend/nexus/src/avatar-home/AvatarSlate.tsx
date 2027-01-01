@@ -1,3 +1,4 @@
+import { takeHomeVoice } from '../voice/iosStart.ts';
 // Full-screen, calm, single-character Avatar Home slate (Workstream H Design).
 // Default Home experience — never gated behind a switch, requires zero camera permission,
 // and works with camera, live-vision, and people-recognition modules OFF.
@@ -11,7 +12,7 @@ import type { LiveVowels, Playing } from '../voice.ts';
 import { Vrm } from '../Vrm.tsx';
 import { StatusRing } from '../voice/StatusRing.tsx';
 import { voiceSessionStore, type VoiceSessionStore } from '../voice/voiceSessionStore.ts';
-import type { VoiceState } from '../voice/voiceSessionClient.ts';
+import type { VoiceState, VoiceDoor } from '../voice/voiceSessionClient.ts';
 import { useHomeLiveVoice } from '../voice/useHomeLiveVoice.ts';
 import { useLiveWorkFeed } from '../work/useLiveWorkFeed.ts';
 import {
@@ -403,7 +404,7 @@ export function AvatarSlate({
     }
   }, []);
 
-  const handleToggleTalk = useCallback(async () => {
+  const handleToggleTalk = useCallback(async (door: VoiceDoor = 'composer') => {
     if (busy && !voiceActive) return;
     const attempt = ++voiceAttempt.current;
     setBusy(true);
@@ -417,7 +418,7 @@ export function AvatarSlate({
       }
 
       if (gateway) {
-        if (!(await liveVoice.toggle())) return;
+        if (!(await liveVoice.toggle(door))) return;
       } else {
         if (!(await voiceStore.openDoor('composer'))) return;
       }
@@ -450,6 +451,19 @@ export function AvatarSlate({
       if (attempt === voiceAttempt.current) setBusy(false);
     }
   }, [busy, gateway, handleLoopEvent, liveVoice, loopId, selected.id, stopLoopResources, voiceActive, voiceStore]);
+
+  useEffect(() => {
+    if (!focusVoice) return;
+    let mounted = true;
+    const start = () => queueMicrotask(() => {
+      if (!mounted) return;
+      const door = takeHomeVoice();
+      if (door && !document.hidden && !busy && !voiceActive && !liveVoice.active) void handleToggleTalk(door);
+    });
+    window.addEventListener('jaeger:home-voice-ready', start);
+    start();
+    return () => { mounted = false; window.removeEventListener('jaeger:home-voice-ready', start); };
+  }, [focusVoice, busy, voiceActive, liveVoice.active, handleToggleTalk]);
 
   const handleSelectCharacter = useCallback(
     (nextId: string) => {

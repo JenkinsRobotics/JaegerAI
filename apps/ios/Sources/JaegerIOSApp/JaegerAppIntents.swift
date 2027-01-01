@@ -2,10 +2,24 @@ import AppIntents
 import Foundation
 import UIKit
 
-/// Notification posted when Siri, Spotlight, Shortcuts, Lock Screen Live Activities,
-/// or the iPhone Action Button invokes a Jaeger App Intent.
-extension Notification.Name {
-    static let jaegerIntentAction = Notification.Name("com.jenkinsrobotics.jaeger.ios.intentAction")
+/// Deliver once to the unlocked foreground scene, including a cold start.
+@MainActor enum ShortcutInbox {
+    private static var pending: (String, String?, Date)?
+    static func send(_ action: String, _ prompt: String? = nil) {
+        pending = (action, prompt, Date())
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes
+            where scene.activationState == .foregroundActive {
+            if let controller = scene.keyWindow?.rootViewController as? JaegerWebViewController {
+                drain(controller)
+                break
+            }
+        }
+    }
+    static func drain(_ controller: JaegerWebViewController) {
+        guard let (action, prompt, time) = pending else { return }
+        pending = nil
+        if Date().timeIntervalSince(time) < 30 { controller.receiveShortcut(action, prompt: prompt) }
+    }
 }
 
 struct AskJaegerIntent: AppIntent {
@@ -18,9 +32,7 @@ struct AskJaegerIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        var userInfo: [String: Any] = ["action": "ask"]
-        if let prompt, !prompt.isEmpty { userInfo["prompt"] = prompt }
-        NotificationCenter.default.post(name: .jaegerIntentAction, object: nil, userInfo: userInfo)
+        ShortcutInbox.send("ask", prompt)
         return .result()
     }
 }
@@ -32,7 +44,7 @@ struct OpenJaegerVoiceIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        NotificationCenter.default.post(name: .jaegerIntentAction, object: nil, userInfo: ["action": "voice"])
+        ShortcutInbox.send("voice")
         return .result()
     }
 }
@@ -47,11 +59,7 @@ struct RunJaegerRoutineIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        NotificationCenter.default.post(
-            name: .jaegerIntentAction,
-            object: nil,
-            userInfo: ["action": "routine", "prompt": routineName]
-        )
+        ShortcutInbox.send("routine", routineName)
         return .result()
     }
 }
@@ -63,7 +71,7 @@ struct ToggleJaegerEStopIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        NotificationCenter.default.post(name: .jaegerIntentAction, object: nil, userInfo: ["action": "estop"])
+        ShortcutInbox.send("estop")
         return .result()
     }
 }
@@ -75,7 +83,7 @@ struct ApproveJaegerActionIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        NotificationCenter.default.post(name: .jaegerIntentAction, object: nil, userInfo: ["action": "approve"])
+        ShortcutInbox.send("approve")
         return .result()
     }
 }

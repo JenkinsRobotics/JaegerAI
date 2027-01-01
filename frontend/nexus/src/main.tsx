@@ -1,3 +1,4 @@
+import { requestHomeVoice } from './voice/iosStart.ts';
 import { installGlobalVoiceDoorListeners } from './voice/voiceSessionStore';
 import {isValidPanelId} from './registry/panels.ts';
 // Jaeger AI — Clean-Slate Modular WebUI Entry Point
@@ -29,7 +30,7 @@ import { AppShell } from './shell/AppShell.tsx';
 import { ErrorBoundary } from './shell/ErrorBoundary.tsx';
 import { installViewportSizeClass } from './shell/sizeClass.ts';
 import { installHardwareObstructionSensor } from './shell/hardwareObstruction.ts';
-import { installIOSBridgeListeners, setIOSAudioSession, triggerIOSHaptic } from './shell/iosBridge.ts';
+import { installIOSBridgeListeners, triggerIOSHaptic } from './shell/iosBridge.ts';
 import { installMacMenuBridge, notifyNativeTheme } from './shell/macMenuBridge.ts';
 import { nativeThemeToNotify } from './shell/nativeThemeGate.ts';
 import { applyMacSceneBudget, installSceneBudgetScheduler } from './shell/sceneBudget.ts';
@@ -219,10 +220,10 @@ function App() {
           setChatRequest({});
           runtime.navigate('chat');
         } else if (action === 'voice') {
-          runtime.navigate('chat');
-          setIOSAudioSession('voice');
+          requestHomeVoice(prompt);
+          selectWork('voice');
           triggerIOSHaptic('medium');
-          window.dispatchEvent(new CustomEvent('jaeger:ios-open-voice'));
+          window.dispatchEvent(new Event('jaeger:home-voice-ready'));
         } else if (action === 'estop') {
           triggerIOSHaptic('warning');
           void gateway.setEstop?.(true, 'iOS Action / Siri E-Stop').catch(() => undefined);

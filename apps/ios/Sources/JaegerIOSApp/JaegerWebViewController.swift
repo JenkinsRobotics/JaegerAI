@@ -24,7 +24,7 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
     private var showingConnectionAlert = false
     private var keyboardObserver: JaegerKeyboardObserver?
     private var networkMonitor: JaegerNetworkMonitor?
-    private var intentObserver: NSObjectProtocol?
+    private var micObservation: NSKeyValueObservation?
     private var foregroundObserver: NSObjectProtocol?
     private var cloudObserver: NSObjectProtocol?
     private let liveActivityManager = JaegerLiveActivityManager()
@@ -128,14 +128,10 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
                 }
             }
         }
-        intentObserver = NotificationCenter.default.addObserver(
-            forName: .jaegerIntentAction,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            let action = (note.userInfo?["action"] as? String) ?? "ask"
-            let prompt = note.userInfo?["prompt"] as? String
-            self?.bridge.sendIntentAction(action: action, prompt: prompt)
+        micObservation = webView.observe(\.microphoneCaptureState, options: [.new]) { _, change in
+            if change.newValue == WKMediaCaptureState.none {
+                DispatchQueue.main.async { JaegerAudioSession.configure(mode: "idle") }
+            }
         }
         foregroundObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.willEnterForegroundNotification,
@@ -162,9 +158,6 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
     }
 
     deinit {
-        if let intentObserver {
-            NotificationCenter.default.removeObserver(intentObserver)
-        }
         if let foregroundObserver {
             NotificationCenter.default.removeObserver(foregroundObserver)
         }
@@ -194,6 +187,10 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
     @objc private func handleKeyGatewaySwitcher() { presentGatewaySwitcher() }
     @objc private func handleKeyNewChat() { bridge.sendIntentAction(action: "new_chat", prompt: nil) }
     @objc private func handleKeySearch() { bridge.sendIntentAction(action: "search", prompt: nil) }
+
+    func receiveShortcut(_ action: String, prompt: String?) {
+        bridge.sendIntentAction(action: action, prompt: prompt)
+    }
 
     func handleDeepLink(_ url: URL) {
         guard url.scheme?.lowercased() == "jaeger" else { return }
@@ -227,7 +224,16 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
             present(alert, animated: true)
         case "share":
             deliverPendingSharedCapture()
-        case "voice", "new", "work", "approve", "ask":
+        case "voice":
+            // Any application can open a URL scheme. Only a native intent can start hands-free.
+            guard presentedViewController == nil else { return }
+            let alert = UIAlertController(title: "Start live voice?", message: "Jaeger will use the microphone.", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            alert.addAction(UIAlertAction(title: "Start", style: .default) { [weak self] _ in
+                self?.receiveShortcut("voice", prompt: "ios_lock_widget")
+            })
+            present(alert, animated: true)
+        case "new", "work", "approve", "ask":
             bridge.sendIntentAction(action: host, prompt: prompt)
         default:
             break
@@ -512,7 +518,7 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
         }
 
         if needsAudio {
-            AVAudioSession.sharedInstance().requestRecordPermission { audioOk in
+            AVAudioApplication.requestRecordPermission { audioOk in
                 checkVideo(audioOk)
             }
         } else {
