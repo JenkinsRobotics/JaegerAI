@@ -18,19 +18,10 @@ from .phone_profiles import session_profile
 from .phone_session_usage import with_session_usage
 
 
-def _known_profiles() -> set[str]:
-    names = {"default"}
-    try:
-        import jaeger_cognition
+def _known_profiles(store) -> set[str]:
+    from .phone_directory import configured_rows
 
-        for agent in getattr(jaeger_cognition, "BUILTIN_SPECIALIST_AGENTS", ()):
-            d = agent.to_dict() if hasattr(agent, "to_dict") else {}
-            aid = str(d.get("id") or d.get("name") or "").strip()
-            if aid:
-                names.add(aid)
-    except ImportError as exc:
-        _log.debug("jaeger_cognition unavailable for specialist profiles: %s", exc)
-    return names
+    return {"default", *configured_rows(store)}
 
 
 def _as_epoch(value: Any) -> float:
@@ -286,6 +277,7 @@ def _register_profile_session_listing_routes(
 
 
 def _register_profile_mutation_routes(
+    store,
     app: web.Application,
     *,
     require_auth: Callable[[web.Request], Any],
@@ -294,8 +286,11 @@ def _register_profile_mutation_routes(
     async def set_active_profile(request: web.Request) -> web.Response:
         await require_auth(request)
         body = await read_json_object(request)
-        name = str(body.get("profile") or body.get("name") or "").strip()
-        if not name or name not in _known_profiles():
+        name = body.get("profile", body.get("name"))
+        if (not isinstance(name, str) or body.get("name", name) != name
+                or {"agent_id", "bot_id", "owner_agent", "profile_id"}.intersection(body)):
+            return json_error(400, "Invalid profile binding")
+        if not name or name not in _known_profiles(store):
             return json_error(404, f"Unknown profile '{name}'.")
         state.update_section("profile_overrides", lambda sec: {**sec, "active": name})
         return no_store_json({"ok": True, "active": name, "profile": name})
@@ -303,7 +298,7 @@ def _register_profile_mutation_routes(
     async def get_profile_soul(request: web.Request) -> web.Response:
         await require_auth(request)
         name = request.match_info["name"]
-        if name not in _known_profiles():
+        if name not in _known_profiles(store):
             return json_error(404, f"Unknown profile '{name}'.")
         souls = state.get_section("profile_souls")
         return no_store_json({"profile": name, "content": str(souls.get(name) or "")})
@@ -311,7 +306,7 @@ def _register_profile_mutation_routes(
     async def put_profile_soul(request: web.Request) -> web.Response:
         await require_auth(request)
         name = request.match_info["name"]
-        if name not in _known_profiles():
+        if name not in _known_profiles(store):
             return json_error(404, f"Unknown profile '{name}'.")
         body = await read_json_object(request)
         content = body.get("content")
@@ -323,7 +318,7 @@ def _register_profile_mutation_routes(
     async def put_profile_description(request: web.Request) -> web.Response:
         await require_auth(request)
         name = request.match_info["name"]
-        if name not in _known_profiles():
+        if name not in _known_profiles(store):
             return json_error(404, f"Unknown profile '{name}'.")
         body = await read_json_object(request)
         desc = body.get("description")
@@ -335,7 +330,7 @@ def _register_profile_mutation_routes(
     async def put_profile_model(request: web.Request) -> web.Response:
         await require_auth(request)
         name = request.match_info["name"]
-        if name not in _known_profiles():
+        if name not in _known_profiles(store):
             return json_error(404, f"Unknown profile '{name}'.")
         body = await read_json_object(request)
         model = str(body.get("model") or "").strip()
@@ -377,7 +372,7 @@ def register_phone_profile_session_routes(
         store=store,
         workspace_root=workspace_root,
     )
-    _register_profile_mutation_routes(app, require_auth=require_auth, state=state)
+    _register_profile_mutation_routes(store, app, require_auth=require_auth, state=state)
 
     def _is_home(sid: str) -> bool:
         return sid == getattr(store, "dispatch_id", "sess_jaeger_chat") or sid.startswith("sess_phone_home_")

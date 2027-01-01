@@ -40,6 +40,7 @@ class GatewayStore:
     _SERIES_STATUSES = ScheduleOfficeRepository._SERIES_STATUSES
 
     def __init__(self, db_path: Path | str) -> None:
+        self.bot_roster: Any = None
         self._db = StoreDatabase(db_path)
         self.db_path, self._lock = self._db.db_path, self._db._lock
         self._sessions = SessionRepository(self._db)

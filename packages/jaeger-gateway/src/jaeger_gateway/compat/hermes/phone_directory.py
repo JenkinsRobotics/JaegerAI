@@ -2,12 +2,20 @@ from __future__ import annotations
 
 import asyncio
 
-import jaeger_cognition
-
 from ...agent_registry import list_canonical_agents
 from ...contracts import ContractValidationError
 from .phone_profiles import agent_rows, home_id, select_profile, session_profile
 from .phone_session_usage import with_session_usage
+
+
+def configured_rows(store):
+    """Resolve the current roster on every request, including renames and retirements."""
+    roster = getattr(store, "bot_roster", None)
+    agents = list_canonical_agents(store=store, roster=roster, configured_only=roster is not None)
+    return agent_rows(
+        dict(entry, description=entry.get("role") or entry.get("description"))
+        for entry in agents if entry.get("kind") == "agent"
+    )
 
 
 class PhoneDirectory:
@@ -17,21 +25,7 @@ class PhoneDirectory:
         self.model = model
 
     def rows(self):
-        canonical_by_id = {
-            entry["agent_id"]: entry
-            for entry in list_canonical_agents(store=self.store)
-        }
-        enriched = []
-        for a in jaeger_cognition.BUILTIN_SPECIALIST_AGENTS:
-            item = a.to_dict()
-            canon = canonical_by_id.get(a.agent_id)
-            if canon:
-                callsign = str(canon.get("callsign") or "").strip()
-                role = str(canon.get("role") or a.name).strip()
-                item["name"] = callsign or role
-                item["description"] = role
-            enriched.append(item)
-        return agent_rows(enriched)
+        return configured_rows(self.store)
 
     def select(self, params, fallback="default"):
         try:

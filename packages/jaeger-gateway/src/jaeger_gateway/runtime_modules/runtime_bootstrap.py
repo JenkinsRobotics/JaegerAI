@@ -436,6 +436,7 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
     # The desktop already presents Jaeger through the owner's identity. Only
     # add specialists by choice. Headless deployments retain their starter team.
     rt.bot_roster = BotRoster(rt.state_dir, seed_specialists=rt.static_ui_dir is None)
+    rt.store.bot_roster = rt.bot_roster
     rt.routines = RoutineStore(rt.state_dir)
     rt.follow_ups = FollowUpStore(rt.state_dir)
     rt.bot_exchanges = BotExchangeStore(rt.state_dir)

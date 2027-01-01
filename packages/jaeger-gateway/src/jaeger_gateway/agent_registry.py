@@ -259,7 +259,7 @@ def list_canonical_agents(
         retired_ids = {
             resolve_agent_id(str(getattr(bot, "bot_id", "") or ""))
             for bot in bots
-            if not bool(getattr(bot, "enabled", True))
+            if (not bool(getattr(bot, "enabled", True)) or getattr(bot, "retired", False))
             and str(getattr(bot, "bot_id", "") or "").strip().lower()
             == resolve_agent_id(str(getattr(bot, "bot_id", "") or ""))
         }
@@ -269,6 +269,10 @@ def list_canonical_agents(
         for bot in bots:
             raw_id = str(getattr(bot, "bot_id", "") or "").strip().lower()
             cid = resolve_agent_id(raw_id)
+            if getattr(bot, "retired", False) or (configured_only and (
+                getattr(bot, "temporary", False) or getattr(bot, "kind", "agent") not in ("agent", "runner")
+            )):
+                continue
             if not cid or cid == "chief" or cid in retired_ids:
                 continue
             is_exact = raw_id == cid
@@ -276,7 +280,7 @@ def list_canonical_agents(
             if existing is not None:
                 # Preserve a configured roster name when the identity is still just the role title.
                 saved_name = str(getattr(bot, 'name', '') or '').strip()
-                if saved_name and existing.get('builtin') and existing.get('callsign') == existing.get('role'):
+                if saved_name and existing.get('builtin') and existing.get('callsign') in ('', existing.get('role')):
                     existing['name'] = existing['callsign'] = saved_name
                 _merge_roster_bot(existing, bot, canonical_id=cid, is_exact_canonical=is_exact)
             else:

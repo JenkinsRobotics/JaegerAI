@@ -2,6 +2,8 @@ from types import SimpleNamespace as NS
 
 import pytest
 from jaeger_gateway.canonical_ws_authority import CanonicalRpcAuthority
+from jaeger_gateway.compat.hermes.phone_api_agents_history import _jaeger_agent_roster
+from jaeger_gateway.compat.hermes.phone_api_state import PhoneBridgeState
 from jaeger_gateway.compat.hermes.phone_directory import PhoneDirectory
 from jaeger_gateway.contracts import ContractValidationError
 from jaeger_gateway.session_visibility import SessionVisibility
@@ -65,3 +67,36 @@ def test_concordant_ownership_survives_alias_resolution(device):
     sid = directory.store.create_session(metadata={"bot_id": "rivet", "agent_id": OWNER})["session_id"]
     assert ids(directory) == {sid}
     assert directory.require_session(PHONE, sid, OWNER)["metadata"]["bot_id"] == "rivet"
+
+
+def test_rename_and_model(device, tmp_path):
+    d, bots = device("a")
+    sid = d.store.create_session(metadata={"bot_id": "rivet"})["session_id"]
+    assert ids(d) == {sid}
+    bots[0].name = "Updated"
+    assert d.store.update_session_preferences(sid, model="cloud/other", workspace=None)
+    assert d.rows()[OWNER]["display_name"] == "Updated"
+    assert {
+        r["id"] for r in _jaeger_agent_roster(PhoneBridgeState(tmp_path), d.store)
+    } == set(d.rows()) | {"default"}
+    assert ids(d) == {sid}
+    assert d.require_session(PHONE, sid, OWNER)["metadata"]["bot_id"] == "rivet"
+
+
+@pytest.mark.parametrize("flag", [{"retired": True}, {"enabled": False}])
+def test_retired_canonical_not_revived_by_legacy_alias(device, flag):
+    d, bots = device("a")
+    bots.append(NS(bot_id=OWNER, **flag))
+    assert OWNER not in d.rows()
+    with pytest.raises(ContractValidationError):
+        d.select({"profile": OWNER})
+
+
+def test_configured_roster_respects_empty_and_hidden_entries(device, tmp_path):
+    directory, bots = device("filtered")
+    bots[:] = [NS(bot_id="one", temporary=True), NS(bot_id="two", kind="runner")]
+    assert directory.rows() == {}
+    state = PhoneBridgeState(tmp_path)
+    bots[:] = [NS(bot_id=OWNER, retired=True)]
+    state.update_section("custom_profiles", lambda _: {"rivet": {}, "unrelated": {}})
+    assert {row["id"] for row in _jaeger_agent_roster(state, directory.store)} == {"default", "unrelated"}

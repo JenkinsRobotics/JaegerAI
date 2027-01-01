@@ -38,55 +38,26 @@ def _jaeger_agent_roster(state: PhoneBridgeState, store: Any = None) -> list[dic
             "backend": "jaeger",
         }
     ]
-    try:
-        import jaeger_cognition
+    from ...agent_registry import resolve_agent_id
+    from .phone_directory import configured_rows
 
-        for agent in getattr(jaeger_cognition, "BUILTIN_SPECIALIST_AGENTS", ()):
-            d = agent.to_dict() if hasattr(agent, "to_dict") else {}
-            aid = str(d.get("agent_id") or d.get("id") or d.get("name") or "").strip()
-            if not aid or aid == "default":
-                continue
-            ap, am = _model_for(aid)
-            roster.append({
-                "id": aid,
-                "name": aid,
-                "display_name": str(d.get("display_name") or d.get("name") or d.get("title") or aid.replace("_", " ").title()),
-                "description": str(descs.get(aid) or d.get("description") or ""),
-                "active": active == aid,
-                "provider": ap,
-                "model": am,
-                "source": "jaeger",
-                "backend": "jaeger",
-            })
-    except ImportError as exc:
-        _log.debug("jaeger_cognition unavailable while building agent roster: %s", exc)
-    if store is not None:
-        try:
-            from ...agent_registry import list_canonical_agents
-
-            seen_so_far = {r["id"] for r in roster}
-            for canon in list_canonical_agents(store=store):
-                cid = str(canon.get("agent_id") or "").strip()
-                if not cid or cid in seen_so_far:
-                    continue
-                seen_so_far.add(cid)
-                cp, cm = _model_for(cid)
-                roster.append({
-                    "id": cid,
-                    "name": cid,
-                    "display_name": str(canon.get("name") or cid),
-                    "description": str(descs.get(cid) or canon.get("description") or ""),
-                    "active": active == cid,
-                    "provider": cp,
-                    "model": cm,
-                    "source": "jaeger",
-                    "backend": "jaeger",
-                })
-        except Exception:  # noqa: BLE001
-            _log.debug("Could not merge store canonical agents into phone roster", exc_info=True)
+    for aid, row in configured_rows(store).items():
+        provider, model = _model_for(aid)
+        roster.append({
+            "id": aid, "name": aid, "display_name": row["display_name"],
+            "description": str(descs.get(aid) or row["description"]),
+            "active": active == aid, "provider": provider, "model": model,
+            "source": "jaeger", "backend": "jaeger",
+        })
+    # Preserve independent phone profiles without resurrecting retired aliases.
+    custom = state.get_section("custom_profiles")
+    if not custom:
+        return roster
+    bots = getattr(store, "bot_roster", None)
+    managed = {resolve_agent_id(b.bot_id) for b in bots.list_bots()} if bots is not None else set()
     seen = {r["id"] for r in roster}
-    for cid, citem in state.get_section("custom_profiles").items():
-        if not isinstance(citem, dict) or cid in seen:
+    for cid, citem in custom.items():
+        if not isinstance(citem, dict) or cid in seen or resolve_agent_id(cid) in managed:
             continue
         cp, cm = _model_for(cid)
         roster.append({
