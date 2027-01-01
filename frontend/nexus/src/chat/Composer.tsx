@@ -1,7 +1,8 @@
+import { addDeviceInput, deviceActions } from '../shell/deviceActions.ts';
 import { modelTitle } from '../gateway/modelCatalog.ts';
 import { WorkspaceDock } from './WorkspaceDock.tsx';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { AudioLines, ChevronDown, Mic, Plus, FileText, FolderOpen, Link, Check, ListPlus, CornerUpRight, Square, X } from 'lucide-react';
+import { Smartphone, AudioLines, ChevronDown, Mic, Plus, FileText, FolderOpen, Link, Check, ListPlus, CornerUpRight, Square, X } from 'lucide-react';
 import { ComposerLens, SendButton } from './ChatSurface.tsx';
 import { createPortal } from 'react-dom';
 import type { Gateway } from '../gateway/index.ts';
@@ -523,6 +524,10 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
         <div ref={popup} className="nb-popup jg-glass-popover" role="dialog" aria-label={menu} data-kind={menu}>
           {menu === 'attach' && <>
             <small>ATTACH &amp; OPTIONS</small>
+            {deviceActions() && <button onClick={() => {
+              close();
+              void addDeviceInput(text, value => setText(t => t ? t + '\n' + value : value), setNotice);
+            }}><Smartphone />Device actions</button>}
             <button onClick={() => chooseFiles(file.current)}><FileText />Files and photos</button>
             <button onClick={() => { link(''); open('link'); }}><Link />Link</button>
             {!simple && <button onClick={() => chooseFiles(folder.current)}><FolderOpen />Folder…</button>}

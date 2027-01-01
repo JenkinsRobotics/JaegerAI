@@ -15,6 +15,7 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
     private let config: GatewayConfig
     private(set) var webView: WKWebView!
     private let bridge = JaegerBridge()
+    private let deviceActions = DeviceActions()
     private var scene = SceneState()
     private var retry = StartupRetry()
     private var lastForwarded: String?
@@ -49,6 +50,8 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
         configuration.mediaTypesRequiringUserActionForPlayback = []
         let content = configuration.userContentController
         JaegerBridge.makeUserScripts().forEach(content.addUserScript)
+        deviceActions.host = self
+        content.addScriptMessageHandler(deviceActions, contentWorld: .page, name: "jaegerDeviceActions")
         content.add(WeakScriptMessageHandler(bridge), name: BridgeCodec.handlerName)
 
         let webView = WKWebView(frame: root.bounds, configuration: configuration)
@@ -477,7 +480,9 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
     ) {
         let expectedHost = gateway.host?.lowercased()
         let actualHost = origin.host.lowercased()
-        guard expectedHost == nil || expectedHost == actualHost else {
+        guard frame.isMainFrame, expectedHost == actualHost,
+              origin.protocol == gateway.scheme, (origin.port == 0 ? (origin.protocol == "https" ? 443 : 80) : origin.port)
+                == (gateway.port ?? (gateway.scheme == "https" ? 443 : 80)) else {
             decisionHandler(.deny)
             return
         }

@@ -41,7 +41,9 @@
     <string>Unlock your saved Jaeger session when app lock is enabled.</string>
     <key>NSCameraUsageDescription</key>
 	<string>Jaeger uses the camera when you explicitly start visual capture or Droid vision.</string>
-	<key>NSLocalNetworkUsageDescription</key>
+	<key>NSLocationWhenInUseUsageDescription</key>
+    <string>Add your approximate location to a draft only when you choose it.</string>
+    <key>NSLocalNetworkUsageDescription</key>
 	<string>Jaeger connects to your local or Tailscale Mac Gateway.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Jaeger uses the microphone for live voice conversations.</string>

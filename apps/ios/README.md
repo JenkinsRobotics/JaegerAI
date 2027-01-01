@@ -98,3 +98,11 @@ code and enable app lock. On the Mac, open `/web/devices` on the signed-in
 Gateway to revoke a session. Existing logins without a label appear as Browser
 until the next sign-in. Codes are for recognition only. Gateway sign-in and
 expiry remain independent of Apple's development provisioning.
+
+### Device actions
+
+Tap + in a chat and choose Device actions. Document text recognition is on the
+device. Scans and a one-time approximate location append to the initiating draft.
+The Calendar editor requires an explicit Save. Type a draft to share it with
+Reminders through the system sheet if available. Files and photos use the picker.
+No background location or blanket access to calendars or reminders is requested.
