@@ -25,7 +25,7 @@ export interface RosterContextActionItem {
 
 export function buildContextActions(target: RosterContextTarget): RosterContextActionItem[] {
   const actions: RosterContextActionItem[] = [];
-  if (target.canPin !== false && target.kind !== 'lead') {
+  if (target.canPin !== false) {
     actions.push({
       id: 'pin',
       label: target.pinned ? 'Unpin' : 'Pin',

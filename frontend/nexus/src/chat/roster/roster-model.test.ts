@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildChatRoster,
+  buildChatRoster, inboxRows,
   footerCount,
   pickStartupSession,
   PRIMARY_AGENT_ID,
@@ -22,7 +22,7 @@ function makeSession(overrides: Partial<RosterSessionSummary> & { sessionId: str
   };
 }
 
-test('Lead is pinned on top as default agent and Team holds Teammates with nested Workers', () => {
+test('Lead has no forced pin and Team holds Teammates with nested Workers', () => {
   const agents: NavigationAgent[] = [
     { id: 'alpha', name: 'Alpha', role: 'Research', kind: 'agent' },
     { id: 'rivet', name: 'Rivet', role: 'Builder', kind: 'agent' },
@@ -53,7 +53,7 @@ test('Lead is pinned on top as default agent and Team holds Teammates with neste
 
   assert.equal(roster.lead.id, PRIMARY_AGENT_ID);
   assert.equal(roster.lead.isLead, true);
-  assert.equal(roster.lead.pinned, true);
+  assert.equal(roster.lead.pinned, false);
   assert.equal(roster.lead.level, 'lead');
   assert.equal(roster.groups.length, 1);
   assert.equal(roster.groups[0].title, 'Duo UI Architecture War Room');
@@ -205,4 +205,27 @@ test('archive wins over a stale room listing and restore keeps one group with it
   const after = build(false);
   assert.equal(after.footer.archived.length, 0);
   assert.deepEqual(after.groups.map(g => g.memberIds), [session.agentIds]);
+});
+
+test('active rows replace generated upload IDs but keep user titles and session IDs', () => {
+  const sessions = ['in_15e362b7-1014-4669-ab28-75c0b3a20b60', 'in_progress'].map((title, i) =>
+    makeSession({sessionId: `thread-${i}`, title, agentId: PRIMARY_AGENT_ID}));
+  const {active} = buildChatRoster({sessions, agents: [], now: NOW});
+  assert.equal(active.find(row => row.sessionId === 'thread-0')?.title, 'Attachment chat');
+  assert.equal(active.find(row => row.sessionId === 'thread-1')?.title, 'in_progress');
+});
+
+test('pins outrank activity across types; unpin restores time order without duplicate homes', () => {
+  const sessions = [
+    makeSession({sessionId:'sess_jaeger_chat', isDispatcher:true, updatedAt:NOW-500}),
+    makeSession({sessionId:'sess_bot_alpha', agentId:'alpha', isHome:true, updatedAt:NOW-200}),
+    makeSession({sessionId:'room', isGroup:true, title:'Design', agentIds:['alpha', PRIMARY_AGENT_ID], updatedAt:NOW-300}),
+    makeSession({sessionId:'chat', title:'Notes', updatedAt:NOW}),
+  ];
+  const ids = (agents:string[], groups:string[]) => inboxRows(buildChatRoster({sessions, now:NOW,
+    agents:[{id:'alpha',name:'Alpha',kind:'agent',role:'Research'}], pinnedAgentIds:new Set(agents), pinnedGroupIds:new Set(groups)}))
+    .map(e => e.kind === 'agent' ? e.row.id : e.row.sessionId);
+  assert.deepEqual(ids([],[]), ['chat','alpha','room',PRIMARY_AGENT_ID]);
+  assert.deepEqual(ids([PRIMARY_AGENT_ID],[]), [PRIMARY_AGENT_ID,'chat','alpha','room']);
+  assert.deepEqual(ids([],['room']), ['room','chat','alpha',PRIMARY_AGENT_ID]);
 });

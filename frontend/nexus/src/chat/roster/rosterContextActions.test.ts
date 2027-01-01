@@ -48,7 +48,7 @@ test('Context menu exposes pin/unpin, open chat, see work, retire, archive with 
   assert.equal(pinnedArchived.find((a) => a.id === 'pin')?.label, 'Unpin');
   assert.equal(pinnedArchived.find((a) => a.id === 'archive')?.label, 'Unarchive');
 
-  // Lead is always pinned on top and cannot be retired/archived from the roster.
+  // Lead can be unpinned but cannot be retired/archived from the roster.
   const leadActions = buildContextActions({
     kind: 'lead',
     id: 'jaeger',
@@ -59,7 +59,7 @@ test('Context menu exposes pin/unpin, open chat, see work, retire, archive with 
     agentId: 'jaeger',
     pinned: true,
   });
-  assert.deepEqual(leadActions.map((a) => a.id), ['open_chat', 'see_work']);
+  assert.deepEqual(leadActions.map((a) => a.id), ['pin', 'open_chat', 'see_work']);
 });
 
 test('rosterClient parses C assignments contract and degrades gracefully on 404', async () => {

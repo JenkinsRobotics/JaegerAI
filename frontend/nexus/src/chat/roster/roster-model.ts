@@ -277,7 +277,8 @@ export function buildChatRoster(input: RosterInput): ChatRosterModel {
     const lc = s.archived ? 'archived' : (s.lifecycle ?? 'active');
     return {
       sessionId: s.sessionId,
-      title: s.title || 'Untitled',
+      title: /^in_[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(s.title?.trim() ?? '')
+        ? 'Attachment chat' : s.title || 'Untitled',
       updatedAt: s.updatedAt,
       agentId,
       status,
@@ -449,7 +450,7 @@ export function buildChatRoster(input: RosterInput): ChatRosterModel {
       name: m.name,
       role: m.role,
       isLead: id === PRIMARY_AGENT_ID,
-      pinned: id === PRIMARY_AGENT_ID || Boolean(input.pinnedAgentIds?.has(id) || home?.pinned),
+      pinned: Boolean(input.pinnedAgentIds?.has(id) || home?.pinned),
       source: m.source,
       home,
       threads: own,
@@ -479,7 +480,7 @@ export function buildChatRoster(input: RosterInput): ChatRosterModel {
   const groups: RosterGroup[] = [];
   const historicalGroups: RosterGroup[] = [];
   for (const g of groupMap.values()) {
-    const pinned = Boolean(input.pinnedGroupIds?.has(g.sessionId));
+    const pinned = Boolean(input.pinnedGroupIds?.has(g.sessionId) || sessionById.get(g.sessionId)?.pinned);
     const memberCount = g.memberCount ?? g.memberIds?.length ?? 0;
     const bucket = classifySessionRunBucket({ sessionId: g.sessionId }, activity);
     const status: RosterStatus = bucket === 'needs_input' ? 'waiting_on_you' : bucket === 'running' ? 'working' : 'idle';
@@ -555,7 +556,7 @@ export function buildChatRoster(input: RosterInput): ChatRosterModel {
     for (const t of [a.home, ...a.threads]) {
       if (!t) continue;
       const isRecent = now - t.updatedAt <= idleHideMs;
-      if (t.status === 'idle' && (!isRecent || t.sessionId === lead.home?.sessionId)) continue;
+      if (t.status === 'idle' && ((!isRecent && !t.pinned) || t.sessionId === lead.home?.sessionId)) continue;
       const priority: ActivePriority = t.status === 'waiting_on_you' ? 'needs_you' : t.status === 'working' ? 'running' : 'recent';
       addActive({
         key: 'session:' + t.sessionId,
@@ -635,4 +636,17 @@ export function resolveSuccessor(sessions: readonly RosterSessionSummary[], id: 
     cur = next;
   }
   return cur?.sessionId ?? id;
+}
+
+// Only the conversation represented by a home row is folded into that row.
+export function inboxRows(model: ChatRosterModel) {
+  const agents = [model.lead, ...model.team];
+  const homes = new Set(agents.map(a => a.home?.sessionId));
+  const rows = [
+    ...agents.map(a => ({ kind: 'agent' as const, row: a, time: a.home?.updatedAt ?? 0 })),
+    ...model.groups.map(g => ({ kind: 'group' as const, row: g, time: g.updatedAt })),
+    ...model.active.filter(t => !t.sessionId || !homes.has(t.sessionId))
+      .map(t => ({ kind: 'chat' as const, row: t, time: t.updatedAt })),
+  ];
+  return rows.sort((a, b) => Number(b.row.pinned) - Number(a.row.pinned) || b.time - a.time);
 }
