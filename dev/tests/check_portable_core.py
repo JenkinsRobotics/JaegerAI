@@ -138,6 +138,9 @@ def check(bundle: Path, python: Path | None = None) -> None:
             check_same_version_upgrade(work, python, install)
         subprocess.run([str(python), "-I", "-B", "-c", """
 from importlib.util import find_spec
+from jaeger_skills.plugin_catalog import default_catalog_dir, load_plugin_catalog
+assert (default_catalog_dir() / "removed.yaml").is_file(), "Missing plugin removal list"
+assert len(load_plugin_catalog()) > 0, "The installed plugin catalog is empty"
 assert find_spec('jaeger_ai.interfaces') is None, 'The backend wheel includes a frontend'
 """], cwd=work, check=True)
         workspace = work / "workspace"
