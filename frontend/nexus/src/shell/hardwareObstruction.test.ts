@@ -110,3 +110,13 @@ test('Inner iOS screen keeps tabs under the right widget even with only a top in
   assert.equal(resolveHardwareObstruction({ ...portrait, safeLeft: 86 }).edge, 'left');
   assert.equal(resolveHardwareObstruction({ ...portrait, nativeIOS: false }).edge, 'top');
 });
+
+test('native unfolded portrait preserves ordinary top and bottom camera edges', () => {
+  const device = { width: 768, height: 840, safeTop: 54, safeRight: 0, safeBottom: 24,
+    safeLeft: 0, statusTrailing: 0, statusIslandBottom: 0, nativeIOS: true };
+  for (const safeTop of [54, 64]) {
+    assert.equal(resolveHardwareObstruction({ ...device, safeTop }).edge, 'top');
+  }
+  assert.equal(resolveHardwareObstruction({ ...device, safeTop: 0, safeBottom: 56 }).edge, 'bottom');
+  assert.equal(resolveHardwareObstruction({ ...device, statusIslandBottom: 140 }).edge, 'right');
+});

@@ -28,6 +28,8 @@ export interface HardwareObstructionSpec {
 
 const SIDE_CAMERA_THRESHOLD_PX = 38;
 const TOP_ISLAND_THRESHOLD_PX = 38;
+// Ordinary portrait insets reach 64px. The unfolded widget reports a much taller band.
+const CORNER_WIDGET_BAND_PX = 80;
 const BOTTOM_CAMERA_THRESHOLD_PX = 48; // Normal home indicator is 20–34px; >=48px means rotated camera/island.
 
 export function resolveHardwareObstruction(input: HardwareObstructionInput): HardwareObstructionSpec {
@@ -82,7 +84,7 @@ export function resolveHardwareObstruction(input: HardwareObstructionInput): Har
   // Unfolded portrait can report the corner widget as a full top band.
   // The shell already reserves that band, so only clear the remaining height.
   if (input.nativeIOS && w >= 600 && h >= w &&
-      (top >= TOP_ISLAND_THRESHOLD_PX || bottom >= BOTTOM_CAMERA_THRESHOLD_PX || islandBottom > 0)) {
+      (top >= CORNER_WIDGET_BAND_PX || islandBottom > top)) {
     return {
       edge: 'right',
       sideColumnWidthPx: 86,
