@@ -233,9 +233,9 @@ export function buildTaskRoster({ state, subagents = [], runs = [], readIds = ne
   }
 
   for (const sub of subagents) {
-    const cardState = normalizeSubagentState(sub.status);
+    const cardState = normalizeSubagentState(sub.activity === 'queued' ? 'queued' : sub.status);
     const terminal = isTerminalTaskState(cardState);
-    const needsYou = cardState === 'waiting_approval' || cardState === 'waiting_input' || Boolean(sub.deliveryIncomplete);
+    const needsYou = cardState === 'waiting_approval' || cardState === 'waiting_input' || Boolean(sub.deliveryIncomplete || sub.reviewReason || sub.review === 'failed');
     const bucket = bucketForState(cardState, needsYou);
     const id = 'subagent:' + sub.agentId;
     const progressText = summarizeSubagentProgress(sub.progress);
@@ -370,4 +370,19 @@ export function saveReadTaskIds(ids: ReadonlySet<string>): Set<string> {
     if (typeof localStorage !== 'undefined') localStorage.setItem(TASK_ROSTER_READ_KEY, JSON.stringify(list));
   } catch { /* ignore */ }
   return next;
+}
+
+export function workerStage(run: SubagentRun) {
+  if (run.status === 'cancelled') return run.finishedAt ? 'Stopped' : 'Stopping';
+  if (run.reviewReason || run.activity === 'blocked') return 'Blocked';
+  if (run.status === 'failed') return 'Failed';
+  if (run.review === 'running') return 'Reviewing';
+  if (run.review === 'queued') return 'Awaiting review';
+  if (run.status === 'completed') {
+    if (run.verification === 'verified') return 'Verified';
+    return run.contract === 'verified' ? 'Output verified' : 'Completed';
+  }
+  if (run.activity === 'queued' || run.status === 'queued') return 'Queued';
+  if (run.activity === 'paused') return 'Paused';
+  return run.activity === 'thinking' ? 'Thinking' : 'Running';
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, RefreshCw, Square, X } from 'lucide-react';
 import type { Gateway, GatewayRunRecord, SubagentRun } from '../gateway/index.ts';
 import type { ChatController } from './controller.ts';
@@ -14,9 +14,11 @@ import {
   saveReadTaskIds,
   taskKindLabel,
   taskStateLabel,
+  workerStage,
   type TaskCard,
   type TaskRosterBucket,
 } from './task-roster-model.ts';
+import { WorkerTrace } from './WorkerTrace.tsx';
 import './task-roster.css';
 
 export type TaskRosterProps = {
@@ -43,8 +45,10 @@ export function TaskRoster({ state, controller, gateway, offline, onClose }: Tas
   const [readIds, setReadIds] = useState<Set<string>>(() => readReadTaskIds());
   const { snapshot: liveWork } = useLiveWorkFeed();
 
+  const revision = useRef(0);
   const refresh = useCallback(async () => {
     if (offline) return;
+    const ticket = ++revision.current;
     setLoading(true);
     setError('');
     try {
@@ -52,22 +56,31 @@ export function TaskRoster({ state, controller, gateway, offline, onClose }: Tas
         gateway.listSubagents ? gateway.listSubagents() : Promise.resolve([]),
         gateway.listRuns ? gateway.listRuns({ limit: 40 }) : Promise.resolve([]),
       ]);
+      if (ticket !== revision.current) return;
       setSubagents(subsRes);
       setRuns(runsRes);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load background tasks.');
+      if (ticket === revision.current) setError(e instanceof Error ? e.message : 'Could not load background tasks.');
     } finally {
-      setLoading(false);
+      if (ticket === revision.current) setLoading(false);
     }
   }, [gateway, offline]);
 
-  // One initial snapshot, then refresh driven by live work.* SSE cursor updates (zero polling).
+  // Worker snapshots include per-step updates that do not change the work cursor.
   useEffect(() => {
     void refresh();
   }, [refresh, offline, liveWork?.cursor]);
 
+  useEffect(() => {
+    if (offline || !subagents.some(s => s.status === 'running' || ['queued','running'].includes(s.review || ''))) return;
+    const timer = setTimeout(() => { if (!document.hidden) void refresh(); }, 2500);
+    return () => clearTimeout(timer);
+  }, [refresh, offline, subagents]);
+
   const allCards = useMemo(() => buildTaskRoster({ state, subagents, runs, readIds }), [state, subagents, runs, readIds]);
-  const counts = useMemo(() => countTaskRoster(allCards), [allCards]);
+  const scoped = useMemo(() => filterTaskRoster(allCards, { bucket: 'all', scope, query }, state.sessionId),
+    [allCards, scope, query, state.sessionId]);
+  const counts = useMemo(() => countTaskRoster(scoped), [scoped]);
   const visibleCards = useMemo(() => filterTaskRoster(allCards, { bucket, scope, query }, state.sessionId), [allCards, bucket, scope, query, state.sessionId]);
   const groups = useMemo(() => groupTaskRoster(visibleCards), [visibleCards]);
   const activeSubagents = useMemo(() => visibleCards.filter((c) => c.kind === 'subagent' && c.canStop && c.agentId), [visibleCards]);
@@ -175,7 +188,7 @@ export function TaskRoster({ state, controller, gateway, offline, onClose }: Tas
         <div className="nx-task-card-top">
           <div className="nx-task-badges">
             <span className="nx-task-badge">{taskKindLabel(card.kind)}</span>
-            <span className="nx-task-badge" data-state={card.state}>{taskStateLabel(card.state)}</span>
+            <span className="nx-task-badge" data-state={card.state}>{card.worker ? workerStage(card.worker) : taskStateLabel(card.state)}</span>
             {card.readOnly && <span className="nx-task-badge">Read-only</span>}
             {card.unread && <span className="nx-task-unread-dot" title="Unread" aria-label="Unread" />}
           </div>
@@ -224,18 +237,7 @@ export function TaskRoster({ state, controller, gateway, offline, onClose }: Tas
             <button type="submit" className="nx-roster-btn" disabled={isBusy || offline || !(drafts[card.id] || '').trim()}>Send</button>
           </form>
         )}
-        {isExpanded && card.kind === 'subagent' && (
-          <div className="nx-task-details">
-            <div>Agent ID: <code>{card.agentId}</code>{card.sessionId ? ' · Session: ' + card.sessionId : ''}</div>
-            {card.progressEvents && card.progressEvents.length > 0 ? (
-              <ul className="nx-task-progress-list">
-                {card.progressEvents.slice(-6).map((ev, idx) => (
-                  <li key={idx}>{ev.event}{ev.tool ? ' (' + ev.tool + ')' : ''}{ev.ok === false ? ' — failed' : ev.ok === true ? ' — ok' : ''}</li>
-                ))}
-              </ul>
-            ) : <div>No progress events recorded yet.</div>}
-          </div>
-        )}
+        {isExpanded && card.worker && <WorkerTrace run={card.worker} gateway={gateway} />}
       </article>
     );
   };
@@ -265,7 +267,7 @@ export function TaskRoster({ state, controller, gateway, offline, onClose }: Tas
               </button>
             )}
             {counts.unread > 0 && (
-              <button type="button" className="nx-roster-btn" onClick={() => markRead(allCards.filter((c) => c.unread).map((c) => c.id))}>Mark all read</button>
+              <button type="button" className="nx-roster-btn" onClick={() => markRead(scoped.filter((c) => c.unread).map((c) => c.id))}>Mark all read</button>
             )}
             <button type="button" className="nx-roster-btn" aria-label="Refresh background tasks" disabled={loading || offline} onClick={() => void refresh()}>
               <RefreshCw size={12} aria-hidden="true" />

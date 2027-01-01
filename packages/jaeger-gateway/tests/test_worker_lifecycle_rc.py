@@ -148,3 +148,24 @@ def test_retention_preserves_slow_worker_and_releases_old_results():
     assert len(retired) == 69 and slow not in retired
     for cache in (runner._agents, runner._profiles, runner._futures, runner._delegation_results):
         assert len(cache) == 32 and not set(retired).intersection(cache)
+
+
+def test_worker_detail_shows_only_safe_execution_events(runtime):
+    from jaeger_gateway.runtime_modules.worker_activity import worker_activity, worker_detail
+
+    sid = runtime.store.create_session(workspace=str(runtime.workspace))["session_id"]
+
+    class Child:
+        def run_turn(self, prompt):
+            return {"content": "Checked /Users/private/file", "verdict": "complete", "ok": True}
+
+    runtime.subagents._loop_factory = lambda *args: Child()
+    aid = runtime.subagents.spawn("secret prompt", role="worker", title="Review")
+    runtime._subagent_meta[aid] = {"origin_session": sid, "planner_model": "planner",
+                                   "prior_transcript": "private transcript", "review_pending": True}
+    runtime.subagents.await_result(aid)
+    activity = worker_activity(runtime)["subagents"][0]
+    assert "report" not in activity and activity["planner_review"] == "queued"
+    detail = worker_detail(runtime, aid)["subagent"]
+    assert detail["planner_model"] == "planner" and "Checked" in detail["report"]
+    assert "private" not in str(detail) and "secret prompt" not in str(detail)

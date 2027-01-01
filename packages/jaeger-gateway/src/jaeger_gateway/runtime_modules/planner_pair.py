@@ -128,26 +128,26 @@ class WorkerProgress:
 
     def on_model_call(self, ctx, call_next) -> Mapping[str, Any]:
         pair = self.meta.get("pair")
-        if not pair:
-            return call_next(ctx)
-        recent = ctx.tool_history[-2:]
+        recent = ctx.tool_history[-2:] if pair else []
         reason = ""
-        if self.calls >= pair["calls"] or self.tokens >= pair["tokens"]:
+        if pair and (self.calls >= pair["calls"] or self.tokens >= pair["tokens"]):
             reason = "Executor budget reached. Report progress and ask before allocating more."
         elif len(recent) == 2 and all(item.get("ok") is False for item in recent):
             reason = "Repeated tool or verification failures. Review the evidence and revise the plan."
-        elif self.calls and self.calls % 8 == 0:
+        elif pair and self.calls and self.calls % 8 == 0:
             reason = "Progress review due. Check completed work and decide whether to resume."
         if reason:
             self.meta["review_reason"] = reason
             self.meta["executor_calls"] = self.calls
             return {"content": reason, "tool_calls": []}
         self.calls += 1
+        self.meta["live_calls"] = self.calls
         response = call_next(ctx)
         if isinstance(response, Mapping):
             usage = response.get("usage") or {}
             self.tokens += max(0, int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0))
             self.tokens += max(0, int(usage.get("completion_tokens") or usage.get("output_tokens") or 0))
+            self.meta["live_tokens"] = self.tokens
             if response.get("served_model"):
                 self.meta["served_model"] = response["served_model"]
         return response

@@ -12,6 +12,7 @@ import {
   normalizeRunState,
   normalizeSubagentState,
   taskStateLabel,
+  workerStage,
 } from './task-roster-model.ts';
 
 function sampleSubagent(overrides: Partial<SubagentRun> = {}): SubagentRun {
@@ -113,4 +114,16 @@ test('This chat cannot include unrelated or unbound workers in stop targets', ()
   const scope = {bucket:'all',scope:'session',query:''} as const;
   assert.deepEqual(filterTaskRoster(cards,scope,'a').map(c=>c.agentId), ['0']);
   assert.equal(filterTaskRoster(cards,scope,null).length,0);
+});
+
+test('direct chat links never transfer stop ownership, output proof is distinct from tested work', () => {
+  const run = sampleSubagent({ originSession: undefined, directSession: 'sess-a' });
+  const cards = buildTaskRoster({ state: emptyState(), subagents: [run] });
+  assert.equal(filterTaskRoster(cards, { bucket:'all', scope:'session', query:'' }, 'sess-a').length, 0);
+  assert.equal(workerStage({ ...run, activity:'queued' }), 'Queued');
+  const done = { ...run, status:'completed', contract:'verified' };
+  assert.equal(workerStage(done), 'Output verified');
+  assert.equal(workerStage({ ...done, review:'running' }), 'Reviewing');
+  assert.equal(workerStage({ ...done, verification:'verified' }), 'Verified');
+  assert.equal(workerStage({ ...done, status:'failed' }), 'Failed');
 });

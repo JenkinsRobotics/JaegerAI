@@ -389,6 +389,9 @@ class ReactiveWakeCoordinator:
                 if depth >= MAX_REACTIVE_WAKE_DEPTH:
                     return False
                 self.reviews.add(session_id, dedup_key, parent, model, note, depth=depth, anchor=anchor)
+                meta = getattr(self._rt, "_subagent_meta", {}).get(dedup_key.removeprefix("subagent:"))
+                if meta is not None:
+                    meta["review_pending"] = True
             self._delivered_keys.add(dedup_key)
             if len(self._delivered_keys) > 2048:
                 self._delivered_keys.clear()
@@ -466,6 +469,7 @@ class ReactiveWakeCoordinator:
             options = self.reviews.prepare(worker_keys, wake_request_id)
             if options is None:
                 self.reviews.drop(worker_keys)
+                self._review_state(worker_keys, "")
                 with self._lock:
                     self._depths[session_id] = max(0, self._depths.get(session_id, 0) - 1)
                 return
@@ -485,3 +489,10 @@ class ReactiveWakeCoordinator:
             logger.debug("Reactive wake dispatch skipped for %s", session_id, exc_info=True)
         else:
             self.reviews.drop(worker_keys)
+            self._review_state(worker_keys, wake_request_id)
+
+    def _review_state(self, keys, rid):
+        for key in keys:
+            meta = getattr(self._rt, "_subagent_meta", {}).get(key.removeprefix("subagent:"))
+            if meta is not None:
+                meta.update(review_pending=False, review_request=rid)

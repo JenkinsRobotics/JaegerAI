@@ -4679,10 +4679,17 @@ export function toSubagentRun(raw: unknown): SubagentRun | null {
   };
   if (text(raw.project)) out.project = text(raw.project);
   if (typeof raw.read_only === 'boolean') out.readOnly = raw.read_only;
+  if (text(raw.activity_state)) out.activity = text(raw.activity_state);
+  if (text(raw.planner_model)) out.planner = text(raw.planner_model);
+  if (text(raw.planner_review)) out.review = text(raw.planner_review);
+  if (text(raw.report)) out.report = text(raw.report);
+  if (typeof raw.live_tokens === 'number') out.tokens = raw.live_tokens;
+  if (typeof raw.live_calls === 'number') out.calls = raw.live_calls;
   if (text(raw.selected_model)) out.selectedModel = text(raw.selected_model);
   if (isRecord(raw.execution)) {
     const receipt = raw.execution;
     const usage = isRecord(receipt.usage) ? receipt.usage : {};
+    out.calls = Number(usage.model_calls) || 0;
     out.servedModel = text(receipt.served_model);
     out.reviewReason = text(receipt.review_reason);
     out.verification = text(raw.verification_status);

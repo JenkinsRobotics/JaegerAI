@@ -15,6 +15,7 @@ export function PaneConversation({ pane }: { pane: ChatPane }) {
   const { activeSubagents, stopSubagent, slashCommands, slashSkills, proposedPlan,
     planBusy, handleMovePlan } = pane.services;
   return <>
+    {pane.services.workerError && <div role="alert">{pane.services.workerError}</div>}
     {!state.sessionId && !state.sessionsLoaded && !startBlank ? (
       <div role="status" className="nx-chat-empty">Opening workspace…</div>
     ) : empty && state.loadingHistory ? (
@@ -28,6 +29,7 @@ export function PaneConversation({ pane }: { pane: ChatPane }) {
         state={state}
         activeSubagents={activeSubagents}
         onStopSubagent={stopSubagent}
+        onInspectWorkers={() => pane.setTasksOpen(true)}
         onRetry={(rowId) => void controller.retry(rowId)}
         onRespond={(requestId, decision, value, selectedIds) => {
           triggerIOSHaptic(decision === 'deny' ? 'warning' : 'success');

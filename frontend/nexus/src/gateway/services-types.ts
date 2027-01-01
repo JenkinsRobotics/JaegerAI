@@ -57,6 +57,11 @@ export type SubagentRun = {
   steps: number;
   startedAt: number | null;
   finishedAt: number | null;
+  activity?: string;
+  planner?: string;
+  review?: string;
+  report?: string;
+  calls?: number;
   controlRevision: number;
   controlState: string;
   deliveryIncomplete: boolean;

@@ -65,6 +65,7 @@ export function Transcript({
   onOpenActivity,
   activeSubagents = [],
   onStopSubagent,
+  onInspectWorkers,
   onOpenAgents,
   sessionDiff,
   onOpenReview,
@@ -81,6 +82,7 @@ export function Transcript({
   onRespond?: (requestId: string, decision: RequestDecision, value?: string, selectedIds?: string[]) => void;
   onOpenActivity?: () => void;
   activeSubagents?: readonly SubagentRun[];
+  onInspectWorkers?: () => void;
   onStopSubagent?: (agentId: string) => void;
   onOpenAgents?: () => void;
   sessionDiff?: SessionDiffInfo | null;
@@ -333,7 +335,7 @@ export function Transcript({
           })}
           {state.pending ? <ReplyView agentName={agentName} reply={draftToReply(state.pending)} streaming onRetry={onRetry} onOpenReview={onOpenReview} onPopOutCode={onPopOutCode} /> : null}
           {state.openRequest && onRespond ? <RequestCard request={state.openRequest} onRespond={onRespond} /> : null}
-          {activeSubagents.length > 0 ? <LiveWorkingPill subagents={activeSubagents} onStop={onStopSubagent} onInspect={onOpenAgents} /> : null}
+          {activeSubagents.length > 0 ? <LiveWorkingPill subagents={activeSubagents} onStop={onStopSubagent} onInspect={onInspectWorkers} /> : null}
           {state.groupTyping.length > 0 ? (
             <GroupTypingStrip typingAgents={state.groupTyping} />
           ) : thinking ? (

@@ -28,7 +28,7 @@ _FIELDS = (
 )
 
 
-def _recent(rt: Any, agent_id: str) -> list[dict[str, Any]]:
+def _recent(rt: Any, agent_id: str, limit: int = 5) -> list[dict[str, Any]]:
     progress = []
     for event in reversed(rt.events.history(agent_id)):
         kind = event.event_type
@@ -43,7 +43,7 @@ def _recent(rt: Any, agent_id: str) -> list[dict[str, Any]]:
             )
         elif kind in _PHASES:
             progress.append({"event": kind})
-        if len(progress) == 5:
+        if len(progress) == limit:
             break
     return progress[::-1]
 
@@ -121,6 +121,16 @@ def _worker_row(rt: Any, agent: dict[str, Any], chats: dict[str, str | None]) ->
         row["execution"] = execution
         proof = agent.get("structured_result") or {}
         row["verification_status"] = "blocked" if execution.get("review_reason") else proof.get("verification_status", "unverified")
+    if planner := meta.get("planner_model"):
+        row["planner_model"] = planner
+    if meta.get("review_pending"):
+        row["planner_review"] = "queued"
+    elif rid := meta.get("review_request"):
+        request = rt.store.get_request(rid)
+        if request and request.get("session_id") == meta.get("origin_session"):
+            row["planner_review"] = request["status"]
+    if row.get("status") == "running":
+        row.update(live_tokens=meta.get("live_tokens", 0), live_calls=meta.get("live_calls", 0))
     origin = meta.get("origin_session")
     if origin and rt.store.get_session(origin):
         row["origin_session"] = origin
@@ -155,6 +165,14 @@ def worker_detail(rt: Any, agent_id: str) -> dict[str, Any]:
     meta = rt._subagent_meta.get(aid) or {}
     if meta.get("goal_id"):
         row["goal_id"] = str(meta["goal_id"])
+    from jaeger_orchestration.plan_artifacts import sanitize_artifact_text
+
+    # Only the owner detail endpoint includes the bounded public answer. Exclude
+    # model deliberation, tool arguments, stdout and resume transcripts.
+    row["progress"] = _recent(rt, aid, limit=32)
+    summary = (agent.get("structured_result") or {}).get("summary")
+    if summary and row.get("origin_session"):
+        row["report"] = sanitize_artifact_text(summary, max_len=900)
     row["result_ready"] = bool(rt.subagents.result_ready(aid))
     row["can_stop"] = row.get("status") == "running"
     row["can_resume"] = row.get("status") != "running"

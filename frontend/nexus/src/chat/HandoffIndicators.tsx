@@ -7,6 +7,7 @@ import {
   summarizeWorkingPill,
   type HandoffEntry,
 } from './handoffs.ts';
+import { WorkerTrace } from './WorkerTrace.tsx';
 import './handoffs.css';
 
 function formatShortTime(ms?: number): string {
@@ -149,7 +150,7 @@ export function LiveWorkingPill({
         </div>
         {expanded ? (
           <div className="nx-working-list">
-            {summary.items.map((item) => (
+            {summary.items.map((item, index) => (
               <div key={item.agentId} className="nx-working-item">
                 <span className="nx-working-item-name">{item.name}</span>
                 <span className="nx-working-item-step">{item.stepLabel}</span>
@@ -164,6 +165,7 @@ export function LiveWorkingPill({
                     <Square size={10} aria-hidden="true" /> Stop
                   </button>
                 ) : null}
+                <WorkerTrace run={subagents[index]} />
               </div>
             ))}
           </div>

@@ -592,7 +592,7 @@ function createClient(options: GatewayOptions, updates: {
     workProfiles: change => rest.workProfiles(change),
     listSubagents: () => rest.listSubagents(),
     getSubagent: (agentId) => rest.getSubagent(agentId),
-    messageSubagent: (agentId, message, kind) => rest.messageSubagent(agentId, message, kind),
+    messageSubagent: (agentId, message, kind, run) => rest.messageSubagent(agentId, message, kind, run),
     stopSubagent: (agentId, reason) => rest.stopSubagent(agentId, reason),
     resumeSubagent: (agentId, prompt) => rest.resumeSubagent(agentId, prompt),
     listTaskBoard: (filter) => rest.listTaskBoard(filter),

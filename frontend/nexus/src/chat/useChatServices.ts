@@ -9,7 +9,10 @@ export function useChatServices(controller: ChatController, state: ChatState) {
   const [machineName, setMachineName] = useState<string | undefined>(undefined);
   const [idleHideHours, setIdleHideHours] = useState<number>(24);
   const [workers, setActiveSubagents] = useState<SubagentRun[]>([]);
-  const activeSubagents = useMemo(() => sessionWorkers(workers, state.sessionId), [workers, state.sessionId]);
+  const [workerError, setWorkerError] = useState('');
+  const activeSubagents = useMemo(() => sessionWorkers(workers, state.sessionId)
+    .filter(run => run.originSession === state.sessionId), [workers, state.sessionId]);
+  useEffect(() => setWorkerError(''), [state.sessionId]);
   const [slashCommands, setSlashCommands] = useState<SlashCommandSpec[]>([]);
   const [slashSkills, setSlashSkills] = useState<SlashSkillEntry[]>([]);
   const [workPlans, setWorkPlans] = useState<WorkPlanProposal[]>([]);
@@ -108,7 +111,7 @@ export function useChatServices(controller: ChatController, state: ChatState) {
   }, [gateway, state.connection]);
   useEffect(() => {
     const listFn = controller.gateway.listSubagents;
-    if (!listFn) return;
+    if (!listFn || state.connection !== 'open') return;
     let alive = true;
     let revision = 0;
     const poll = () => {
@@ -118,17 +121,18 @@ export function useChatServices(controller: ChatController, state: ChatState) {
       }).catch(() => { if (alive && ticket === revision) setActiveSubagents([]); });
     };
     poll();
-    const timer = setInterval(poll, 5000);
+    const timer = setInterval(() => { if (!document.hidden) poll(); }, 5000);
     return () => { alive = false; clearInterval(timer); };
-  }, [controller]);
+  }, [controller, state.connection, state.sessionId, !!state.pending]);
   const stopSubagent = (agentId: string) => {
-    const stopFn = controller.gateway.stopSubagent;
-    if (!stopFn) return;
-    void stopFn(agentId).then(() => {
+    const run = activeSubagents.find(s => s.agentId === agentId);
+    if (!gateway.messageSubagent || !run) return;
+    setWorkerError('');
+    void gateway.messageSubagent(agentId, '', 'abort', run).then(() => {
       setActiveSubagents((prev) => prev.filter((s) => s.agentId !== agentId));
-    }).catch(() => {});
+    }).catch(() => setWorkerError('Stop failed. Inspect the latest worker activity and retry.'));
   };
 
-  return { machineName, idleHideHours, workers, activeSubagents, stopSubagent,
+  return { machineName, idleHideHours, workers, activeSubagents, stopSubagent, workerError,
     slashCommands, slashSkills, proposedPlan, planBusy, handleMovePlan };
 }
