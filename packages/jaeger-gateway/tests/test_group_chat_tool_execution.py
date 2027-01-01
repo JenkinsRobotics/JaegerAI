@@ -302,5 +302,7 @@ def test_owner_directed_group_specialist_recalls_market_drafts(tmp_path, monkeyp
     assert [c["tool"] for c in calls if c["ok"]] == ["extension_list", "extension_call"], calls
     assert tool in json.dumps(calls)
     if plugin == "youtube-director":
-        episodes = rt.plugin_runtime.service(plugin, "studio").episodes.list_episodes()
+        studio = rt.plugin_runtime.service(plugin, "studio")
+        assert studio is not None
+        episodes = studio.episodes.list_episodes()
         assert [e.title for e in episodes] == ["Robot demo"]

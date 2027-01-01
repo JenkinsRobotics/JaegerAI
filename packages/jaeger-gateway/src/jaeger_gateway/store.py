@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -67,7 +68,7 @@ class GatewayStore:
     def _files_fts_ready(self, value: bool) -> None:
         self._db._files_fts_ready = value
 
-    def _connect(self) -> Iterator[sqlite3.Connection]:
+    def _connect(self) -> AbstractContextManager[sqlite3.Connection]:
         return self._db.connect()
 
     def _init_db(self) -> None:

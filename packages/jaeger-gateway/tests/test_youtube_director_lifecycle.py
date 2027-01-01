@@ -146,6 +146,7 @@ async def test_settings_one_switch_for_studio(tmp_path, monkeypatch):
             browser = youtube_browse_session(rt)
             assert not browser.stopped
             stale = scoped.get_spec("youtube_studio")
+            assert stale is not None
             disabled = await client.put(f"/v1/plugins/{PID}", json={"enabled": False})
             assert not (await disabled.json())["plugin"]["loaded"]
             assert visible() == [set(), set()]
