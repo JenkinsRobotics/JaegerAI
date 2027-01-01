@@ -264,7 +264,7 @@ export default function Page({ gateway }: TabProps) {
         </p>
         <div className="ns-card">
           <div className="ns-line">
-            <div style={{ flex: 1, minWidth: 220 }}>
+            <div style={{ flex: 1, minWidth: 'min(220px, 100%)', maxWidth: '100%' }}>
               <strong>Session</strong>
               <p>Select a session or enter a session id.</p>
             </div>
@@ -291,7 +291,7 @@ export default function Page({ gateway }: TabProps) {
                 placeholder="sess_..."
                 value={sessionId}
                 onChange={(e) => setSessionId(e.target.value)}
-                style={{ minWidth: 180 }}
+                style={{ minWidth: 'min(180px, 100%)', maxWidth: '100%' }}
               />
             </div>
           </div>
@@ -338,7 +338,7 @@ export default function Page({ gateway }: TabProps) {
               value={grantUrl}
               onChange={(e) => setGrantUrl(e.target.value)}
               disabled={busy || Boolean(session?.stopped)}
-              style={{ minWidth: 280 }}
+              style={{ minWidth: 'min(280px, 100%)', maxWidth: '100%' }}
             />
           </div>
           <div className="ns-line">
