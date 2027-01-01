@@ -12,6 +12,7 @@ export default function Tools({ open }: TabProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [limit, setLimit] = useState(120);
 
   async function load() {
     setLoading(true);
@@ -81,7 +82,8 @@ export default function Tools({ open }: TabProps) {
           type="search"
           placeholder="Filter tools by name, source, or description…"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          aria-label="Filter registered tools"
+          onChange={(e) => { setQuery(e.target.value); setLimit(120); }}
           style={{ flex: 1, padding: '6px 10px' }}
         />
         <button type="button" onClick={() => void load()} disabled={loading}>Refresh</button>
@@ -93,13 +95,13 @@ export default function Tools({ open }: TabProps) {
         ) : filtered.length === 0 ? (
           <div className="ns-line">No tools match the current filter.</div>
         ) : (
-          filtered.slice(0, 120).map((t) => (
-            <div className="ns-line" key={t.name} style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+          filtered.slice(0, limit).map((t) => (
+            <div className="ns-line" key={(t.kind ?? 'tool') + ':' + t.name} style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
               <div style={{ minWidth: 0 }}>
                 <strong style={{ fontFamily: 'var(--jg-font-mono, monospace)', fontSize: 12.5 }}>{t.name}</strong>
                 {t.description ? <div style={{ fontSize: 12, opacity: 0.75 }}>{t.description}</div> : null}
               </div>
-              <span style={{ fontSize: 11, opacity: 0.7, whiteSpace: 'nowrap' }}>
+              <span style={{ fontSize: 11, opacity: 0.7, overflowWrap: 'anywhere' }}>
                 {t.kind === 'slash_command' ? 'slash command' : t.kind === 'source' ? 'tool source' : t.read_only ? 'read-only' : 'action'}
                 {t.source ? ' · ' + t.source : ''}
               </span>
@@ -107,6 +109,11 @@ export default function Tools({ open }: TabProps) {
           ))
         )}
       </div>
+      {filtered.length > limit && (
+        <button type="button" onClick={() => setLimit(n => n + 120)}>
+          Show more tools ({limit} of {filtered.length} shown)
+        </button>
+      )}
     </section>
   );
 }
