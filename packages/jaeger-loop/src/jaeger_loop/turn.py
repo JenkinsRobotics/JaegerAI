@@ -513,11 +513,11 @@ def _check_step_interrupts(
 
 
 def _attach_proof_hints(loop: AgentLoop, ctx: TurnContext, proof: Any, available_tool_names: set[str]) -> None:
-    if not (proof.root and (proof.names or proof.command or proof.reads)):
+    if not (proof.root and (proof.names or proof.command or proof.reads or proof.interaction)):
         return
-    # Only buffer live streaming on strict single-value extraction or exact-artifact write checks,
-    # never on ordinary read/inspect/test coding turns.
-    if proof.answer or proof.names or proof.reads:
+    if proof.interaction and not {"pty_send", "pty_start"}.issubset(available_tool_names):
+        proof.interaction = None
+    if proof.answer or proof.names or proof.reads or proof.interaction:
         ctx.metadata["_pending_verification"] = True
     loop._middlewares.append(proof)
     if hint := proof.read_hint(available="read_file" in available_tool_names):

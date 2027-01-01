@@ -20,8 +20,13 @@ from jaeger_tools.workspace_receipts import check_file
 
 from .exact_download import ExactDownload
 from .field_answer import FieldAnswer
+from .interactive_evidence import InteractiveEvidence
 from .request_scope import after_scope
-from .verification_commands import direct_test_command, shell_matches, test_output_confirmed
+from .verification_commands import (
+    direct_test_command,
+    shell_matches,
+    test_output_confirmed,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -175,12 +180,14 @@ class TaskEvidence:
         self.needs_rerun = False
         self._missing_test_output = False
         self.requires_failure = False
+        self.interaction: InteractiveEvidence | None = None
         request = request.strip()
         if not self.root or "```" in request or re.match(
             r"(?:how|why|explain|describe|show me|do not|don't)\b", request, re.IGNORECASE,
         ):
             return
         instruction = after_scope(request)
+        self.interaction = InteractiveEvidence.parse(instruction)
         if (
             len(self.before) < 4 and not _CONDITIONAL.search(request)
             and (download := ExactDownload.parse(instruction)) and _safe_name(download.path)
@@ -408,7 +415,7 @@ class TaskEvidence:
             error = self._output_error(arguments)
             if error:
                 return ToolResult(tool_name, False, error=error)
-        if not self.command and not self.download:
+        if not (self.command or self.download or self.interaction):
             return call_next(tool_name, arguments)
         direct_run = self.command and self._matches(tool_name, arguments)
         non_mutating = tool_name in {
@@ -427,6 +434,8 @@ class TaskEvidence:
                 return ToolResult("shell", False, error="The download destination contains a symbolic link.")
         prior = _download_write_stamp(self.root, self.download.path) if mode == "file" else None
         result = call_next(tool_name, arguments)
+        if self.interaction and tool_name in {"pty_start", "pty_send", "pty_read", "pty_stop"}:
+            self.interaction.observe(tool_name, result)
         if mode:
             receipt = _receipt(self.root, self.download.path) if mode == "file" else None
             if mode != "file" or (
@@ -462,6 +471,8 @@ class TaskEvidence:
         return result
 
     def repair_hint(self, workspace, can_edit, can_run) -> str | None:
+        if self.interaction and (hint := self.interaction.hint()):
+            return hint
         if (not self.answer or self.answer.named) and not self.awaiting_run and (hint := self.read_hint()):
             return hint
         missing = self.missing(workspace)
@@ -489,10 +500,12 @@ class TaskEvidence:
         return None
 
     def assessment(self) -> dict[str, Any]:
-        if not self.root or not (self.names or self.command or self.reads):
+        if not self.root or not (self.names or self.command or self.reads or self.interaction):
             return {}
         files, missing = self._files(self.root)
         issues = []
+        if self.interaction and not self.interaction.complete:
+            issues.append("terminal input and successful exit were not both confirmed for the same process")
         for name, status in self.reads.items():
             if status == "not_found" and not self.allow_absence:
                 issues.append(f"read_file reported that {name} was not found")
