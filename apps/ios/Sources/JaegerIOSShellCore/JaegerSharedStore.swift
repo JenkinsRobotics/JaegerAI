@@ -1,11 +1,6 @@
 import Foundation
 
-/// Shared persistence bridge between the main Jaeger app, Widget Extension, and Share Extension.
-/// Uses the shared App Group suite when entitled, falling back cleanly to `.standard` for
-/// unsigned local Simulator builds.
 public enum JaegerSharedStore {
-    public static let appGroupID = "group.com.jenkinsrobotics.jaeger.ios"
-
     public struct WidgetSnapshot: Codable, Equatable, Sendable {
         public var gatewayOnline: Bool
         public var activeAgents: Int
@@ -43,34 +38,42 @@ public enum JaegerSharedStore {
     private static let snapshotKey = "jaeger.widget.snapshot.v1"
     private static let captureKey = "jaeger.share.pending.v1"
 
-    public static func defaults() -> UserDefaults {
-        UserDefaults(suiteName: appGroupID) ?? .standard
+    private static let widget = DeviceItem(.widgets, key: snapshotKey)
+    private static let share = DeviceItem(.share, key: captureKey)
+
+    @discardableResult
+    public static func saveSnapshot(_ snapshot: WidgetSnapshot, defaults: UserDefaults? = nil) -> Bool {
+        guard let data = try? JSONEncoder().encode(snapshot) else { return false }
+        if let defaults { defaults.set(data, forKey: snapshotKey); return true }
+        return widget.write(data)
     }
 
-    public static func saveSnapshot(_ snapshot: WidgetSnapshot, defaults: UserDefaults = defaults()) {
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        defaults.set(data, forKey: snapshotKey)
-    }
-
-    public static func loadSnapshot(defaults: UserDefaults = defaults()) -> WidgetSnapshot {
-        guard let data = defaults.data(forKey: snapshotKey),
-              let snap = try? JSONDecoder().decode(WidgetSnapshot.self, from: data) else {
-            return WidgetSnapshot()
+    public static func loadSnapshot(defaults: UserDefaults? = nil) -> WidgetSnapshot {
+        let data = defaults.map { $0.data(forKey: snapshotKey) } ?? widget.read()
+        guard let data, let snap = try? JSONDecoder().decode(WidgetSnapshot.self, from: data),
+              abs(snap.updatedAt.timeIntervalSinceNow) < 900 else {
+            return WidgetSnapshot(currentTask: "Open Jaeger to refresh")
         }
         return snap
     }
 
-    public static func saveSharedCapture(_ capture: SharedCapture, defaults: UserDefaults = defaults()) {
-        guard let data = try? JSONEncoder().encode(capture) else { return }
-        defaults.set(data, forKey: captureKey)
+    @discardableResult
+    public static func saveSharedCapture(_ capture: SharedCapture, defaults: UserDefaults? = nil) -> Bool {
+        guard let data = try? JSONEncoder().encode(capture), data.count <= 32768 else { return false }
+        if let defaults { defaults.set(data, forKey: captureKey); return true }
+        return share.write(data)
     }
 
-    public static func consumeSharedCapture(defaults: UserDefaults = defaults()) -> SharedCapture? {
-        guard let data = defaults.data(forKey: captureKey),
-              let capture = try? JSONDecoder().decode(SharedCapture.self, from: data) else {
-            return nil
-        }
-        defaults.removeObject(forKey: captureKey)
+    public static func pending(defaults: UserDefaults? = nil) -> SharedCapture? {
+        let data = defaults.map { $0.data(forKey: captureKey) } ?? share.read()
+        guard let data, let capture = try? JSONDecoder().decode(SharedCapture.self, from: data) else { return nil }
+        return capture
+    }
+
+    public static func consumeSharedCapture(defaults: UserDefaults? = nil) -> SharedCapture? {
+        guard let capture = pending(defaults: defaults) else { return nil }
+        if let defaults { defaults.removeObject(forKey: captureKey) }
+        else if !share.write(nil) { return nil }
         return capture
     }
 }

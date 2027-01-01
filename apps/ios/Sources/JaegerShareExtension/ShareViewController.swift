@@ -24,27 +24,33 @@ final class ShareViewController: UIViewController {
             if capturedURL == nil && provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
                 group.enter()
                 provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { item, _ in
-                    if let url = item as? URL {
-                        capturedURL = url.absoluteString
+                    DispatchQueue.main.async {
+                        if let url = item as? URL, ["http","https"].contains(url.scheme?.lowercased() ?? "") {
+                            capturedURL = url.absoluteString
+                        }
+                        group.leave()
                     }
-                    group.leave()
                 }
             } else if capturedText == nil && provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
                 group.enter()
                 provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { item, _ in
-                    if let text = item as? String {
-                        capturedText = text
+                    DispatchQueue.main.async {
+                        if let text = item as? String { capturedText = text }
+                        group.leave()
                     }
-                    group.leave()
                 }
             }
         }
 
         group.notify(queue: .main) { [weak self] in
-            if capturedText != nil || capturedURL != nil {
-                JaegerSharedStore.saveSharedCapture(
+            guard capturedText != nil || capturedURL != nil,
+                  JaegerSharedStore.pending() == nil,
+                  JaegerSharedStore.saveSharedCapture(
                     JaegerSharedStore.SharedCapture(text: capturedText, url: capturedURL)
-                )
+                ) else {
+                self?.extensionContext?.cancelRequest(withError: NSError(domain: "JaegerShare", code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "Open Jaeger to collect any pending share, then retry with a short text or link."]))
+                return
             }
             self?.finish()
         }

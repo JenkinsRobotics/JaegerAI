@@ -207,8 +207,23 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
     }
 
     func deliverPendingSharedCapture() {
-        guard let capture = JaegerSharedStore.consumeSharedCapture() else { return }
-        bridge.sendSharedPayload(text: capture.text, url: capture.url)
+        guard bridge.pageReady, let page = webView.url, isGateway(page),
+              presentedViewController == nil, view.window != nil,
+              let capture = JaegerSharedStore.pending() else { return }
+        let alert = UIAlertController(title: "Shared with Jaeger", message: "Add to the draft on " + (page.host ?? "") + "?",
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Later", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Discard", style: .destructive) { _ in
+            if JaegerSharedStore.pending() == capture { _ = JaegerSharedStore.consumeSharedCapture() }
+        })
+        alert.addAction(UIAlertAction(title: "Add to draft", style: .default) { [weak self] _ in
+            guard let self, self.bridge.pageReady, self.isGateway(page), self.webView.url == page,
+                  JaegerSharedStore.pending() == capture else { return }
+            self.webView.evaluateJavaScript(BridgeCodec.sharePayloadScript(text: capture.text, url: capture.url)) { _, error in
+                if error == nil, JaegerSharedStore.pending() == capture { _ = JaegerSharedStore.consumeSharedCapture() }
+            }
+        })
+        present(alert, animated: true)
     }
 
     override func viewDidLayoutSubviews() {
