@@ -31,6 +31,7 @@ def test_staged_build_keeps_extension_ids_and_checkout(tmp_path):
     spec = (project / "project.yml").read_text()
     assert all(f"PRODUCT_BUNDLE_IDENTIFIER: {key}\n" in spec for key in profiles())
     assert not list(project.glob("*.xcodeproj"))
+    assert list((project / "Tests/JaegerIOSShellCoreTests").glob("*.swift"))
 
 
 def test_expiries_are_utc_and_distinct():

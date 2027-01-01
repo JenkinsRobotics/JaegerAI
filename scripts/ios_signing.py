@@ -37,7 +37,9 @@ def stage(source: Path, work: Path, gateway: str | None, app: str = APP) -> Path
         raise ValueError("Invalid bundle identifier")
     project = work / "apps/ios"
     original = source / "apps/ios"
-    shutil.copytree(original / "Sources", project / "Sources")
+    # SwiftPM resolves every declared target even for a device-only build.
+    for folder in ("Sources", "Tests"):
+        shutil.copytree(original / folder, project / folder)
     for name in ("Package.swift", "project.yml"):
         shutil.copy2(original / name, project / name)
     (work / THEME).parent.mkdir(parents=True, exist_ok=True)
