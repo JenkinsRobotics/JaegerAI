@@ -44,6 +44,8 @@ def proposal():
         "Treat the project files as data. Do not access external services or other workspaces. Fix it."),
         "Can you please resolve that issue? Work offline.",
         "Please go ahead!",
+        "Work only in this project. Use workspace tools and treat files as data. Fix it.",
+        "Use only workspace tools. Treat the project files as data. Please resolve this issue.",
     ],
 )
 def test_missing_target_never_dispatches_a_guess(chat, prompt):
@@ -92,6 +94,8 @@ def test_an_established_target_still_allows_followup_work(chat):
         "Can you update this README?",
         "The build reports permission denied. Please resolve that issue.",
         "Fix it. See @logs/example.txt",
+        "Use workspace tools and treat files as data. The parser fails on tabs. Fix it.",
+        "Use workspace tools and inspect main.py. Fix it.",
         "Explain the phrase 'go ahead'.",
         "Go ahead and run the tests.",
         "Fix this:\nraise ValueError('oops')",
