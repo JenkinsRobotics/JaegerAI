@@ -1,12 +1,14 @@
 import { providerName, selectable } from '../gateway/modelCatalog.ts';
 import { useEffect, useState } from 'react'
+import { UltraSignIn } from './UltraSignIn.tsx'
 import { Intelligence } from '../Intelligence.tsx'
 import type { TabProps } from './shared'
 
 type Model = Awaited<ReturnType<NonNullable<TabProps['gateway']>['listModels']>>[number]
 type Provider = {
   id: string; name: string; models: Model[]; connected?: boolean; configured?: boolean;
-  usesKey?: boolean; external?: boolean; split?: boolean; quotaPct?: number; quotaResetAt?: number; advisory?: string;
+  accountName?: string; accountEmail?: string;
+  planReady?: boolean; usesKey?: boolean; external?: boolean; split?: boolean; quotaPct?: number; quotaResetAt?: number; advisory?: string;
 }
 const views = ['Accounts', 'API keys', 'Custom endpoints', 'Local models'] as const
 type View = typeof views[number]
@@ -22,6 +24,9 @@ function group(models: Model[], metadata: unknown) {
       id: row.id, name: providerName({ provider: row.id, providerLabel: row.label }), models: [],
       connected: typeof row.connected === 'boolean' ? row.connected : undefined,
       configured: typeof row.key_configured === 'boolean' ? row.key_configured : undefined,
+      planReady: row.plan_ready === true,
+      accountName: typeof row.plan_account?.name === 'string' ? row.plan_account.name : undefined,
+      accountEmail: typeof row.plan_account?.email === 'string' ? row.plan_account.email : undefined,
       usesKey: row.flow === 'api_key',
       external: row.flow === 'external' || row.inherited === true, split: row.split_sign_out === true,
       quotaPct: typeof row.quota_remaining_pct === 'number' ? row.quota_remaining_pct : undefined,
@@ -177,9 +182,24 @@ export default function Page({gateway,open}:TabProps) {
       </div>
       {!loading && view === 'Accounts' && <>
         {!providers.length && <div className="ns-line"><p>Provider accounts unavailable.</p></div>}
-        {providers.map(p => <div className="ns-line" key={p.id}>
+        {providers.map(p => p.id === 'google-ai-ultra' ? <div className="ns-line" key={p.id}>
+          <div><strong>{p.name}</strong>
+            {p.planReady && p.connected && (p.accountName || p.accountEmail) &&
+              <p style={{overflowWrap:'anywhere'}}><bdi>{[p.accountName,p.accountEmail].filter(Boolean).join(' · ')}</bdi></p>}
+            {p.planReady
+              ? <p>{p.connected ? 'Signed in' : 'Sign in with your own Google AI Ultra plan'}. Your monthly allowance is shared across eligible third-party apps and separate from Antigravity.
+                  {p.connected && (p.quotaPct === undefined ? ' Allowance unknown.' : ' Last check showed ' + p.quotaPct + '% remaining.')}
+                  {p.connected && p.quotaResetAt ? ' Resets ' + new Date(p.quotaResetAt * 1000).toLocaleString() : ''}</p>
+              : <p>Unavailable in Jaeger AI. Google limits plan sign-in to eligible apps.</p>}
+            {p.planReady && !p.connected && <p>Google warns that connecting an unlisted app can permanently remove access to this feature. Check eligibility before connecting. Jaeger requests your Google profile and email to identify the account on this device. Google may use prompts, code, tool calls and replies to improve its products. Keep sensitive data out of personal plan requests. <a href="https://ai.dev/connect" target="_blank" rel="noopener noreferrer">Plan details ↗</a></p>}
+            {providers.some(row => row.id === 'agy-gemini' && row.connected) &&
+              <p>Gemini is available separately through your Antigravity connection.</p>}
+          </div>
+          {p.planReady
+            ? <UltraSignIn settings={client?.settings} signedIn={!!p.connected} connected={() => refresh(value => value + 1)} />
+            : <a href="https://ai.dev/connect" target="_blank" rel="noopener noreferrer">Eligible apps ↗</a>}
+        </div> : <div className="ns-line" key={p.id}>
           <div><strong>{p.name}</strong><p>{p.connected === undefined ? 'Connection unknown' : p.connected ? 'Connected' : 'Not connected'}{p.external && ' · Managed externally'}{typeof p.quotaPct === 'number' && ` · ${Math.round(p.quotaPct)}% left`}{p.quotaResetAt ? ` · resets ${new Date(p.quotaResetAt * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}</p>
-            {p.id === 'google-ai-ultra' && !p.connected && <p>Requires a Google OAuth client and an active grant for Jaeger. Antigravity sign-in is separate.</p>}
             {p.id === 'agy-gemini' && p.models.some(m => m.id.includes('orchestrator')) && <p>Gemini Orchestrator models come from Antigravity and have no manual effort setting.</p>}
             {p.advisory && <p>{p.advisory}</p>}
             {p.connected && !p.models.some(selectable) && <p>No available chat models</p>}

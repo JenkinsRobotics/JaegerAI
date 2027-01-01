@@ -275,6 +275,7 @@ def estimate_model_pricing(
         ("agy-acp:", "agy-acp"),
         ("grok:", "grok"),
         ("claude:", "claude"),
+        ("google-ai-ultra:", "google-ai-ultra"),
         ("gemini-cli:", "gemini-cli"),
         ("chatgpt:", "chatgpt"),
         ("anthropic:", "anthropic"),
@@ -287,7 +288,7 @@ def estimate_model_pricing(
                 inferred_provider = pname
             break
 
-    if inferred_provider.lower() in ("xai-oauth", "codex", "agy", "agy-gemini", "agy-claude", "agy-acp", "grok", "claude", "gemini-cli", "chatgpt"):
+    if inferred_provider.lower() in ("xai-oauth", "codex", "agy", "agy-gemini", "agy-claude", "agy-acp", "grok", "claude", "gemini-cli", "chatgpt", "google-ai-ultra", "google_ai_ultra"):
         return ModelPricing(
             model_id=mid,
             provider=inferred_provider.lower(),

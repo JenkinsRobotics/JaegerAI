@@ -511,7 +511,7 @@ const RowView = memo(function RowView({
             <span className="nx-chat-reply-ref-text">{String(replyMeta.excerpt || '')}</span>
           </button>
         ) : null}
-        {row.error ? <div className="nx-chat-inline-error">{row.error}</div> : null}
+        {row.error && row.error !== row.content ? <div className="nx-chat-inline-error">{row.error}</div> : null}
         {row.thinking ? <Reasoning text={row.thinking} /> : null}
         {row.tools?.length ? (
           <div className="nx-chat-tools">
@@ -611,6 +611,7 @@ const RowView = memo(function RowView({
 });
 
 function retryable(row: ChatRow): boolean {
+  if (row.kind !== 'message' && row.retryable === false) return false;
   return row.kind === 'failed' ? Boolean(row.prompt) : row.kind === 'reply' && row.status === 'failed' && Boolean(row.prompt);
 }
 
@@ -660,10 +661,10 @@ function ReplyView({
           {reply.tools.map((tool) => <ToolCard key={tool.callId} tool={tool} onOpenReview={onOpenReview} />)}
         </div>
       ) : null}
-      {reply.answer ? <Markdown text={reply.answer} streaming={streaming} onPopOut={onPopOutCode} /> : null}
+      {reply.answer && reply.answer !== reply.error ? <Markdown text={reply.answer} streaming={streaming} onPopOut={onPopOutCode} /> : null}
       {streaming ? <span className="nx-chat-caret" aria-hidden="true" /> : null}
       {!streaming && checkpoint ? <CheckpointPill badge={checkpoint} onOpenReview={onOpenReview} onOpenRewind={onOpenRewind} /> : null}
-      {!streaming && reply.answer ? <CopyMeta text={reply.answer} /> : null}
+      {!streaming && reply.answer && reply.answer !== reply.error ? <CopyMeta text={reply.answer} /> : null}
       {reply.error ? (
         <div className="nx-chat-reply-error" role="alert">
           <span>{reply.error}</span>

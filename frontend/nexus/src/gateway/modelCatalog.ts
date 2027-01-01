@@ -59,7 +59,7 @@ export function toModelInfo(entry: unknown): ModelInfo | null {
 const connections: Record<string,string> = {
   codex: 'OpenAI · Codex', grok: 'xAI · Grok CLI',
   'agy-gemini': 'Google · Antigravity', 'agy-claude': 'Anthropic · Antigravity',
-  gemini: 'Google · Gemini API', 'google-ai-ultra': 'Google · Gemini OAuth',
+  gemini: 'Google · Gemini API', 'google-ai-ultra': 'Google AI Ultra · Gemini OAuth',
   'gemini-cli': 'Google · Gemini CLI', openai: 'OpenAI · API', anthropic: 'Anthropic · API',
   ollama_local: 'Ollama · Local', omlx_local: 'oMLX · Local',
 };
@@ -83,6 +83,10 @@ export function catalog(rows: unknown[]): ModelInfo[] {
     const m = toModelInfo(raw);
     if (!m || m.chatCapable === false || !m.id.trim()) continue;
     m.id = m.id.trim();
+    if (m.provider === 'google-ai-ultra' || m.id.startsWith('google-ai-ultra:')) {
+      if (!isRecord(raw) || raw.auth_method !== 'google_ai_plan' || raw.available !== true ||
+          raw.chat_capable !== true || m.provider !== 'google-ai-ultra' || !m.id.startsWith('google-ai-ultra:')) continue;
+    }
     m.label = m.label.trim() || m.id;
     if (m.provider === 'agy-gemini' && /^orchestrator\b/i.test(m.label)) m.label = 'Gemini ' + m.label;
     const prev = unique.get(m.id);

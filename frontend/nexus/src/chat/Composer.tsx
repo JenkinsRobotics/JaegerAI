@@ -29,7 +29,7 @@ export type ComposerProps = {
   onStop: () => void;
   /** True while startup has not selected a chat yet. Sending stays off so the draft is not lost. */
   holdSend?: boolean;
-  onPickModel: (modelId: string) => Promise<boolean>;
+  onPickModel: (modelId: string, effort?: Effort, pair?: import('../gateway/conversation-types.ts').WorkerPair|null) => Promise<boolean>;
   onOpenModels?: () => Promise<ModelInfo[]>;
   /** Pin the current model and its effort to this chat. */
   onSetEffort?: (effort: Effort) => Promise<boolean> | boolean | void;

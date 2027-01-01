@@ -9,18 +9,18 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from aiohttp import web
 
-from .model_failure import provider_failure
 from .compat.hermes.phone_api_state import PhoneBridgeState
 from .compat.hermes.phone_ws_rpc_groups_relay import format_hermes_room
 from .core_groups_store import CoreGroupStore
+from .model_failure import provider_failure
 from .routes_canonical_ws import PHONE_BRIDGE_STATE_KEY
 from .routes_groups_core import CORE_GROUP_STORE_KEY
-from .routes_models import _decorate_session_routing, validate_chat_selection
 from .routes_helpers import (
     BOT_ROSTER_KEY,
     external_session_guard,
@@ -29,6 +29,8 @@ from .routes_helpers import (
     owner_local_only,
     strict_json_object,
 )
+from .routes_models import _decorate_session_routing, validate_chat_selection
+from .runtime_modules.settings_history_store import record_ui_settings_revision
 
 logger = logging.getLogger(__name__)
 
@@ -193,11 +195,13 @@ def _register_composer_model_routes(
         model_id = str(body.get("model") or "").strip()
         if not model_id:
             return web.json_response({"ok": False, "error": "model is required."}, status=400)
+        from .runtime_modules.planner_pair import validate_pair
         error = await validate_chat_selection(request, body)
+        if error is None:
+            error = await validate_pair(request, body)
         if error is not None:
             return error
         if sid:
-            # Session-scoped override MUST NOT mutate the global default primary model!
             if not hasattr(store, "update_session_preferences"):
                 return web.json_response({"ok": False, "error": "Session model overrides unavailable."}, status=501)
             if hasattr(store, "get_session") and store.get_session(sid) is None:
@@ -206,17 +210,17 @@ def _register_composer_model_routes(
                 from jaeger_models import build_default_model
 
                 if not model_id.startswith(("chatgpt:", "xai-oauth:")):
-                    await asyncio.to_thread(build_default_model, model=model_id)
+                    await asyncio.to_thread(build_default_model, model=model_id, state_dir=state_dir)
             except (ImportError, OSError, ValueError, RuntimeError) as exc:
                 return web.json_response(provider_failure(exc), status=422)
-            prev_sess = await asyncio.to_thread(store.get_session, sid) if hasattr(store, "get_session") else None
+            prev_sess = await asyncio.to_thread(store.get_session, sid)
             prev_session_model = str(((prev_sess or {}).get("metadata") or {}).get("model") or "")
             extra = {"model_effort": body["effort"]} if "effort" in body else {}
+            if body.get("worker_pair"): extra["worker_pair"] = body["worker_pair"]
             if not await asyncio.to_thread(store.update_session_preferences, sid, model=model_id, workspace=None, **extra):
                 return web.json_response({"ok": False, "error": "Chat no longer available."}, status=404)
             routing_info = await asyncio.to_thread(routing_provider) if routing_provider is not None else {}
             routing = dict(routing_info.get("routing") or {})
-            from .runtime_modules.settings_history_store import record_ui_settings_revision
 
             await asyncio.to_thread(
                 record_ui_settings_revision,
@@ -254,7 +258,6 @@ def _register_composer_model_routes(
         routing_info = await asyncio.to_thread(routing_provider) if routing_provider is not None else {}
         routing = dict(routing_info.get("routing") or {})
         routing["primary"] = model_id
-        from .runtime_modules.settings_history_store import record_ui_settings_revision
 
         await asyncio.to_thread(
             record_ui_settings_revision,
@@ -304,11 +307,10 @@ def _register_composer_model_routes(
         if sid is not None and not isinstance(sid, str):
             return web.json_response({"ok": False, "error": "session_id must be a string or null."}, status=400)
         if sid and hasattr(store, "update_session_preferences"):
-            prev_sess = await asyncio.to_thread(store.get_session, sid) if hasattr(store, "get_session") else None
+            prev_sess = await asyncio.to_thread(store.get_session, sid)
             prev_session_model = str(((prev_sess or {}).get("metadata") or {}).get("model") or "")
             if not await asyncio.to_thread(store.update_session_preferences, sid, model="", workspace=None):
                 return web.json_response({"ok": False, "error": "Chat no longer available."}, status=404)
-            from .runtime_modules.settings_history_store import record_ui_settings_revision
 
             await asyncio.to_thread(
                 record_ui_settings_revision,
@@ -399,9 +401,9 @@ def _register_session_group_routes(app: web.Application, *, store: Any) -> None:
                          "kind": str(m.get("kind") or "agent"), "status": "ready"}
                         for m in (cg.get("members") or []) if isinstance(m, dict)
                     ]
-                    meta = cg.get("metadata") if isinstance(cg.get("metadata"), dict) else {}
+                    meta = raw_meta if isinstance(raw_meta := cg.get("metadata"), dict) else {}
                     existing_rec = by_id.get(gid) or {}
-                    g_settings = meta.get("settings") if isinstance(meta.get("settings"), dict) else {}
+                    g_settings = raw_settings if isinstance(raw_settings := meta.get("settings"), dict) else {}
                     by_id[gid] = {
                         "id": gid, "group_id": gid,
                         "title": str(cg.get("name") or existing_rec.get("title") or "Group Chat"),
@@ -523,6 +525,7 @@ def _register_session_with_agent_route(app: web.Application, *, store: Any, bot_
         if persistent:
             import re as _re
             import sqlite3 as _sqlite3
+
             from .agent_registry import resolve_agent_id
             from .compat.hermes.phone_profiles import home_id
 
@@ -539,7 +542,9 @@ def _register_session_with_agent_route(app: web.Application, *, store: Any, bot_
                 slug = _re.sub(r"[^a-z0-9_-]+", "_", resolved.lower()).strip("_") or "agent"
                 hid = f"sess_phone_home_{slug}"
             if body.get("canonical") is True:
-                from .runtime_modules.bot_dm_service import ensure_bot_dm_session_for_store
+                from .runtime_modules.bot_dm_service import (
+                    ensure_bot_dm_session_for_store,
+                )
 
                 effective_roster = bot_roster if bot_roster is not None else request.app.get(BOT_ROSTER_KEY)
                 canonical_sid = await asyncio.to_thread(

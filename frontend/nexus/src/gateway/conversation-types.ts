@@ -111,7 +111,8 @@ export type ModelInfo = {
   chatCapable?:boolean;
   id: string; label: string; provider?: string; isCloud?: boolean };
 
-export type RoutingInfo = { primary: string; fallback: string; primaryPinned: boolean; [k: string]: unknown };
+export type WorkerPair = {model:string; provider:string; effort?:string; calls:number; tokens:number};
+export type RoutingInfo = { worker_pair?:WorkerPair; primary: string; fallback: string; primaryPinned: boolean; [k: string]: unknown };
 
 export type RequestApprovalChoice = 'approve' | 'allow_session' | 'allow_always' | 'deny';
 export type RequestDecision = RequestApprovalChoice | 'answer';
@@ -267,4 +268,4 @@ export type GatewayEvent =
   | { type: 'worldview.eventSelected'; payload: Record<string, unknown> }
   | { type: 'worldview.command'; payload: Record<string, unknown> }
   | { type: 'settings.updated'; revisionId: string; changedKeys: string[]; actor?: string }
-  | { type: 'error'; message: string; requestId?: string };
+  | { type: 'error'; message: string; requestId?: string; retryable?: boolean };

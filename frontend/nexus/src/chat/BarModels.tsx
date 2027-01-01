@@ -1,3 +1,4 @@
+import {WorkerPairEditor} from './WorkerPairEditor.tsx';
 import {useState,useRef,useEffect} from 'react';
 import {Star, ListFilter,Search,ChevronDown,ChevronRight,Undo2, RefreshCw, Check, Settings} from 'lucide-react';
 import type {ChatState} from './state.ts';
@@ -81,7 +82,7 @@ export function BarModels({state,pick,follow,refresh,close,effort}:Props){
       <button autoFocus onClick={()=>{inspect('');fail('');}}>‹　{m.label}</button>
       <small>{providerName(m)}</small>
       <small>{m.id}</small>
-      {m.provider==='agy-gemini' && m.id.includes('orchestrator') && <small>Antigravity lists this as a separate Gemini model. Jaeger’s agent routing stays unchanged.</small>}
+      {m.provider==='agy-gemini' && m.id.includes('orchestrator') && <small>Antigravity pairs its own planner and executor. Choose a single model to pair workers in Jaeger.</small>}
       {!!m.capabilities?.context_tokens && <small>Context window · {m.capabilities.context_tokens.toLocaleString()} tokens</small>}
       <small>{levels.length ? 'Reasoning · '+levels.map(fullEffortLabel).join(', ') : 'No adjustable effort reported'}</small>
       {m.id!==active && selectable(m) && <button disabled={busy} onClick={()=>void choose(m.id)}>Use in this chat</button>}
@@ -106,9 +107,9 @@ export function BarModels({state,pick,follow,refresh,close,effort}:Props){
   return <div className="mp" onKeyDown={e=>{if(e.key==='ArrowLeft'&&detail)inspect('');}}>
     <div className="mp-scope">
       <strong>{state.routing?.session_model ? 'This chat' : state.routing?.agent_model ? 'Agent default' : 'Gateway default'}</strong>
-      <span title={currentModel ? modelTitle(currentModel) : active}>{currentModel ? modelTitle(currentModel) : active || 'Choose a model'}{active && active!=='auto' && (!currentModel || !selectable(currentModel)) && ' · Unavailable'}</span>
+      <span title={currentModel ? modelTitle(currentModel) : active}>{currentModel ? modelTitle(currentModel) : active || 'Choose a model'}{active && active!=='auto' && (state.models.length>0 && (!currentModel || !selectable(currentModel))) && ' · Unavailable'}</span>
     </div>
-    <div className="nb-search">
+    {panel!=='pair' && <div className="nb-search">
       <div className="mp-field"><Search/><input aria-label="Search models" placeholder="Search models" value={q} onChange={e=>{search(e.target.value);inspect('');}} onKeyDown={e=>{
         if(busy||editing||selected||e.nativeEvent.isComposing)return;
         if(modelSearchKey(e.key,e.shiftKey,visible,highlighted,highlight,id=>star(toggle(favorites,id)),choose)){
@@ -117,8 +118,12 @@ export function BarModels({state,pick,follow,refresh,close,effort}:Props){
       }}/></div>
       <button aria-label="Filter" aria-expanded={panel==='filter'} data-applied={only||order!=='curated'} onClick={()=>section('filter')}><ListFilter/>Filter</button>
       <div className="mp-provider"><select aria-label="Filter provider" value={effectiveProvider} onChange={e=>{filter(e.target.value);show('');inspect('');}}><option value="">All providers</option>{[...providers].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select><ChevronDown/></div>
-    </div>
+    </div>}
     <div className="mp-list" ref={list} data-slot="model-catalog-menu">
+    {panel==='pair' ? <WorkerPairEditor key={state.sessionId} {...{state,pick,refresh,close}} back={()=>section('pair')}/> : <>
+    <button className="mp-pair-trigger" onClick={()=>{inspect('');section('pair');}} disabled={busy}>
+      {state.routing?.worker_pair ? 'Planner and executor · On' : 'Pair models for this chat'}<ChevronRight/>
+    </button>
     {panel==='filter'&&<fieldset><label><input type="checkbox" checked={only} onChange={()=>favs(!only)}/> Favorites only</label>
       {([['curated','Catalog order'],['recent','Most recently used'],['alpha','Alphabetical order'],['coding','Coding tasks'],['everyday','Everyday tasks']] as const).map(([id,label])=><label key={id}><input type="radio" name="nx-order" checked={order===id} onChange={()=>sort(id)}/> {label}</label>)}
       <small>Uses task scores when available, otherwise Jaeger’s configured model.</small></fieldset>}
@@ -143,13 +148,13 @@ export function BarModels({state,pick,follow,refresh,close,effort}:Props){
         {!groupCollapsed&&models.map(row)}
       </section>;
     })}
-    {!selected&&!rows.length&&<small>No models found</small>}
+    {!selected&&!rows.length&&<small>No models found</small>}</>}
     </div>
     {error&&<div className="mp-error" role="alert">{error}</div>}
-    <footer>
+    {panel!=='pair'&&<footer>
       <button disabled={busy||!state.routing?.session_model} onClick={()=>void action(async()=>{if(!await follow?.())throw Error();close();},'Could not restore the default. Refresh to check.')}><Undo2/>Use {state.routing?.agent_model?'agent':'gateway'} default</button>
       <button disabled={busy} onClick={()=>void action(refresh,'Could not refresh models.')}><RefreshCw className={busy?'mp-spin':''}/>Refresh models</button>
       <button onClick={()=>{search('');section('edit');}}><Settings/>{editing?'Done':'Edit models…'}</button>
-    </footer>
+    </footer>}
   </div>;
 }

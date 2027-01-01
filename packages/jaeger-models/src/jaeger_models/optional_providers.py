@@ -17,9 +17,10 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from .google_ai_ultra import build_google_ultra_model, google_ultra_auth_status
 from .nous_portal import build_nous_portal_model, nous_auth_status
 from .providers import OpenAICompatModel
+from .ultra_interactions import ENDPOINT, UltraModel
+from .ultra_oauth import connected
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +43,7 @@ class OptionalProviderSpec:
 OPTIONAL_PROVIDER_SPECS: tuple[OptionalProviderSpec, ...] = (
     # Subscription / Portal OAuth providers
     OptionalProviderSpec("nous", "Nous Research Portal", "subscription", "NOUS_API_KEY", "NOUS_BASE_URL", "https://inference-api.nousresearch.com/v1", "oauth_device_code", ("nous-portal", "nousresearch"), "https://portal.nousresearch.com", "Nous Research Portal OAuth device-code or API key inference."),
-    OptionalProviderSpec("google-ai-ultra", "Google AI Ultra (OAuth)", "subscription", "", "GOOGLE_AI_ULTRA_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai", "oauth_pkce", ("google_ai_ultra", "google-account"), "https://ai.dev/ultra", "Direct Google AI Ultra PKCE OAuth subscription path (requires registered client ID)."),
+    OptionalProviderSpec("google-ai-ultra", "Google AI Ultra (OAuth)", "subscription", "", "", ENDPOINT, "oauth_pkce", ("google_ai_ultra", "google-account"), "https://ai.dev/connect", "Personal Google AI plan. Requires an approved Jaeger registration."),
     OptionalProviderSpec("qwen-oauth", "Qwen Portal (OAuth)", "subscription", "QWEN_API_KEY", "QWEN_BASE_URL", "https://portal.qwen.ai/v1", "oauth_device_code", ("qwen-portal",), "https://qwen.ai", "Qwen Portal OAuth or DashScope-compatible inference."),
     # Major Cloud Inference Providers (Hermes + OpenClaw parity)
     OptionalProviderSpec("xai", "xAI (Grok API)", "cloud", "XAI_API_KEY", "XAI_BASE_URL", "https://api.x.ai/v1", "api_key", ("grok-api",), "https://console.x.ai", "xAI Grok API (separate from Grok CLI/xAI OAuth subscription)."),
@@ -113,8 +114,7 @@ def is_optional_provider_configured(
         cred = (state_dir / "credentials" / "nous_portal.json") if state_dir else None
         return bool(nous_auth_status(cred_path=cred)["configured"])
     if spec.id == "google-ai-ultra":
-        cred = (state_dir / "credentials" / "google_ai_ultra.json") if state_dir else None
-        return bool(google_ultra_auth_status(cred_path=cred)["configured"])
+        return connected(state_dir)
     if spec.auth_type == "local_optional_key":
         # Local optional servers are only considered configured when their base URL env is explicitly set
         return bool(spec.base_url_env and os.environ.get(spec.base_url_env, "").strip())
@@ -141,7 +141,7 @@ def resolve_optional_provider_model(
     *,
     state_dir: Path | None = None,
     timeout_s: float | None = None,
-) -> OpenAICompatModel | None:
+) -> OpenAICompatModel | UltraModel | None:
     """Resolve `<optional_provider>:<model>` into a real adapter; returns None if prefix unknown."""
     prefix, sep, bare = model_id.partition(":")
     if not sep:
@@ -156,8 +156,7 @@ def resolve_optional_provider_model(
         cred = (state_dir / "credentials" / "nous_portal.json") if state_dir else None
         return build_nous_portal_model(model_id, cred_path=cred, timeout_s=timeout_s)
     if spec.id == "google-ai-ultra":
-        cred = (state_dir / "credentials" / "google_ai_ultra.json") if state_dir else None
-        return build_google_ultra_model(model_id, cred_path=cred, timeout_s=timeout_s)
+        return UltraModel(f"{spec.id}:{bare.strip()}", state_dir, timeout_s)
 
     base_url = (os.environ.get(spec.base_url_env, "") if spec.base_url_env else "").strip() or spec.default_base_url
     if not base_url:

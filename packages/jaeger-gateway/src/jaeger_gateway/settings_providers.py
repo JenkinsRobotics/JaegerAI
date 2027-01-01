@@ -10,9 +10,9 @@ from __future__ import annotations
 import logging
 import re
 import time
+import uuid
 from typing import Any, Callable, Mapping
 from urllib.parse import urlparse
-import uuid
 
 from .store import GatewayStore
 
@@ -260,6 +260,8 @@ def _sanitize_provider_row(raw: Mapping[str, Any], disconnected_ids: set[str]) -
         "inherited": inherited,
         "split_sign_out": split_sign_out,
     }
+    if pid == "google-ai-ultra":
+        entry["plan_ready"] = raw.get("plan_ready") is True
     base_url = _safe_base_url_or_empty(raw.get("base_url"))
     if base_url:
         entry["base_url"] = base_url
@@ -309,6 +311,13 @@ def _collect_providers(
                 "inherited": base["inherited"],
                 "split_sign_out": base["split_sign_out"],
             }
+    plan = by_id.get("google-ai-ultra")
+    if plan and plan.get("connected") and plan.get("plan_ready"):
+        from jaeger_models.ultra_oauth import display_account
+
+        account = display_account(store.db_path.parent)
+        if account:
+            plan["plan_account"] = account
     return sorted(by_id.values(), key=lambda p: (not p["connected"], p["label"].lower()))
 
 
@@ -339,6 +348,11 @@ def handle_providers_action(
         raise ValueError("Invalid providers action input")
     if _has_sensitive_key(data):
         raise ValueError("Secrets and API keys cannot be sent to the providers settings tab")
+
+    if str(data.get("provider", "")).strip() == "google-ai-ultra":
+        from jaeger_models.google_ai_ultra import ULTRA_UNAVAILABLE
+
+        raise ValueError(ULTRA_UNAVAILABLE)
 
     if action == "connect":
         allowed = {"provider"}

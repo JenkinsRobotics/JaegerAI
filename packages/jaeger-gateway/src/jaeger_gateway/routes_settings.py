@@ -10,6 +10,7 @@ from aiohttp import web
 from .routes_helpers import SCOPES_KEY, is_owner_actor
 from typing import Any, Callable
 
+from . import ultra_signin
 from .monitoring_insights import build_usage_insights
 from .settings_providers import handle_providers_action, read_providers_settings
 from .store import GatewayStore
@@ -84,6 +85,8 @@ def register_settings_routes(
     plugin_runtime: Any = None,
     model_providers_getter: Callable[[], dict[str, Any]] | None = None,
 ) -> None:
+    ultra = ultra_signin.UltraSignIn(store)
+    app.on_cleanup.append(ultra.cleanup)
     # health: allow JH008 -- pre-existing structure on master; split tracked separately
     async def settings(request: web.Request) -> web.Response:
         if not is_owner_actor(request) or "*" not in request.get(SCOPES_KEY, ()):
@@ -204,6 +207,9 @@ def register_settings_routes(
             if not isinstance(data, dict) or not isinstance(body.get("action"), str):
                 return _error("Invalid providers action input")
             try:
+                if body["action"] in ultra_signin.ACTIONS:
+                    res = await ultra.action(request, body["action"], data)
+                    return web.json_response({"ok": True, "result": res}, headers={"Cache-Control": "no-store"})
                 res = await asyncio.to_thread(
                     handle_providers_action,
                     store,

@@ -611,3 +611,17 @@ test('two live sockets route approval and stop to distinct session generations',
     }
   });
 });
+
+test('provider retry policy reaches the chat alongside the reset time', async () => {
+  await withGateway(undefined, undefined, async ({ gateway, server }) => {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    await gateway.openSession(SESSION);
+    const message = 'Monthly allowance used up. Resets Jan 01 at 12:00 AM PST.';
+    server.clients()[0].pushEvent('message.complete', SESSION, {
+      request_id: 'quota', content: message, verdict: 'error', error: message, retryable: false,
+    }, 8, 1);
+    await waitFor(() => seen.of('error').length === 1, 'non-retryable completion');
+    assert.deepEqual(seen.of('error'), [{ type: 'error', message, requestId: 'quota', retryable: false }]);
+  });
+});

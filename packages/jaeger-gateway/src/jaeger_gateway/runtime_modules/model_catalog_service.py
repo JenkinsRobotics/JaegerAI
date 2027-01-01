@@ -273,13 +273,14 @@ def models_info(rt: Any) -> dict[str, Any]:
         sub_entries = sorted(sub_entries, key=lambda e: order_rank.get(str(e.get("provider") or ""), 50))
     for sub_entry in sub_entries:
         _append(sub_entry)
-    for ultra_entry in discover_google_ultra_models(getattr(rt, "state_dir", None)):
+    ultra_entries = discover_google_ultra_models(getattr(rt, "state_dir", None))
+    for ultra_entry in ultra_entries:
         _append(ultra_entry)
     for om_entry in omlx_entries:
         _append(om_entry)
     for nm in discover_local_models(rt.state_dir):
         _append(nm)
-    sync_subscription_connections(rt, [*sub_entries, *omlx_entries], is_chat_capable=is_chat_capable_model_id)
+    sync_subscription_connections(rt, [*sub_entries, *omlx_entries, *ultra_entries], is_chat_capable=is_chat_capable_model_id)
     for m in ollama_models:
         _append(m)
 
@@ -341,6 +342,8 @@ def _catalog_model(rt: Any, *, model: str, **kwargs: Any) -> Any:
         return rt.plan_access.model(model)
     if model.startswith("xai-oauth:"):
         return rt.xai_access.model(model, **({k: v for k, v in kwargs.items() if k == "timeout_s"}))
+    if model.startswith("google-ai-ultra:"):
+        kwargs.setdefault("state_dir", rt.state_dir)
     return build_default_model(model=model, **kwargs)
 
 
@@ -402,6 +405,7 @@ def check_routing(rt: Any, *, live: bool, candidate: str | None = None) -> dict[
             "grok:",
             "claude:",
             "gemini-cli:",
+            "google-ai-ultra:",
         ))
         selected = _catalog_model(rt, model=model_id, timeout_s=45.0 if slow_start else 10.0)
         options = {"think": False} if isinstance(selected, OllamaModel) else {}

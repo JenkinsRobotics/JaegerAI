@@ -1197,11 +1197,16 @@ export class RestClient {
   };
 
   readonly composer = {
-    selectModel:async(sid:string|null,provider:string,id:string,effort?:string)=>{
+    selectModel:async(sid:string|null,provider:string,id:string,effort?:string,pair?:RoutingInfo['worker_pair']|null)=>{
       if(!sid?.trim())throw new Error('Open a chat before selecting a model');
-      const data=await this.call<Json>('PUT','/v1/models/selection',{scope:'chat',session_id:sid,provider,model:id,effort});
+      const data=await this.call<Json>('PUT','/v1/models/selection',{scope:'chat',session_id:sid,provider,model:id,effort,worker_pair:pair});
       const routing=toRoutingInfo(data);
       if(data.ok!==true||data.session_id!==sid||data.provider!==provider||routing.session_model!==id||routing.primary!==id||(effort && routing.session_effort!==effort))throw new Error('Unconfirmed chat model');
+      const confirmed = routing.worker_pair;
+      if (pair && (!confirmed || pair.model!==confirmed.model || pair.provider!==confirmed.provider ||
+          pair.calls!==confirmed.calls || pair.tokens!==confirmed.tokens || pair.effort!==confirmed.effort))
+        throw new Error('Unconfirmed executor settings');
+      if (pair===null && confirmed) throw new Error('Executor settings still active');
       return routing;
     },
     modelOptions:async(provider:string,id:string,patch:ModelOptions)=>{
@@ -3617,7 +3622,7 @@ export class RestClient {
   }
 
   /** Inspect Git branch and dirty files for a repo path (GET /v1/git/status). */
-  async getGitStatus(repo?: string): Promise<{ ok: boolean; repo: string; branch: string; dirty_count: number; files: Array<{ status: string; path: string }> }> {
+  async getGitStatus(repo?: string): Promise<{ ok: boolean; is_git_repo?: boolean; repo: string; branch: string; dirty_count: number; files: Array<{ status: string; path: string }> }> {
     const qs = repo && repo.trim() ? '?repo=' + encodeURIComponent(repo.trim()) : '';
     const data = await this.call<Json>('GET', '/v1/git/status' + qs);
     const files = Array.isArray(data.files)
@@ -3627,7 +3632,7 @@ export class RestClient {
       ok: data.ok !== false,
       repo: text(data.repo),
       branch: text(data.branch),
-      dirty_count: num(data.dirty_count) ?? files.length,
+      dirty_count: num(data.dirty_count) ?? files.length, ...(data.is_git_repo === false && {is_git_repo:false}),
       files,
     };
   }
@@ -4673,6 +4678,15 @@ export function toSubagentRun(raw: unknown): SubagentRun | null {
   if (text(raw.project)) out.project = text(raw.project);
   if (typeof raw.read_only === 'boolean') out.readOnly = raw.read_only;
   if (text(raw.selected_model)) out.selectedModel = text(raw.selected_model);
+  if (isRecord(raw.execution)) {
+    const receipt = raw.execution;
+    const usage = isRecord(receipt.usage) ? receipt.usage : {};
+    out.servedModel = text(receipt.served_model);
+    out.reviewReason = text(receipt.review_reason);
+    out.verification = text(raw.verification_status);
+    out.contract = isRecord(receipt.contract) ? text(receipt.contract.status) : '';
+    out.tokens = (Number(usage.prompt_tokens)||0)+(Number(usage.completion_tokens)||0);
+  }
   if (text(raw.origin_session)) out.originSession = text(raw.origin_session);
   if (text(raw.resumed_from)) out.resumedFrom = text(raw.resumed_from);
   if (text(raw.direct_session)) out.directSession = text(raw.direct_session);

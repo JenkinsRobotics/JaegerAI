@@ -115,6 +115,10 @@ def _worker_row(rt: Any, agent: dict[str, Any], chats: dict[str, str | None]) ->
     selected = str(meta.get("model_id") or "")
     if re.fullmatch(r"[a-zA-Z0-9._:/-]{1,128}", selected) and "://" not in selected:
         row["selected_model"] = selected
+    if execution := meta.get("execution") or agent.get("execution"):
+        row["execution"] = execution
+        proof = agent.get("structured_result") or {}
+        row["verification_status"] = "blocked" if execution.get("review_reason") else proof.get("verification_status", "unverified")
     origin = meta.get("origin_session")
     if origin and rt.store.get_session(origin):
         row["origin_session"] = origin

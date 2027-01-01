@@ -132,7 +132,6 @@ def execute_turn(
     hub: SessionEventHub,
     images: list[str] | None = None,
 ) -> Mapping[str, Any]:
-    # Local telemetry records IDs and verdict only; failures must not break the turn.
     try:
         from jaeger_events import agent_span, mark
         ctx = ACTIVE_RUN_CONTEXT.get() or {}
@@ -289,6 +288,7 @@ def _execute_turn_inner(
                     workflow_prompt = f"[Saved persistent goal `{goal_obj['goal_id']}`]\n" + workflow_prompt
     bot_override = str(getattr(direct_bot, "model_override", "") or "").strip()
     session_model_override = ""
+    sess_meta = {}
     session_local_only = False
     try:
         sess_row = rt.store.get_session(session_id) if hasattr(rt.store, "get_session") else None
@@ -557,9 +557,10 @@ def _execute_turn_inner(
             active_tools=turn_tool_plan.active_tools,
         )
         include_visuals_guide = bool(_VISUAL_PROMPT_RE.search(effective_prompt or ""))
+        from .planner_pair import planner_note
         static_rules = (
             "\n"
-            + compose_core_prompt()
+            + compose_core_prompt() + planner_note(sess_meta, model_id, available_tool_names, offline or sensitive_local_required)
             + (("\n" + domain_guidance_block) if domain_guidance_block else "")
         )
         capability_tail = (

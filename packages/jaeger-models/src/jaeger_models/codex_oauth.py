@@ -465,6 +465,9 @@ def build_codex_responses_body(
             flat_tools.append({
                 "type": "function",
                 "name": str(fn["name"]),
+                # This brief carries user-defined schemas and optional nested batches.
+                # Strict generation would force absent fields to [] and schemas to {}.
+                **({"strict": False} if fn["name"] == "delegate_task" else {}),
                 "description": str(fn.get("description") or ""),
                 "parameters": fn.get("parameters") or {"type": "object", "properties": {}},
             })

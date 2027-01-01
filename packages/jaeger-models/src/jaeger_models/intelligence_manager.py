@@ -46,6 +46,13 @@ SUPPORTED_PROVIDERS: tuple[dict[str, Any], ...] = (
         "capabilities": ["chat", "reasoning", "coding", "multimodal", "tools", "streaming"],
     },
     {
+        "provider_id": "google-ai-ultra",
+        "label": "Google AI Ultra",
+        "billing_kind": "subscription",
+        "auth_method": "google_ai_plan",
+        "capabilities": ["chat", "reasoning", "coding", "tools", "streaming"],
+    },
+    {
         "provider_id": "claude",
         "label": "Claude",
         "billing_kind": "subscription",
@@ -433,6 +440,8 @@ class IntelligenceUsageManager:
             target = by_id.get(pref)
 
             def _is_eligible(row: dict[str, Any]) -> tuple[bool, str]:
+                if row["provider_id"] == "google-ai-ultra" and is_autonomous:
+                    return False, "personal_plan_requires_user"
                 if verification and row["provider_id"] == "chatgpt" and row["billing_kind"] == "subscription":
                     # Only an explicit sign-in check can retry a pause without a known reset.
                     if float(row["suspended_until"] or 0) > now:
@@ -468,7 +477,7 @@ class IntelligenceUsageManager:
                     # Subscription failover ONLY switches to another eligible subscription (never metered_api!)
                     if target["billing_kind"] == "subscription" and allow_failover:
                         for cand in rows:
-                            if cand["provider_id"] == pref or cand["billing_kind"] != "subscription":
+                            if cand["provider_id"] in (pref, "google-ai-ultra") or cand["billing_kind"] != "subscription":
                                 continue
                             cok, _ = _is_eligible(cand)
                             if cok:

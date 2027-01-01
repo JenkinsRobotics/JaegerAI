@@ -4,7 +4,7 @@
   .nx-sb-chips { display: flex; flex-wrap: nowrap; align-items: center; justify-content: safe flex-end; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
   .nx-sb-chips::-webkit-scrollbar { display: none; }
   .nx-sb-chip {
-    display: inline-flex; flex: none; align-items: center; gap: 5px; box-sizing: border-box; height: 22px; padding: 0 8px;
+    display: inline-flex; flex: none; align-items: center; gap: 5px; box-sizing: border-box; height: 24px; padding: 0 8px;
     border-radius: var(--radius-sm, 6px); background: var(--control-background); border: 1px solid var(--border-hairline);
     color: var(--ink-secondary);
     font: 400 11.5px/1 var(--font-mono); font-variant-numeric: tabular-nums;
@@ -29,8 +29,8 @@
     flex: none;
     align-items: center;
     gap: 1px;
-    height: 22px;
-    padding: 2px;
+    height: 26px;
+    padding: 0 2px;
     box-sizing: border-box;
     border-radius: 7px;
     border: 1px solid var(--border-hairline);
@@ -43,7 +43,7 @@
     white-space: nowrap;
   }
   .jg-trust-btn {
-    height: 16px;
+    height: 24px;
     padding: 0 7px;
     border: 0;
     border-radius: 5px;
@@ -75,7 +75,7 @@
   .jg-trust-full {
     display: inline-flex;
     align-items: center;
-    height: 16px;
+    height: 24px;
     padding: 0 6px;
     border-radius: 5px;
     background: var(--status-warn-soft);
@@ -85,7 +85,7 @@
   }
 
   .nx-sb-toggle {
-    display: grid; place-items: center; flex: none; box-sizing: border-box; width: 22px; height: 22px; padding: 0;
+    display: grid; place-items: center; flex: none; box-sizing: border-box; width: 24px; height: 24px; padding: 0;
     border: 1px solid var(--border-subtle); border-radius: var(--radius-sm, 6px); background: var(--control-background);
     color: var(--ink-secondary); cursor: pointer;
   }

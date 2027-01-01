@@ -77,7 +77,7 @@ export function PaneConversation({ pane }: { pane: ChatPane }) {
         triggerIOSHaptic('medium');
         void controller.stop();
       }}
-      onPickModel={(id) => controller.setPrimary(id).then((r) => !!r && (r.primary === id || (id === 'auto' && !r.primaryPinned)))}
+      onPickModel={(id, effort, pair) => controller.setPrimary(id, effort, pair).then((r) => !!r && (r.primary === id || (id === 'auto' && !r.primaryPinned)))}
       onOpenModels={() => controller.models()}
       onSetEffort={(effort) => controller.setEffort(effort)}
       onSetSessionMode={(mode) => controller.setSessionMode(mode)}

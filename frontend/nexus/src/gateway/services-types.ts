@@ -64,6 +64,11 @@ export type SubagentRun = {
   project?: string;
   readOnly?: boolean;
   selectedModel?: string;
+  servedModel?: string;
+  reviewReason?: string;
+  verification?: string;
+  contract?: string;
+  tokens?: number;
   originSession?: string;
   resumedFrom?: string;
   directSession?: string;

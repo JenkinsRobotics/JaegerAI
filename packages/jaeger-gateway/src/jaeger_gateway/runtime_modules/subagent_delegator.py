@@ -106,7 +106,7 @@ def _worker_result(result: Mapping[str, Any]) -> dict[str, Any]:
         "verdict": result.get("verdict"),
         "steps": result.get("steps"),
         "content": str(result.get("content") or ""),
-        **{key: result[key] for key in ("verification", "error") if result.get(key)},
+        **{key: result[key] for key in ("verification", "error", "contract", "execution") if result.get(key)},
     }
 
 
@@ -342,6 +342,16 @@ def delegate_task(
     clean_task = (task or "").strip()
     if not clean_task or len(clean_task) > 12_000:
         raise ValueError("task must be 1-12000 characters")
+    from . import delegation_contract as contract, planner_pair
+    tool_scope = contract.scope(tool_scope)
+    contract.requirements(deliverables, output_schema)
+    if batch is not None and batch != []:
+        from functools import partial
+        return contract.dispatch_batch(
+            partial(delegate_task, rt), batch, task=clean_task, role=role, profile_id=profile_id,
+            read_only=read_only, max_steps=max_steps, goal_id=goal_id, workspace=workspace,
+            isolate_worktree=isolate_worktree, tool_scope=tool_scope, deliverables=deliverables,
+            output_schema=output_schema, parent_agent_id=parent_agent_id)
     requested = (role or "").strip().lower()
     method = _resume_profile
     if profile_id:
@@ -363,8 +373,9 @@ def delegate_task(
     parent_id = AGENT_SESSION_ID
     supervised = _TRUSTED_SUPERVISED_SESSION.get()
     active_ctx = ACTIVE_RUN_CONTEXT.get() or {}
-    spawn_request_id = str(active_ctx.get("request_id") or "") if not wait else ""
+    spawn_request_id = str(active_ctx.get("request_id") or "")
     origin_session = supervised or resolve_dispatch_session_id(rt)
+    pair = planner_pair.admitted_pair(rt, supervised, active_ctx, bot)
     destination = rt.store.get_session(origin_session) if not wait else None
     handoff_target = (destination["created_at"], destination["workspace"]) if destination else None
     handoff_id = uuid.uuid4().hex
@@ -410,7 +421,7 @@ def delegate_task(
         f"[Origin Thread Context]:\n{origin_history}" if origin_history else "",
         clean_task,
     ) if p]
-    full_task = "\n\n".join(task_parts)
+    full_task = contract.describe("\n\n".join(task_parts), deliverables, output_schema)
     t0 = time.monotonic()
 
     _on_done = _make_delegate_on_done(
@@ -438,9 +449,13 @@ def delegate_task(
         can_mirror=_can_mirror,
     )
 
+    execution_meta: dict[str, Any] = {}
+
     def _on_start(agent_id: str) -> None:
+        nonlocal execution_meta
         # Install metadata before the thread can resolve its model or finish.
-        rt._subagent_meta[agent_id] = {
+        rt._subagent_meta[agent_id] = execution_meta = {
+            "pair": pair,
             "agent_id": agent_id,
             "role": clean_role,
             "goal_id": goal_id,
@@ -448,6 +463,7 @@ def delegate_task(
             "origin_session": origin_session,
             "owner_origin": origin,
             "spawn_request_id": spawn_request_id,
+            "planner_model": (active_ctx.get("active_model_info") or {}).get("model_id", ""),
             **route,
             "implicit_role": not requested,
             **({"work_profile": dict(method)} if method else {}),
@@ -456,12 +472,17 @@ def delegate_task(
             "workspace_path": str(target_workspace),
             "started_at": time.time(),
             "deliverables": list(deliverables or ()),
-            "tool_scope": list(tool_scope or ()),
+            "tool_scope": tool_scope,
             "output_schema": dict(output_schema) if isinstance(output_schema, Mapping) else None,
             "parent_agent_id": parent_agent_id or parent_id,
             "batch_size": len(batch) if batch else 0,
             **({"worktree": worktree_info} if worktree_info else {}),
         }
+        if spawn_request_id and origin_session:
+            mailbox = rt.coordinator.get_active_mailbox(origin_session)
+            if mailbox and mailbox.has_abort():
+                execution_meta["parent_stopped"] = True
+                rt.subagents.cancel(agent_id, reason="Parent request stopped")
 
     agent_id = rt.subagents.spawn(
         full_task,
@@ -475,6 +496,7 @@ def delegate_task(
         goal_id=goal_id,
         title=task_title,
         is_autonomous=False,
+        validate_result=lambda result: planner_pair.validate_worker(result, execution_meta, target_workspace, deliverables, output_schema),
         on_start=_on_start,
         on_complete=_on_done,
     )
@@ -637,6 +659,8 @@ def resume_subagent(
         task=resume_task,
         role="" if meta.get("implicit_role") else role,
         _resume_profile=meta.get("work_profile"),
+        deliverables=meta.get("deliverables"), tool_scope=meta.get("tool_scope"),
+        output_schema=meta.get("output_schema"),
         read_only=read_only,
         wait=False,
         max_steps=max(4, min(int(max_steps), 40)),

@@ -76,10 +76,10 @@ export function FooterMenu({target:{anchor,panel},close,api,cwd,sid,mode,version
     <hr/><button disabled={!cwd} onClick={()=>void run(async()=>{await navigator.clipboard.writeText(cwd);tell('Path copied.');},'Clipboard access unavailable.')}>Copy path<Copy/></button>
     <button disabled={!cwd||busy} onClick={()=>void run(async()=>{await api!.reveal(cwd);if(alive.current)close();},'Reveal in Finder requires the local Jaeger gateway.')}>Reveal in Finder</button>
     <button disabled={!cwd} onClick={files}>Reveal in sidebar</button></>}
-   {panel==='approvals'&&<><h3>Approval mode</h3><hr/><div role="radiogroup" aria-label="Approval mode">
+   {panel==='approvals'&&<><h3>Approval mode</h3><small>Changes Gateway access across chats. Individual tool grants stay separate.</small><hr/><div role="radiogroup" aria-label="Approval mode">
      {modes.map(([value,label,description])=><button key={value} disabled={busy} role="radio" aria-checked={mode===label} onClick={()=>approval(value)}><span>{label}<small>{description}</small></span>{mode===label&&<Check/>}</button>)}
     </div>{!modes.some(m=>m[1]===mode)&&<small>Current gateway policy: {mode}</small>}
-    {confirm&&<><hr/><p>Turn off approval prompts for this profile?</p><button onClick={()=>approval('off')}>Turn off prompts</button><button onClick={()=>ask(false)}>Cancel</button></>}</>}
+    {confirm&&<><hr/><p>Grant full access and turn off approval prompts across this profile?</p><button onClick={()=>approval('off')}>Turn off prompts</button><button onClick={()=>ask(false)}>Cancel</button></>}</>}
    {(panel==='client'||panel==='backend')&&<><h2>{panel==='client'?'Client':'Backend'} updates</h2><p>{versionChipLabel(panel,version)}</p>
      {release&&<><strong>{release.available?'Available: '+release.latest:'Up to date'}</strong><p>{release.notes}</p></>}
      <button disabled={busy} onClick={check}>Check for updates<RefreshCw/></button>

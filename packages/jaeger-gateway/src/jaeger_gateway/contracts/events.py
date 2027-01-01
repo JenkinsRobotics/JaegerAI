@@ -43,6 +43,7 @@ class BrowserOpenPayload(Payload):
 
 
 class MessageCompletePayload(Payload):
+    retryable: bool | None = None
     model_receipt: dict[str, JsonValue] | None = None
     session_id: str
     request_id: str

@@ -148,3 +148,48 @@ test('providers settings read and actions validate payloads and block sensitive 
   );
   assert.equal(requests.length, before);
 });
+
+test('Ultra plan cannot start project OAuth, recheck a generic token or appear in a stale catalog', async () => {
+  const { catalog, providerName } = await import('./modelCatalog.ts');
+  const { validProvidersActionInput } = await import('./settings.ts');
+  const payload = { provider: 'google-ai-ultra' };
+  for (const action of ['gemini_start','gemini_status','connect','manage_key']) {
+    assert.equal(validProvidersActionInput(action,payload),false);
+  }
+  assert.match(providerName(payload), /Google AI Ultra/);
+  const available = catalog([{...payload,id:'google-ai-ultra:gemini-4-neon',available:true},
+    {id:'agy-gemini:gemini-4-neon',provider:'agy-gemini',available:true}]);
+  assert.deepEqual(available.map(model=>model.id),['agy-gemini:gemini-4-neon']);
+});
+
+test('Ultra requires a trusted plan route and tightly scoped Settings commands', async () => {
+  const { catalog } = await import('./modelCatalog.ts');
+  const { validProvidersActionInput, validProvidersSettingsResult } = await import('./settings.ts');
+  const provider = 'google-ai-ultra';
+  assert.equal(validProvidersActionInput('ultra_start',{provider}),true);
+  assert.equal(validProvidersActionInput('ultra_start',{provider, client_id:'bad'}),false);
+  assert.equal(validProvidersActionInput('ultra_start',{provider:'gemini'}),false);
+  const row = {id:provider+':gemini-4-neon', provider, chat_capable:true, available:true, auth_method:'google_ai_plan'};
+  assert.equal(catalog([row]).length,1);
+  const data = {provider,action:'ultra_start',phase:'pending',ok:true};
+  const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  url.search = new URLSearchParams({scope:'openid email profile https://www.googleapis.com/auth/generative-language.peruserquota',nonce:'test-nonce',
+    redirect_uri:'http://127.0.0.1:49493/oauth2callback',response_type:'code',state:'test',client_id:'test',
+    code_challenge:'test',code_challenge_method:'S256', access_type:'offline',prompt:'consent'}).toString();
+  const valid = () => validProvidersSettingsResult(data.action,{...data,sign_in_url:url.href});
+  assert.equal(valid(),true);
+  for (const invalid of ['http://127.0.0.1:8080/', 'http://127.0.0.1:8081', 'http://127.0.0.1:8080@bad.invalid']) {
+    url.searchParams.set('redirect_uri', invalid);
+    assert.equal(valid(), false);
+  }
+  url.searchParams.set('redirect_uri', 'http://127.0.0.1:8080');
+  assert.equal(valid(), true);
+  url.searchParams.delete('nonce');
+  assert.equal(valid(),false);
+  url.searchParams.set('nonce','test-nonce');
+  url.searchParams.append('scope','extra');
+  assert.equal(valid(),false);
+  url.searchParams.delete('scope','extra');
+  url.hostname = 'accounts.google.com.invalid';
+  assert.equal(valid(),false);
+});

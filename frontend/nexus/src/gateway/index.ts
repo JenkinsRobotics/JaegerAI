@@ -33,6 +33,7 @@ import {
   type Gateway,
   type GatewayEvent,
   type GatewayOptions,
+  type ModelInfo,
   type HistoryMessage,
   type RequestApprovalChoice,
   type PendingPrompt,
@@ -138,7 +139,8 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
       const content = text(p.content) || draft?.answer || '';
       const out: GatewayEvent[] = [{ type: 'message.complete', requestId, content,
         ...(isRecord(p.model_receipt) ? {modelReceipt:p.model_receipt} : {}) }];
-      if (text(p.error)) out.push({ type: 'error', message: text(p.error), requestId });
+      if (text(p.error)) out.push({ type: 'error', message: text(p.error), requestId,
+        ...(typeof p.retryable === 'boolean' ? {retryable: p.retryable} : {}) });
       return out;
     }
     case 'tool.delta': {
@@ -254,6 +256,35 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
 }
 
 export function createGateway(options: GatewayOptions = {}): Gateway {
+  // Only sibling panes see a Settings refresh. Never share a catalog between profiles.
+  const listeners = new Set<(models: ModelInfo[]) => void>();
+  let requested = 0;
+  let published = 0;
+  let latest: ModelInfo[] = [];
+  const catalogUpdates = {
+    onModelsRefreshed(handler: (models: ModelInfo[]) => void) {
+      listeners.add(handler);
+      return () => { listeners.delete(handler); };
+    },
+    async load(rest: RestClient, refresh = false) {
+      const revision = refresh ? ++requested : published;
+      const models = await rest.listModels(refresh);
+      if (revision < published) return latest;
+      if (refresh) {
+        latest = models;
+        published = revision;
+        for (const notify of listeners) notify(models);
+      }
+      return models;
+    },
+  };
+  return createClient(options, catalogUpdates);
+}
+
+function createClient(options: GatewayOptions, updates: {
+  onModelsRefreshed: NonNullable<Gateway['onModelsRefreshed']>;
+  load(rest: RestClient, refresh?: boolean): Promise<ModelInfo[]>;
+}): Gateway {
   const origin = (options.url ?? defaultOrigin()).replace(/\/+$/, '');
   const mailStewardNativeProxy = options.mailStewardNativeProxy ?? createNativeMailStewardProxy();
   const rest = new RestClient({ baseUrl: origin, authToken: options.authToken, mailStewardNativeProxy });
@@ -394,8 +425,8 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
   const ensureGeneration = (sessionId: string): number => generations.get(sessionId) ?? 0;
 
   return {
-    // One socket tracks one active transcript. Split panes share the origin and credentials only.
-    createSessionClient: () => createGateway({ ...options, url: origin }),
+    // Each pane has its own socket, active session and routing.
+    createSessionClient: () => createClient({ ...options, url: origin }, updates),
     connect: () => { globalEvents.start(); return socket.connect(); },
     close: () => { globalEvents.close(); socket.close(); },
 
@@ -485,7 +516,8 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     },
 
     checkChatModel: id => rest.checkChatModel(id),
-    listModels: (refresh?:boolean) => rest.listModels(refresh),
+    listModels: (refresh?:boolean) => updates.load(rest, refresh),
+    onModelsRefreshed: updates.onModelsRefreshed,
     getRouting: (sessionId?: string | null) => rest.getRouting(sessionId),
     setRouting: (patch: Record<string, unknown>) => rest.setRouting(patch),
     health: () => rest.health(),

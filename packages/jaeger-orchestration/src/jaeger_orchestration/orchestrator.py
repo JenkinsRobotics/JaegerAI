@@ -243,6 +243,7 @@ class SubagentOrchestrator:
         budget: ToolBudget | None = None,
         context: DelegationContext | None = None,
         run_link_board: Any | None = None,
+        validate_result: Callable[[dict[str, Any]], None] | None = None,
         on_start: Callable[[str], None] | None = None,
         on_complete: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> str:
@@ -358,8 +359,10 @@ class SubagentOrchestrator:
                     result = dict(loop.run_turn(prompt_text, **run_kwargs))
                 finally:
                     active_check.reset(token)
-                trusted_check = binding.validate()
                 result["agent_id"] = child_id
+                if validate_result:
+                    validate_result(result)
+                trusted_check = binding.validate()
                 result["role"] = role
                 result["goal_id"] = goal_id
                 verdict = str(result.get("verdict") or "").lower()
@@ -388,6 +391,8 @@ class SubagentOrchestrator:
                     rec["verdict"] = str(result.get("verdict") or "")
                     rec["summary"] = str(result.get("content") or "")[:600]
                     rec["error"] = str(result.get("error") or "")[:240]
+                    if result.get("execution"):
+                        rec["execution"] = result["execution"]
                     if result.get("verification"):
                         rec["verification"] = result["verification"]
                     structured = DelegationResult.from_raw_result(
@@ -462,6 +467,7 @@ class SubagentOrchestrator:
         parent_profile: SandboxProfile | None = None,
         requested_profile: SandboxProfile | None = None,
         run_link_board: Any | None = None,
+        validate_result: Callable[[dict[str, Any]], None] | None = None,
         on_start: Callable[[str], None] | None = None,
         on_complete: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> str:
@@ -483,6 +489,7 @@ class SubagentOrchestrator:
             step_id=ctx.step_id,
             budget=request.budget,
             context=ctx,
+            validate_result=validate_result,
             run_link_board=run_link_board,
             on_start=on_start,
             on_complete=on_complete,

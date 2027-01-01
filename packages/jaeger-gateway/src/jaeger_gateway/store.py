@@ -263,13 +263,15 @@ class GatewayStore:
     def update_session_preferences(
         self, session_id: str, *, model: str | None, workspace: str | None,
         pinned: bool | None = None, unread: bool | None = None, model_effort: str = "",
+        worker_pair: Mapping[str, Any] | None = None,
         title: str | None = None, archived: bool | None = None, expected_revision: int | None = None,
     ) -> bool:
         """Commit one revision with all sidebar edits, clearing stale active_task atomically on workspace switch."""
         changes = {"model": model, "pinned": pinned, "unread": unread, "archived": archived}
-        fields = {key: value for key, value in changes.items() if value is not None}
+        fields: dict[str, Any] = {key: value for key, value in changes.items() if value is not None}
         if model is not None:
             fields["model_effort"] = model_effort or None
+            fields["worker_pair"] = {"effort": None, **worker_pair} if model and worker_pair else None
         patch = json.dumps(fields)
         updated_at = time.time() if title is not None or archived is not None else None
         with self._lock, self._db.connect() as conn:

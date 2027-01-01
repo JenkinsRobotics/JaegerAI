@@ -447,6 +447,8 @@ def launch_board_assignment(
                 model_id=str(bg_model_id), prompt=prompt[:400], result=res, elapsed_ms=elapsed_ms,
             )
             ev = extract_turn_evidence(res, model_id=str(bg_model_id))
+            if res.get("verification"):
+                ev.verification = res["verification"]
             full_content = str(res.get("content") or "").strip()
             summary = full_content[:1500]
             verdict = str(res.get("verdict") or "unknown").strip().lower()
@@ -475,7 +477,7 @@ def launch_board_assignment(
             verdict, error = _check_board_worker_bare_intent(verdict, needs_q, ev.mutating_tool_calls, full_content, error)
             if verdict == "complete" and not _is_complete_result(res):
                 error = error or "Worker returned an incomplete or uncertain outcome."
-            if verdict == "complete" and not error and not needs_q:
+            if verdict == "complete" and not error and not needs_q and not res.get("verification"):
                 ev.verification = (
                     rt._verify_workspace_completion(item.completion) if item.completion else {"status": "not_requested"}
                 )
@@ -583,6 +585,8 @@ def launch_board_assignment(
                 rt._active_board_items.pop(item.item_id, None)
             rt.board_dispatcher.poke()
 
+    from .planner_pair import validate_assignment
+
     def register_worker(agent_id: str) -> None:
         started = rt.assignments.start_execution(assignment_id, agent_id=agent_id)
         if not started or started.status != "running" or started.agent_id != agent_id:
@@ -614,6 +618,7 @@ def launch_board_assignment(
         title=item.title,
         is_autonomous=True,
         on_start=register_worker,
+        validate_result=lambda result: validate_assignment(rt, result, workspace=worker_ws, completion=item.completion),
         on_complete=_on_complete,
     )
     append_agent_session(

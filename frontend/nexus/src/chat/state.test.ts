@@ -278,3 +278,18 @@ test('split browser requests stay in their session and stale decisions cannot co
   assert.equal(reduce(current, handled).browserRequest, undefined);
   assert.equal(reduce(current, { type: 'session.selected', sessionId: 's2' }).browserRequest, undefined);
 });
+
+test('a monthly limit cannot resend through the reply, draft, or user fallback', () => {
+  const sent = reduce(open(), { type: 'sent', id: 'u', text: 'Hello', sessionId: 's1' });
+  const draft = reduce(sent, { type: 'request.open', requestId: 'q', kind: 'chat', prompt: 'Hello' });
+  const complete = reduce(draft, { type: 'message.complete', requestId: 'q', content: 'Allowance exhausted' });
+  for (const before of [sent, draft, complete]) {
+    for (const retryable of [false, true]) {
+      const after = reduce(before, { type: 'error', requestId: 'q', message: 'Allowance exhausted', retryable });
+      const row = after.rows.at(-1)!;
+      assert.ok(row.kind === 'reply' || row.kind === 'failed');
+      assert.equal(row.retryable, retryable);
+      assert.equal(retryPrompt(after, row.id), retryable ? 'Hello' : undefined);
+    }
+  }
+});

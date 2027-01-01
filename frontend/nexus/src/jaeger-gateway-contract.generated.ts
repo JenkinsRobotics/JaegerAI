@@ -143,6 +143,7 @@ export interface GroupTypingPayload {
 }
 
 export interface MessageCompletePayload {
+  retryable?: boolean | null;
   model_receipt?: Record<string, unknown> | null;
   session_id: string;
   request_id: string;

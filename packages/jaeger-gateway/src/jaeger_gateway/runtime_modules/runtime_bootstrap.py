@@ -605,11 +605,13 @@ def _init_tools_models_and_coordinator(
             allow_loopback_unauthenticated=True,
             allow_private_network_unauthenticated=allow_lan,
         )
+    from .worker_reviews import stop_children
     rt.coordinator = RunCoordinator(
         store=rt.store,
         hub=rt.hub,
         executor=rt._execute_turn,
         worker_count=rt.subagents.active_count,
+        on_stop=lambda sid, rid: stop_children(rt, sid, rid),
         idle_restart=rt.idle_restart,
     )
     rt.soak = SoakMonitor(rt.state_dir)
@@ -627,6 +629,7 @@ def _init_tools_models_and_coordinator(
     from .restart_resume_service import schedule_post_restart_resumes
 
     rt._last_boot_chat_resume = schedule_post_restart_resumes(rt)
+    rt.reactive_wake.restore_reviews()
 
 
 def bootstrap_runtime(

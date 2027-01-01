@@ -242,6 +242,11 @@ export function buildTaskRoster({ state, subagents = [], runs = [], readIds = ne
     if (sub.role) subtitleParts.push(sub.role);
     if (sub.deliveryIncomplete) subtitleParts.push('delivery incomplete');
     if (sub.project) subtitleParts.push(sub.project);
+    if (sub.servedModel) subtitleParts.push('Served by '+sub.servedModel);
+    if (sub.tokens) subtitleParts.push(sub.tokens.toLocaleString()+' tokens');
+    if (sub.contract) subtitleParts.push('Output '+sub.contract);
+    if (sub.verification) subtitleParts.push('Evidence '+sub.verification.replaceAll('_',' '));
+    if (sub.reviewReason) subtitleParts.push(sub.reviewReason);
     cards.push({
       id,
       kind: 'subagent',

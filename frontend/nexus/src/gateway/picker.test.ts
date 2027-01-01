@@ -73,3 +73,47 @@ test('live check requires a verified response from the exact candidate',async()=
  assert.equal(await rest.checkChatModel('a'),true);
  assert.equal(await rest.checkChatModel('b'),false);
 });
+
+test('Settings model refresh reaches both panes, never a different gateway or a disposed pane', async t => {
+  const {createGateway} = await import('./index.ts');
+  const root = createGateway({url:'http://fixture.invalid'});
+  const split = root.createSessionClient!();
+  const other = createGateway({url:'http://fixture.invalid'});
+  const events: string[] = [];
+  const mid = 'google-ai-ultra:gemini-4-neon';
+  const row = {id:mid, provider:'google-ai-ultra', chat_capable:true, available:true, auth_method:'google_ai_plan'};
+  let rows = catalog([row]);
+  t.mock.method(RestClient.prototype, 'listModels', async () => rows);
+  root.onModelsRefreshed!(m => events.push('main:' + m.length));
+  const dispose = split.onModelsRefreshed!(m => events.push('split:' + m.length));
+  other.onModelsRefreshed!(() => events.push('other'));
+  await root.listModels();
+  await root.listModels(true);
+  dispose();
+  rows = [];
+  await root.listModels(true);
+  assert.deepEqual(events, ['main:1', 'split:1', 'main:0']);
+});
+
+
+test('chat pairing requires the requested executor and budgets and confirms removal',async()=>{
+ const pair={model:'grok:B',provider:'grok',calls:5,tokens:32000};
+ const rest=new RestClient({baseUrl:'http://localhost',fetchImpl:async()=>Response.json({
+   ok:true,session_id:'A',provider:'codex',routing:{session_model:'codex:A',worker_pair:pair},
+ })});
+ const save=(candidate:typeof pair|null)=>rest.composer.selectModel('A','codex','codex:A',undefined,candidate);
+ assert.deepEqual((await save(pair)).worker_pair,pair);
+ await assert.rejects(save({...pair,calls:6}),/Unconfirmed executor/);
+ await assert.rejects(save({...pair,model:'grok:C'}),/Unconfirmed executor/);
+ await assert.rejects(save(null),/still active/);
+});
+
+test('worker output proof stays distinct from technical verification',async()=>{
+ const {toSubagentRun}=await import('./rest.ts');
+ const row=toSubagentRun({agent_id:'sub_test',status:'completed',verification_status:'unverified_narrative',
+   execution:{served_model:'served',usage:{prompt_tokens:51,completion_tokens:9},contract:{status:'verified'}}});
+ assert.equal(row?.servedModel,'served');
+ assert.equal(row?.tokens,60);
+ assert.equal(row?.contract,'verified');
+ assert.equal(row?.verification,'unverified_narrative');
+});

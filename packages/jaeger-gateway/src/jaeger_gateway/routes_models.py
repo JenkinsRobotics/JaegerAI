@@ -204,6 +204,8 @@ async def _decorate_session_routing(
             sess = await asyncio.to_thread(store.get_session, session_id)
             meta = (sess or {}).get("metadata") or {}
             sess_model = str(meta.get("model") or "").strip()
+            if sess_model and meta.get("worker_pair"):
+                routing["worker_pair"] = meta["worker_pair"]
             if sess_model and meta.get("model_effort"):
                 routing["session_effort"] = meta["model_effort"]
             if roster and meta.get("kind") == "bot_dm" and meta.get("bot_id"):

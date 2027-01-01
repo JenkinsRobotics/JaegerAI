@@ -68,12 +68,14 @@ export function detectWorktreeForPath(
 export function formatBranchModeLabel(
   branch: string | null | undefined,
   activeWorktree: Pick<WorktreeLease, 'branch' | 'lease_id'> | null,
+  tracked?: boolean,
 ): { label: string; mode: 'worktree' | 'local' } {
   if (activeWorktree) {
     return { label: formatWorktreeLabel(activeWorktree), mode: 'worktree' };
   }
+  if (tracked === false) return {label:'No Git repository', mode:'local'};
   const clean = cleanGitBranch(branch);
-  return { label: clean || 'Main checkout', mode: 'local' };
+  return { label: clean || (tracked ? 'Main checkout' : 'Git unavailable'), mode: 'local' };
 }
 
 export function summarizeWorktreePool(leases: ReadonlyArray<WorktreeLease>): {

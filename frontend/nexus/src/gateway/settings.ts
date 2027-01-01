@@ -116,7 +116,9 @@ export function validPluginSettingsResult(action: string | null, value: unknown)
   return true;
 }
 
+const ULTRA_ACTIONS = new Set(['ultra_start','ultra_status','ultra_cancel','ultra_logout','ultra_balance']);
 const PROVIDER_ACTIONS = new Set([
+  ...ULTRA_ACTIONS,
   'connect',
   'disconnect',
   'sign_out',
@@ -129,6 +131,8 @@ const PROVIDER_ACTIONS = new Set([
 export function validProvidersActionInput(action: string, value: unknown): boolean {
   if (!PROVIDER_ACTIONS.has(action) || !object(value) || hasSensitivePluginKey(value)) return false;
   const keys = Object.keys(value);
+  if (ULTRA_ACTIONS.has(action)) return keys.length === 1 && value.provider === 'google-ai-ultra';
+  if (value.provider === 'google-ai-ultra') return false;
   if (action === 'connect' || action === 'disconnect' || action === 'sign_out' || action === 'manage_key') {
     return keys.length === 1 && keys[0] === 'provider' && typeof value.provider === 'string' && value.provider.trim().length > 0 && value.provider.trim().length <= 64;
   }
@@ -146,7 +150,26 @@ export function validProvidersSettingsResult(action: string | null, value: unkno
   if (!object(value) || hasSensitivePluginKey(value)) return false;
   if (value.ok !== true) return false;
   if (action !== null) {
-    if (typeof value.action !== 'string' || !PROVIDER_ACTIONS.has(value.action)) return false;
+    if (value.action !== action || !PROVIDER_ACTIONS.has(action)) return false;
+    if (ULTRA_ACTIONS.has(action)) {
+      if (value.provider !== 'google-ai-ultra' || typeof value.phase !== 'string' ||
+          !Object.keys(value).every(k => ['ok','action','phase','provider','sign_in_url'].includes(k))) return false;
+      if (value.sign_in_url === undefined) return action !== 'ultra_start' || value.phase !== 'pending';
+      if (action !== 'ultra_start' || value.phase !== 'pending' || typeof value.sign_in_url !== 'string') return false;
+      try {
+        const url = new URL(value.sign_in_url);
+        const q = url.searchParams;
+        const fields = ['scope','redirect_uri','client_id','response_type','state','code_challenge',
+          'code_challenge_method','access_type','prompt','nonce'];
+        return url.origin === 'https://accounts.google.com' && url.pathname === '/o/oauth2/v2/auth'
+          && !url.username && !url.password && !url.hash && q.size === fields.length && fields.every(k => q.get(k))
+          && q.get('scope') === 'openid email profile https://www.googleapis.com/auth/generative-language.peruserquota'
+          && q.get('code_challenge_method') === 'S256' && q.get('response_type') === 'code'
+          && q.get('access_type') === 'offline' && q.get('prompt') === 'consent'
+          && (q.get('redirect_uri') === 'http://127.0.0.1:8080'
+            || /^http:\/\/127\.0\.0\.1:\d+\/oauth2callback$/.test(q.get('redirect_uri') || ''));
+      } catch { return false; }
+    }
     return !Object.hasOwn(value, 'endpoints') || Array.isArray(value.endpoints);
   }
   return Array.isArray(value.providers) && Array.isArray(value.endpoints) &&

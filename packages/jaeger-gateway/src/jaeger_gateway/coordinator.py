@@ -58,6 +58,7 @@ class RunCoordinator:
         executor: RunExecutor,
         worker_count: Callable[[], int] | None = None,
         idle_restart: IdleRestartController | None = None,
+        on_stop: Callable[[str, str], None] | None = None,
     ) -> None:
         self._store = store
         self._hub = hub
@@ -65,6 +66,7 @@ class RunCoordinator:
             store.bind_generation_hub(hub)
         self._executor = executor
         self._worker_count = worker_count
+        self._on_stop = on_stop
         self._idle_restart = idle_restart
         # Image-aware executors accept the run's images as a 5th positional arg; older ones take 4.
         try:
@@ -299,6 +301,8 @@ class RunCoordinator:
             if has_active:
                 self._stop_requests.add(active_rid)
                 mailbox.abort(reason)
+        if has_active and active_rid and self._on_stop:
+            self._on_stop(session_id, active_rid)
         for item in dropped:
             outcome = {"ok": False, "verdict": "interrupted", "content": ""}
             self._store.settle_request(item.request_id, "interrupted", outcome)
@@ -340,13 +344,7 @@ class RunCoordinator:
         fingerprint_extra: Mapping[str, Any] | None = None,
         materialize_submission: Callable[[str], tuple[str, list[str] | None, list[dict[str, Any]] | None]] | None = None,
     ) -> tuple[str, Future[Mapping[str, Any]], bool]:
-        """Commit before queueing, returning `(request_id, future, is_replay)`.
-
-        When `materialize_submission` is provided, it runs strictly once inside the
-        admission lock AFTER `admit_request` confirms a brand-new `request_id`
-        (`is_replay is False`), so duplicate retries and conflicts never write
-        upload files to disk.
-        """
+        """Admit before queueing. Only new IDs materialize files inside the admission lock."""
         strat = (multitask_strategy or "enqueue").strip().lower()
         dropped_items: list[_QueuedRun] = []
         active_mb_to_abort: TurnMailbox | None = None
@@ -716,6 +714,8 @@ class RunCoordinator:
             }
             if incomplete:
                 completed_payload["error"] = result.get("error") or content
+                if isinstance(result.get("retryable"), bool):
+                    completed_payload["retryable"] = result["retryable"]
             if result.get("verification"):
                 completed_payload["verification"] = result["verification"]
             if outbound_media:

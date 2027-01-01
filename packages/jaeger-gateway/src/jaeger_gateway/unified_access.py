@@ -11,25 +11,25 @@ from .member_admin import manage
 from .member_phone import MemberPhone, member_ticket
 from .standard_auth import _COOKIE as MEMBER_COOKIE
 from .standard_portal import MEMBER_PREFIX, service
-from .web_login import WebLogin
+from .web_login import LEGACY_WEB_COOKIE, WebLogin
 
-WEB_COOKIE = 'jaeger_web_session'
 PHONE_COOKIE = 'jaeger_hermes_session'
-SESSION_COOKIES = (WEB_COOKIE, PHONE_COOKIE, MEMBER_COOKIE)
 PRIVATE_POSTS = frozenset({'/threads', '/new', '/state', '/chat', '/memory', '/password', '/logout'})
 NO_STORE = {'Cache-Control': 'no-store'}
 
 
-def _credential(request):
+def _credential(request, members):
     # Don't let an explicit bearer, owner cookie or query token override a restricted identity.
     headers = request.headers
     # Mapping-style cookie access discards earlier duplicate names. Reject
     # ambiguous inputs before either the owner or member verifier sees them.
+    selected = WebLogin.browser_cookie(request)
+    names = (selected, PHONE_COOKIE, MEMBER_COOKIE)
     seen = set()
     for line in headers.getall('Cookie', []):
         for pair in line.split(';'):
             name = pair.partition('=')[0].strip()
-            if name in SESSION_COOKIES:
+            if name in names or name == LEGACY_WEB_COOKIE:
                 if name in seen:
                     raise web.HTTPUnauthorized()
                 seen.add(name)
@@ -38,7 +38,12 @@ def _credential(request):
     credentials = [v.partition(' ')[2].strip() for v in headers.getall('Authorization', [])]
     credentials.extend(headers.getall('X-Jaeger-Token', []))
     credentials.extend(request.query.getall('token', []))
-    credentials.extend(request.cookies[k] for k in SESSION_COOKIES if k in request.cookies)
+    credentials.extend(request.cookies[k] for k in names if k in request.cookies)
+    # A live restricted identity on this origin cannot be masked by a new cookie.
+    legacy = request.cookies.get(LEGACY_WEB_COOKIE)
+    if selected != LEGACY_WEB_COOKIE and members and legacy in members.browser_origins:
+        if members.browser_origins[legacy] == WebLogin._origin(request):
+            credentials.append(legacy)
     member = next((c for c in credentials if c.startswith(MEMBER_PREFIX)), None)
     if member and any(c != member for c in credentials):
         raise web.HTTPUnauthorized()
@@ -70,12 +75,12 @@ class UnifiedAccess:
         if not self.members:
             raise web.HTTPUnauthorized()
         token = await self.members.login(username, password)
-        previous = request.cookies.get(WEB_COOKIE, '')
+        previous = request.cookies.get(self.login.browser_cookie(request), '')
         self.members.revoke(previous)
         self.login.revoke_browser(previous)
         self.members.browser_origins[token] = self.login._origin(request)
         response = web.HTTPSeeOther('/', headers=NO_STORE)
-        response.set_cookie(WEB_COOKIE, token, httponly=True, samesite='Strict',
+        response.set_cookie(self.login.cookie_name(request), token, httponly=True, samesite='Strict',
                             secure=self.login._is_https(request), path='/', max_age=43200)
         response.del_cookie(PHONE_COOKIE, path='/')
         response.del_cookie(MEMBER_COOKIE, path='/', secure=True)
@@ -140,9 +145,10 @@ class UnifiedAccess:
             return await self.login.login(request)
         if path == '/login' and request.method == 'GET' and self.members and self.members.configured():
             return await self.login.login(request)
-        token = _credential(request)
+        cookie_name = self.login.browser_cookie(request)
+        token = _credential(request, self.members)
         ticket = path == '/api/ws' and member_ticket(request)
-        if ticket and (WEB_COOKIE in request.cookies or PHONE_COOKIE in request.cookies
+        if ticket and (cookie_name in request.cookies or PHONE_COOKIE in request.cookies
                        or 'X-Jaeger-Token' in request.headers or 'token' in request.query
                        or ('Authorization' in request.headers and not token)):
             raise web.HTTPUnauthorized()
@@ -168,7 +174,7 @@ class UnifiedAccess:
             raise web.HTTPForbidden()
         if not self.login._same_origin(request):
             raise web.HTTPForbidden()
-        if self.members.browser_origins.get(token) != self.login._origin(request) or request.cookies.get(WEB_COOKIE) != token:
+        if self.members.browser_origins.get(token) != self.login._origin(request) or request.cookies.get(cookie_name) != token:
             raise web.HTTPUnauthorized()
         name = self.members.resolve(token)
         if request.headers.get('X-Jaeger-Member', name) != name:
@@ -179,7 +185,7 @@ class UnifiedAccess:
             if path == '/web/logout':
                 self.members.revoke(token)
                 response = web.HTTPSeeOther('/web/login', headers=NO_STORE)
-                response.del_cookie(WEB_COOKIE, path='/')
+                response.del_cookie(cookie_name, path='/', secure=self.login._is_https(request))
                 raise response
             if path in PRIVATE_POSTS:
                 if not 0 < (request.content_length or 0) <= 32768:
@@ -187,7 +193,7 @@ class UnifiedAccess:
                 response = await self.members.api(request, token)
                 response.headers.update(NO_STORE)
                 if path in ('/logout', '/password'):
-                    response.del_cookie(WEB_COOKIE, path='/')
+                    response.del_cookie(cookie_name, path='/', secure=self.login._is_https(request))
                 return response
         if request.method in ('GET', 'HEAD') and 'Upgrade' not in request.headers:
             if path == '/health':

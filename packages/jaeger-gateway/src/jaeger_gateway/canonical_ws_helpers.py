@@ -170,7 +170,8 @@ def _translate_tool_hub_event(
 def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], int] | None:
     """Map an internal SessionEventHub record onto a canonical `jaeger-gateway-v1` event."""
     raw_event = str(rec.get("event") or "")
-    payload = rec.get("payload") if isinstance(rec.get("payload"), Mapping) else {}
+    raw_payload = rec.get("payload")
+    payload = raw_payload if isinstance(raw_payload, Mapping) else {}
     sid = str(rec.get("session_id") or payload.get("session_id") or "")
     req_id = str(payload.get("request_id") or "")
     gen = _event_generation(rec, payload)
@@ -226,6 +227,7 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
                 "verdict": verdict,
                 **({"model_receipt": payload["model_receipt"]} if isinstance(payload.get("model_receipt"), Mapping) else {}),
                 "error": str(err) if err else None,
+                **({"retryable": payload["retryable"]} if isinstance(payload.get("retryable"), bool) else {}),
             },
             gen,
         )

@@ -28,6 +28,7 @@ export class ChatController {
   private historySeq = 0;
   private previews = new Map<string, TabPreview>();
   private unsubscribeBackground?: () => void;
+  private unsubscribeModels?: () => void;
 
   tabStatus(sid: string) {
     const view = this.previews.get(sid);
@@ -144,6 +145,7 @@ export class ChatController {
 
   private async open(): Promise<void> {
     this.started = true;
+    this.unsubscribeModels = this.gateway.onModelsRefreshed?.(models => this.dispatch({ type: 'models.loaded', models }));
     this.unsubscribeBackground = this.gateway.onBackgroundEvent?.((sid, event) => this.backgroundEvent(sid, event));
     this.unsubscribe = this.gateway.onEvent((event) => this.onGatewayEvent(event));
     this.dispatch({ type: 'connection', state: 'connecting' });
@@ -235,6 +237,7 @@ export class ChatController {
 
   async dispose(): Promise<void> {
     this.started = false;
+    this.unsubscribeModels?.();
     this.unsubscribeBackground?.();
     this.previews.clear();
     this.sessionSeq++;
@@ -310,10 +313,10 @@ export class ChatController {
 
   async refreshModels(strict=false): Promise<void> {
     try {
-      this.dispatch({ type: 'models.loaded', models: await this.gateway.listModels(strict) });
+      const models = await this.gateway.listModels(strict);
+      if (models !== this.state.models) this.dispatch({ type: 'models.loaded', models });
     } catch {
       if(strict)throw new Error('Could not refresh models.');
-      // the picker shows the routing's model until the list loads
     }
   }
 
@@ -335,7 +338,7 @@ export class ChatController {
   }
 
   /** Change only this conversation's model; never silently change the shared default. */
-  async setPrimary(modelId: string, effort?: Effort): Promise<RoutingInfo | null> {
+  async setPrimary(modelId: string, effort?: Effort, pair?: RoutingInfo['worker_pair']|null): Promise<RoutingInfo | null> {
     try {
       const model=this.state.models.find(m=>m.id===modelId);
       if(modelId!=='auto' && (!model || model.available===false || model.chatCapable===false))return null;
@@ -349,7 +352,9 @@ export class ChatController {
         routing=await this.gateway.composer.followDefault(sid);
       }else{
         if(!this.gateway.composer?.selectModel)throw Error('Chat selection unavailable');
-        routing=effort ? await this.gateway.composer.selectModel(sid,provider,modelId,effort)
+        const selectedPair = pair === undefined && modelId === this.state.routing?.session_model ? this.state.routing?.worker_pair : pair;
+        routing=selectedPair!==undefined ? await this.gateway.composer.selectModel(sid,provider,modelId,effort,selectedPair)
+          : effort ? await this.gateway.composer.selectModel(sid,provider,modelId,effort)
           : await this.gateway.composer.selectModel(sid,provider,modelId);
         if(routing.primary!==modelId || (effort && routing.session_effort!==effort))return null;
       }

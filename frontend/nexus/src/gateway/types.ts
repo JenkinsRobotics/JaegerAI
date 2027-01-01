@@ -157,7 +157,7 @@ export interface Gateway {
   footer?:FooterAPI;
   worldview?: WorldviewAPI;
   composer?: {
-    selectModel?(sid:string|null,provider:string,id:string,effort?:string):Promise<RoutingInfo>;
+    selectModel?(sid:string|null,provider:string,id:string,effort?:string,pair?:import('./conversation-types.ts').WorkerPair|null):Promise<RoutingInfo>;
     modelOptions?(provider:string,id:string,patch:ModelOptions):Promise<void>;
     followDefault?(sid:string|null):Promise<RoutingInfo>;
     microphoneEnabled?(): Promise<boolean>;
@@ -342,6 +342,7 @@ export interface Gateway {
   updateSessionContext?(sessionId: string, patch: { disabledIds?: string[]; attachedFiles?: string[] }): Promise<SessionContextSnapshot>;
   checkChatModel?(candidate:string):Promise<boolean>;
   listModels(refresh?:boolean): Promise<ModelInfo[]>;
+  onModelsRefreshed?(handler: (models: ModelInfo[]) => void): () => void;
   getRouting(sessionId?: string | null): Promise<RoutingInfo>;
   setRouting(patch: Record<string, unknown>): Promise<RoutingInfo>;
   health(): Promise<{ ok: boolean; version: string; model: string; machineName?: string; autonomyMode?: string; sandbox?: string; unreadNotifications?:number; workspaceCwd?:string; approvalMode?:string; statusMetrics?:Record<string,string>; accountName?:string }>;
@@ -495,7 +496,7 @@ export interface Gateway {
   /** Create and acquire a new isolated Git worktree lease for a repo/session (POST /v1/system/worktrees). */
   acquireWorktree?(input: { repo: string; name?: string; base_ref?: string; session_id?: string }): Promise<WorktreeLease>;
   /** Inspect Git branch and dirty files for a repo path (GET /v1/git/status). */
-  getGitStatus?(repo?: string): Promise<{ ok: boolean; repo: string; branch: string; dirty_count: number; files: Array<{ status: string; path: string }> }>;
+  getGitStatus?(repo?: string): Promise<{ ok: boolean; is_git_repo?: boolean; repo: string; branch: string; dirty_count: number; files: Array<{ status: string; path: string }> }>;
   /** List local Git branches for a repo path (GET /v1/git/branches). */
   listGitBranches?(repo?: string): Promise<{ ok: boolean; repo: string; branches: Array<{ current: boolean; name: string; sha: string; subject: string }> }>;
   /** Switch the active Git branch in a repo checkout (POST /v1/git/branch/switch). */

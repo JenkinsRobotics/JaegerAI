@@ -34,7 +34,7 @@ async def login(client, headers, name, password):
     result = await client.post('/web/login', data={'username': name, 'password': password, 'next': '/settings'},
                                headers=headers, allow_redirects=False)
     assert result.status == 303
-    cookie = result.cookies['jaeger_web_session']
+    cookie = result.cookies[f'jaeger_web_session_http_{client.port}']
     assert cookie['httponly'] and cookie['samesite'] == 'Strict'
     client.session.cookie_jar.clear()
     return {**headers, 'Cookie': f'{cookie.key}={cookie.value}'}
@@ -94,6 +94,9 @@ async def test_member_phone_login_ticket_and_revocation(tmp_path, monkeypatch):
         assert (await client.get('/api/sessions/' + mine + '/messages', headers=bearer)).status == 200
         assert (await client.get('/api/tools', headers=bearer)).status == 403
         assert (await client.get('/v1/sessions', headers={**owner, **bearer})).status == 401
+        legacy_member = 'jaeger_web_session=' + alex['Cookie'].split('=', 1)[1]
+        mixed = {'Cookie': legacy_member + '; ' + owner['Cookie']}
+        assert (await client.get('/v1/sessions', headers=mixed)).status == 401
         assert (await client.get('/v1/sessions', headers={**alex, 'Authorization': 'Bearer invalid'})).status == 401
         assert (await client.get('/v1/sessions', headers={'Cookie': alex['Cookie'] + '; ' + owner['Cookie']})).status == 401
         assert (await client.get('/v1/sessions', headers=bearer)).status == 403

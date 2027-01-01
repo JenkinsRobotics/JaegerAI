@@ -36,7 +36,7 @@ _BUILTIN_TRACKERS: tuple[tuple[str, str, str], ...] = (
     ("omlx", "ledger:omlx", "local_free"),
     ("mlx", "ledger:mlx", "local_free"),
     ("nous_portal", "ledger:nous_portal", "api_key"),
-    ("google_ai_ultra", "ledger:google_ai_ultra", "api_key"),
+    ("google_ai_ultra", "ledger:google_ai_ultra", "oauth_subscription"),
     ("xai", "ledger:xai", "oauth_subscription"),
     ("codex_oauth", "ledger:codex_oauth", "oauth_subscription"),
     ("antigravity", "ledger:antigravity", "oauth_subscription"),

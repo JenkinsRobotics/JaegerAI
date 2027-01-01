@@ -19,7 +19,8 @@ export function agentKey(agent:string) {
   const key = agent.trim().toLowerCase().replace(/^@/,'');
   return key==='jaeger' ? 'ares' : key;
 }
-export function reorder(list:Widget[],from:Widget,to:Widget) {
+export function reorder(list:Widget[],from:Widget,to:Widget,pinned:Widget[]=[]) {
+  if (pinned.includes(from)!==pinned.includes(to)) return list;
   if (!list.includes(from)||!list.includes(to)) return list;
   const next=list.filter(item=>item!==from);
   next.splice(list.indexOf(to),0,from);

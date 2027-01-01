@@ -28,10 +28,10 @@ export type OpenRequest = {
 export type MessageRow = { kind: 'message'; id: string; role: 'user' | 'assistant'; content: string; createdAt: number; error?: string; thinking?: string; tools?: ToolCall[]; images?: string[]; inputId?: string; metadata?: Record<string, unknown>; classification?: Exclude<MessageClassification, 'system'> };
 export type SystemEventItem = { id: string; source: string; content: string; createdAt: number; metadata?: Record<string, unknown> };
 export type ReplyStatus = 'complete' | 'stopped' | 'failed';
-/** A finished (or failed) assistant reply. A failed one is retryable when it has a prompt. */
-export type ReplyRow = { kind: 'reply'; modelReceipt?: Record<string, unknown>; id: string; requestId: string; answer: string; reasoning: string; tools: ToolCall[]; status: ReplyStatus; error?: string; prompt?: string };
+/** A finished (or failed) assistant reply. Honor an explicit provider veto on retries. */
+export type ReplyRow = { kind: 'reply'; retryable?: boolean; modelReceipt?: Record<string, unknown>; id: string; requestId: string; answer: string; reasoning: string; tools: ToolCall[]; status: ReplyStatus; error?: string; prompt?: string };
 /** A request that never reached the gateway. Retryable through its prompt, images, and stable inputId. */
-export type FailedRow = { kind: 'failed'; id: string; message: string; prompt?: string; images?: string[]; inputId?: string };
+export type FailedRow = { kind: 'failed'; retryable?: boolean; id: string; message: string; prompt?: string; images?: string[]; inputId?: string };
 export type ChatRow = MessageRow | ReplyRow | FailedRow;
 
 export type HealthInfo = { ok: boolean; version: string; model: string; workspaceCwd?: string };
@@ -160,7 +160,7 @@ function replaceReply(rows: ChatRow[], row: ReplyRow): ChatRow[] {
 /** A prompt to resend for a failed row, or undefined when the row cannot be retried. */
 export function retryPrompt(state: ChatState, rowId: string): string | undefined {
   const row = state.rows.find((r) => r.id === rowId);
-  if (!row || row.kind === 'message') return undefined;
+  if (!row || row.kind === 'message' || row.retryable === false) return undefined;
   if (row.kind === 'failed') return row.prompt ?? lastUserTextBefore(state, rowId);
   if (row.status !== 'failed') return undefined;
   return row.prompt ?? lastUserTextBefore(state, rowId);
@@ -442,27 +442,28 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       return { ...state, groupSettings: action.settings };
 
     case 'error': {
+      const policy = action.retryable === undefined ? {} : { retryable: action.retryable };
       if (state.loadingHistory) state = { ...state, loadingHistory: false };
       const d = state.pending;
       if (d && (action.requestId === undefined || action.requestId === d.requestId)) {
-        const row = finishDraft(d, 'failed', action.message);
+        const row = { ...finishDraft(d, 'failed', action.message), ...policy };
         return { ...state, rows: replaceReply(state.rows, row), pending: null };
       }
       if (action.requestId !== undefined) {
         // An error for a reply already in the transcript marks that row failed.
-        const rows = state.rows.map((r): ChatRow => (r.kind === 'reply' && r.requestId === action.requestId ? { ...r, status: 'failed', error: action.message } : r));
+        const rows = state.rows.map((r): ChatRow => (r.kind === 'reply' && r.requestId === action.requestId ? { ...r, ...policy, status: 'failed', error: action.message } : r));
         if (rows.some((r, i) => r !== state.rows[i])) return { ...state, rows };
         // Otherwise the request that failed is the message just sent: that row becomes retryable.
         for (let i = state.rows.length - 1; i >= 0; i--) {
           const r = state.rows[i];
           if (r.kind === 'message' && r.role === 'user') {
             const marked = [...state.rows];
-            marked[i] = { kind: 'failed', id: r.id, message: action.message, prompt: r.content, ...(r.images?.length ? { images: r.images } : {}), ...(r.inputId ? { inputId: r.inputId } : {}) };
+            marked[i] = { kind: 'failed', ...policy, id: r.id, message: action.message, prompt: r.content, ...(r.images?.length ? { images: r.images } : {}), ...(r.inputId ? { inputId: r.inputId } : {}) };
             return { ...state, rows: marked };
           }
         }
       }
-      const failed: FailedRow = { kind: 'failed', id: `error:${action.requestId ?? Date.now()}:${action.message}`, message: action.message };
+      const failed: FailedRow = { kind: 'failed', ...policy, id: `error:${action.requestId ?? Date.now()}:${action.message}`, message: action.message };
       return { ...state, rows: [...state.rows, failed] };
     }
 

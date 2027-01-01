@@ -141,3 +141,10 @@ test('estopChipLabel and statusBarText reflect active global E-Stop state', () =
   });
   assert.ok(noReasonText.startsWith('E-STOP  ·  '), noReasonText);
 });
+
+test('Gateway policy aliases have the same names as the linked execution modes', () => {
+  for (const alias of ['ask','safe','plan','strict']) assert.equal(approvalsLabel({approvalMode:alias}), 'Manual');
+  assert.equal(approvalsLabel('auto'), 'Smart');
+  assert.equal(approvalsLabel('yolo'), 'Off');
+  assert.equal(approvalsLabel('balanced'), 'Auto edits');
+});
