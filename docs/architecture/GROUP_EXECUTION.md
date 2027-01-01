@@ -15,3 +15,9 @@ Chat disables tools, Plan permits only reads and an unavailable mode fails close
 The current request and each teammate answer enter the model history once. Routing, skills and completion checks use the current assignment. An unaddressed verifier following a mutation gets a read-only verification assignment. Direct no-tools requests bypass the tool loop. Identical adjacent reads in one proposal consume a single call, while different pages, invalid IDs and reads after edits are preserved.
 
 The focused group suite passed 37 tests including an actual write followed by a separate verification read.
+
+## 3. Coordination
+
+A request to divide a review assigns explicit file targets in speaker order when sharing is enabled. These are model instructions, never additional permissions. Named verification tasks stay separate. The ledger includes successful read basenames and counts without file contents. Independent reviews omit current-round peer replies and ledger entries. Neither case suppresses similar mandatory conclusions. Prior edits still constrain the next speaker.
+
+Primary memory uses the memory service only on eligible owner turns with explicit room sharing and recall enabled. Tests cover the opt-ins, privacy, file division, and suppression of peer context. The focused group suite passed 38 tests and all 13 execution tests passed after adding the memory regression.

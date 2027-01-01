@@ -374,3 +374,55 @@ def test_read_coalescing_preserves_slices_errors_and_verification():
     edit = {"id": "edit", "name": "write_file", "arguments": {"path": "notes.txt"}}
     sequence = [first, second, invalid, first, edit, first]
     assert unique_adjacent_reads(sequence, {"invalid": "bad ID"}) == sequence
+
+
+def test_group_division_and_independent_checks(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from jaeger_gateway.group_settings import GroupRoomSettings
+    from jaeger_gateway.runtime_modules.group_conversation_manager import (
+        TurnRoutingPlan,
+    )
+    from jaeger_gateway.runtime_modules.group_coordination import assignment_for
+    from jaeger_gateway.runtime_modules.group_tool_executor import (
+        format_member_action_summary,
+    )
+
+    members = [SimpleNamespace(member_id=key, role=key, display_name=key) for key in ("first", "second")]
+    plan = TurnRoutingPlan("natural", "direct_address", members)
+    settings = GroupRoomSettings()
+    prompt = "Divide the work and review criteria.txt and facts.txt."
+    a, b = (assignment_for(prompt, m, plan, settings) for m in members)
+    assert "criteria.txt" in a.directive and "facts.txt" not in a.directive
+    assert "facts.txt" in b.directive and "criteria.txt" not in b.directive
+    assert a.required and b.share_actions
+    solo = assignment_for("Each independently audit evidence.txt", members[1], plan, settings)
+    assert solo.blind and not solo.share_actions
+    private = assignment_for(prompt, members[0], plan, replace(settings, shared_room_history=False))
+    assert not private.share_actions and "criteria.txt" not in private.directive
+    _, _, summary = format_member_action_summary(members[0], {"tool_calls": [
+        {"tool": "read_file", "ok": True, "arguments": {"path": "hidden/facts.txt"}, "output": "secret"},
+        {"tool": "read_file", "ok": False, "arguments": {"path": "missing.txt"}},
+    ]})
+    assert "facts.txt" in summary
+    assert all(word not in summary for word in ("secret", "hidden", "missing.txt"))
+
+
+def test_primary_recall_requires_both_opt_ins_and_owner_context(tmp_path, monkeypatch):
+    from jaeger_gateway.group_settings import GroupRoomSettings
+    from jaeger_gateway.runtime_modules.group_agent_context import (
+        GroupMemberProfile,
+        build_independent_system_prompt,
+    )
+
+    rt, _, _ = _audit_room(tmp_path, monkeypatch, [])
+    primary = GroupMemberProfile("primary", "Primary", "lead", "", "", (), True)
+    monkeypatch.setattr("jaeger_gateway.runtime_modules.memory_wiki_service.memory_snapshot_block", lambda rt: "snapshot-marker")
+    for allowed, mode, recall in [(False, "on", True), (True, "off", True), (True, "on", False), (True, "on", True)]:
+        monkeypatch.setattr(rt.store.awake, "chat_settings", lambda recall=recall: {"chat_recall": recall})
+        prompt = build_independent_system_prompt(
+            rt, primary, group_name="test", all_members=[primary], owner_label="Owner",
+            effective_mode="natural", allow_owner_recall=allowed,
+            settings=GroupRoomSettings(individual_agent_memory=True, cross_room_memory=mode),
+        )
+        assert ("snapshot-marker" in prompt) == (allowed and mode == "on" and recall)

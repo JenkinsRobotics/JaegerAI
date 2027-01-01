@@ -35,7 +35,7 @@ from ..client_controls import (
 from ..group_settings import GroupRoomSettings
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from ..stream import SessionEventHub
-from .group_progress import group_verdict
+from .group_progress import group_verdict, progress_for
 from .subagent_loop_builder import guard_local_model_port
 from .tool_dispatcher import tools_for_workspace, workspace_for_session
 
@@ -593,6 +593,8 @@ def format_member_action_summary(member: Any, res: Mapping[str, Any]) -> tuple[l
         f"- {member.display_name} (@{member.member_id}) ran: {used_names} "
         f"({int(res.get('ok_tool_calls') or 0)} ok, {int(res.get('failed_tool_calls') or 0)} failed)"
     )
+    if reads := progress_for(member_tools)["reads"]:
+        line += " Successful reads (basenames only): " + ", ".join(reads)
     return member_tools, mut_count, line
 
 

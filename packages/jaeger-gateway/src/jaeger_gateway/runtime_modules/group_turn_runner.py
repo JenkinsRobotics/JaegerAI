@@ -45,6 +45,7 @@ from .group_conversation_manager import (
     is_repetitive_reply,
     parse_participation_decision,
 )
+from .group_coordination import assignment_for
 from .group_parallel_modes import (
     apply_agent_reaction,
     execute_blind_or_consensus_turn,
@@ -466,24 +467,27 @@ def _run_adaptive_discussion_loop(
         tools_allowed = use_tools and not re.search(
             r"\b(?:no tools|without (?:using )?(?:any )?tools|do not use (?:any )?tools)\b", cur_raw, re.IGNORECASE,
         )
-        can_pass = (member.member_id in plan.can_pass_ids) and not bool(triggered_by)
+        assignment = assignment_for(cur_prompt, member, plan, settings)
+        tools_allowed = tools_allowed and settings.agent_config(member.member_id).tool_permission != "disabled"
+        can_pass = not assignment.required and (member.member_id in plan.can_pass_ids) and not bool(triggered_by)
         member_hist = build_member_independent_history(
             rt, session_id, member=member, settings=settings, owner_label=owner_label,
             primary_name=primary_name, effective_prompt=cur_prompt, raw_prompt=cur_raw,
-            current_request_id=request_id, current_round_replies=replies, blind_round=False, reply_to=reply_to,
+            current_request_id=request_id, current_round_replies=replies, blind_round=assignment.blind, reply_to=reply_to,
         )
         sys_prompt = build_independent_system_prompt(
             rt, member, group_name=group_name, group_description=group_description,
             all_members=members, settings=settings, effective_mode=plan.effective_mode,
             owner_label=owner_label, tools_enabled=tools_allowed, can_pass=can_pass,
-            role_directive=plan.role_directives.get(member.member_id, ""), workspace_path=workspace_path,
+            role_directive=assignment.directive, workspace_path=workspace_path,
+            allow_owner_recall=tools_allowed and not offline,
         )
         try:
             res = invoke_group_member(
                 rt, session_id=session_id, generation=generation, hub=hub,
                 member=member, turn_model=turn_model, model_id=model_id,
                 sys_prompt=sys_prompt, turn_history=member_hist, user_request=cur_prompt,
-                prior_actions=prior_actions, prior_mutating_calls=prior_mutating_calls,
+                prior_actions=prior_actions if assignment.share_actions else [], prior_mutating_calls=prior_mutating_calls,
                 explicit_mention=explicit_mentions or bool(triggered_by), use_tools=tools_allowed,
                 client_controls=client_controls, offline=offline, stopped=stopped,
                 peer_followup_from=triggered_by, settings=settings,
@@ -503,7 +507,7 @@ def _run_adaptive_discussion_loop(
             break
         receipt, raw_reply = member_receipt(res or {}, raw_reply)
         complete = receipt["verdict"] == "complete"
-        outcome = parse_participation_decision(raw_reply, allow_silence=settings.allow_silence and (can_pass or len(replies) > 0))
+        outcome = parse_participation_decision(raw_reply, allow_silence=not assignment.required and settings.allow_silence and (can_pass or len(replies) > 0))
         if complete and outcome.decision == "pass":
             passed_agents.append(member.member_id)
             continue
@@ -519,7 +523,7 @@ def _run_adaptive_discussion_loop(
         reply_text = outcome.text if complete else raw_reply
         member_tools, mut_cnt, action_line = format_member_action_summary(member, res or {})
         if (
-            complete and settings.suppress_repetitive and replies and not triggered_by
+            complete and not assignment.required and settings.suppress_repetitive and replies and not triggered_by
             and plan.speaker_selection != "broadcast_roll_call"
             and is_repetitive_reply(reply_text, replies, has_tool_calls=bool(member_tools), allow_disagreements=settings.allow_disagreements)
         ):
