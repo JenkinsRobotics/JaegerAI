@@ -6,7 +6,7 @@ import { classifyMessage, type MessageClassification } from './routine-filter.ts
 
 export type ConnectionState = 'unknown' | 'connecting' | 'open' | 'closed';
 export type ToolStatus = 'running' | 'complete' | 'error';
-export type ToolCall = { callId: string; tool: string; status: ToolStatus; args?: unknown; argsDelta?: string; output?: string; error?: string; durationMs?: number };
+export type ToolCall = { callId: string; tool: string; status: ToolStatus; stoppedByOwner?: boolean; args?: unknown; argsDelta?: string; output?: string; error?: string; durationMs?: number };
 
 /** The reply being streamed. Answer and reasoning are appended separately; tool calls pair up by callId. */
 export type ReplyDraft = { requestId: string; kind: string; prompt?: string; answer: string; reasoning: string; tools: ToolCall[] };
@@ -114,7 +114,7 @@ function toMessageRow(m: HistoryMessage, classification: Exclude<MessageClassifi
 
 function finishDraft(draft: ReplyDraft, status: ReplyStatus, error?: string): ReplyRow {
   const tools = status === 'stopped' ? draft.tools.map((t): ToolCall =>
-    t.status === 'running' ? { ...t, status: 'error', error: 'Stopped by owner' } : t) : draft.tools;
+    t.status === 'running' ? { ...t, status: 'error', stoppedByOwner: true, error: 'Stopped by owner' } : t) : draft.tools;
   return { kind: 'reply', id: `reply:${draft.requestId}`, requestId: draft.requestId, answer: draft.answer, reasoning: draft.reasoning, tools, status, error, prompt: draft.prompt };
 }
 

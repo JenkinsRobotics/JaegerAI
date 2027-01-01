@@ -13,7 +13,7 @@ import { parseCoordinationMetadata } from './coordination-model.ts';
 import { summarize } from './format.ts';
 import { extractToolFiles, formatToolArgs, formatToolDuration, hasDisplayArgs } from './tool-card-model.ts';
 import type { Gateway, MessageReactionEntry, RequestDecision, SessionDiffInfo, SubagentRun } from '../gateway/index.ts';
-import { activitySummary } from './activity-summary.ts';
+import { activityStatus, activitySummary } from './activity-summary.ts';
 import { AgentBlobAvatar } from './AgentBlobAvatar.tsx';
 import { GroupTypingStrip } from './GroupRoomControls.tsx';
 import { AlertPillRow, CheckpointPill, CopyMeta, ModelReceipt } from './ReplyDetails.tsx';
@@ -681,7 +681,7 @@ function ActivityCard({ tools, onOpenReview }: { tools: ToolCall[]; onOpenReview
   </div>;
   if (tools.length === 1 || tools.some(t => t.status === 'running' ||
       t.tool === 'supervised_browser' || t.tool === 'open_in_browser')) return cards;
-  const states = tools.map(tool => tool.status);
+  const states = tools.map(activityStatus);
   return (
     <details className="nx-activity" data-failed={states.includes('error')}>
       <summary><span aria-live="polite">{activitySummary(states)}</span></summary>
@@ -692,7 +692,8 @@ function ActivityCard({ tools, onOpenReview }: { tools: ToolCall[]; onOpenReview
 
 export function ToolCard({ tool, onOpenReview }: { tool: ToolCall; onOpenReview?: () => void }) {
   const [expanded, setExpanded] = useState(false);
-  const label = tool.status === 'running' ? 'Running' : tool.status === 'error' ? 'Failed' : 'Done';
+  const status = activityStatus(tool);
+  const label = { running: 'Running', error: 'Failed', complete: 'Done', stopped: 'Stopped' }[status];
   const view = useContext(View);
   const localBrowser = useLocalBrowser();
   const watch = ['open_in_browser', 'supervised_browser'].includes(tool.tool)
@@ -710,7 +711,7 @@ export function ToolCard({ tool, onOpenReview }: { tool: ToolCall; onOpenReview?
   const drawerId = 'nx-tool-drawer-' + tool.callId.replace(/[^a-zA-Z0-9_-]/g, '_');
 
   return (
-    <div className={'nx-chat-tool nx-chat-tool-' + tool.status + (expanded ? ' nx-chat-tool-expanded' : '')}>
+    <div className={'nx-chat-tool nx-chat-tool-' + status + (expanded ? ' nx-chat-tool-expanded' : '')}>
       <div className="nx-chat-tool-header">
         <button
           type="button"
@@ -728,7 +729,7 @@ export function ToolCard({ tool, onOpenReview }: { tool: ToolCall; onOpenReview?
           {durationLabel ? <span className="nx-chat-tool-duration">{durationLabel}</span> : null}
           {argsSummary && tool.status === 'running' ? <span className="nx-chat-tool-detail">{argsSummary}</span> : null}
           {tool.status !== 'running' && tool.output ? <span className="nx-chat-tool-detail">{summarize(tool.output)}</span> : null}
-          {tool.status !== 'running' && !tool.output && tool.error ? <span className="nx-chat-tool-detail nx-chat-tool-error-inline">{summarize(tool.error)}</span> : null}
+          {status === 'error' && !tool.output && tool.error ? <span className="nx-chat-tool-detail nx-chat-tool-error-inline">{summarize(tool.error)}</span> : null}
         </button>
         {watch && <button type="button" className="jg-popout-btn" onClick={watch}>
           <PanelRight size={11} aria-hidden="true" /> Watch browser
@@ -769,8 +770,8 @@ export function ToolCard({ tool, onOpenReview }: { tool: ToolCall; onOpenReview?
           ) : null}
           {tool.error ? (
             <div className="nx-chat-tool-section">
-              <div className="nx-chat-tool-section-label nx-chat-tool-section-label-error">Error</div>
-              <pre className="nx-chat-tool-pre nx-chat-tool-pre-error">{tool.error}</pre>
+              <div className={status === 'stopped' ? 'nx-chat-tool-section-label' : 'nx-chat-tool-section-label nx-chat-tool-section-label-error'}>{status === 'stopped' ? 'Stop details' : 'Error'}</div>
+              <pre className={status === 'stopped' ? 'nx-chat-tool-pre' : 'nx-chat-tool-pre nx-chat-tool-pre-error'}>{tool.error}</pre>
             </div>
           ) : null}
           {!hasDrawerContent ? <div className="nx-chat-tool-empty">No additional details recorded.</div> : null}
