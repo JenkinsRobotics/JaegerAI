@@ -23,12 +23,13 @@ def smoke(page, url):
     page.locator('.jg-nav-row[title="Chats"]').click()
     field = page.locator('.nx-chat-input:visible').first
     expect(field).to_be_visible()
-    for w,h,k in [(390,844,345),(844,390,195)]:
+    for w,h,k in [(390,844,345),(844,390,195),(440,640,351),(293,427,234)]:
         page.set_viewport_size(dict(width=w,height=h))
         page.wait_for_timeout(300)
         # Offline fixture: enable local keystrokes only; never submit.
         field.evaluate("el => el.disabled = false")
         field.focus()
+        assert field.evaluate('el => parseFloat(getComputedStyle(el).fontSize)') >= 16, (w, h)
         page.keyboard.type('typing')
         for height in (k,0):
             page.evaluate("""height => window.dispatchEvent(new CustomEvent('jaeger:ios-keyboard',

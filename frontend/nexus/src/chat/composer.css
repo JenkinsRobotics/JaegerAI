@@ -333,7 +333,7 @@
 
 @media (max-width: 960px) {
   /* Keep focus from triggering automatic magnification in the cover WebView. */
-  #root .nx-chat .nx-chat-composer-row > .nx-chat-input { font-size: 16px; }
+  #root .nx-chat .nx-chat-composer .nx-chat-composer-row > .nx-chat-input { font-size: 16px; }
 }
 
 /* Short cover landscape leaves as little as 130px for the conversation.
