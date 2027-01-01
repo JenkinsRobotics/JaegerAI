@@ -1,3 +1,4 @@
+import { workflowActive } from '../gateway/plugin-pages.ts';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type {
   MailStewardActionType,
@@ -32,7 +33,7 @@ function formatTimestamp(iso: string | null | undefined): string {
   }
 }
 
-export default function Page({ gateway }: TabProps) {
+export default function Page({ gateway, open }: TabProps) {
   const [settings, setSettings] = useState<MailStewardSettings | null>(null);
   const [runState, setRunState] = useState<MailStewardRunState | null>(null);
   const [ledger, setLedger] = useState<MailStewardLedgerResult | null>(null);
@@ -45,6 +46,7 @@ export default function Page({ gateway }: TabProps) {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
+  const [inactive, setInactive] = useState(false);
   const available = Boolean(
     gateway.getMailStewardSettings
       && gateway.getMailStewardStatus
@@ -91,6 +93,13 @@ export default function Page({ gateway }: TabProps) {
     setError('');
     setDiscoveryError('');
     try {
+      const catalog = await gateway.listPlugins?.();
+      if (!workflowActive(catalog?.plugins, 'mail-manager')) {
+        setInactive(true);
+        setDraft(null);
+        return;
+      }
+      setInactive(false);
       const [loadedSettings, statusSnap, ledgerRes, discOutcome] = await Promise.all([
         gateway.getMailStewardSettings(),
         gateway.getMailStewardStatus(),
@@ -289,6 +298,17 @@ export default function Page({ gateway }: TabProps) {
         </div>
       </section>
     );
+  }
+
+  if (inactive && !loading && !error) {
+    return <section>
+      <h2>Automated Email Management</h2>
+      <div className="ns-card"><div className="ns-line">
+        <p role="status">Install and enable Mail Manager in Extensions to manage email here.</p>
+        <button type="button" onClick={() => open('plugins')}>Open Plugins</button>
+        <button type="button" onClick={() => void refresh()}>Check again</button>
+      </div></div>
+    </section>;
   }
 
   if (loading && !draft) {
