@@ -618,14 +618,15 @@ class TaskBoard(TaskBoardPlansMixin, TaskBoardActivityMixin, TaskBoardReviewsMix
                         ("ready" if met else "waiting", now, item_id),
                     )
             elif act == "cancel":
-                if item.state not in BOARD_OPEN_STATES:
+                dismiss_failure = is_owner and item.state == "failed"
+                if item.state not in BOARD_OPEN_STATES and not dismiss_failure:
                     raise BoardError("board_bad_move", f"Item is already {item.state}")
                 conn.execute(
                     """UPDATE board_items
                        SET state = 'cancelled', holder = '', holder_since = 0.0, question = '',
                            later_at = NULL, later_note = '', result = ?, updated_at = ?
                        WHERE item_id = ?""",
-                    (str(text or "Cancelled")[:1000], now, item_id),
+                    (item.result if dismiss_failure else str(text or "Cancelled")[:1000], now, item_id),
                 )
             elif act == "reopen":
                 self._reopen_item_locked(conn, item, now)

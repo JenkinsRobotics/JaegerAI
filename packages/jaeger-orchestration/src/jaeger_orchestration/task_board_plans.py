@@ -301,6 +301,12 @@ class TaskBoardPlansMixin:
                         ts,
                     ),
                 )
+                conn.execute(
+                    """UPDATE board_notifications SET read_at = ?
+                       WHERE item_id = ? AND recipient = 'owner'
+                         AND event_type = 'goal.orphaned_blocker' AND read_at IS NULL""",
+                    (ts, marker),
+                )
                 resolved.append(gid)
             conn.commit()
         return resolved

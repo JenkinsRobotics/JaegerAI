@@ -840,3 +840,24 @@ def test_suggested_project_plan_summary_includes_stored_steps(tmp_path: Path) ->
     assert dismissed_view["steps"][0]["key"] == "d1"
     assert "qa" not in summary["owners"]
     assert "swe" in summary["owners"]
+
+
+def test_owner_can_dismiss_failed_board_item(tmp_path: Path) -> None:
+    board = TaskBoard(tmp_path)
+    item = board.add_item(title="Check release")
+    board.move(item.item_id, "take", bot_id="swe")
+    board.move(item.item_id, "failed", text="NO-GO")
+    with pytest.raises(BoardError):
+        board.move(item.item_id, "cancel", actor_kind="bot", actor_id="swe")
+    archived = board.move(item.item_id, "cancel", actor_kind="owner", text="Dismiss")
+    assert archived.state == "cancelled"
+    assert archived.result == "NO-GO"
+
+
+def test_resolved_goal_clears_only_its_unread_warning(tmp_path: Path) -> None:
+    board = TaskBoard(tmp_path)
+    for gid in ("old", "active"):
+        board.record_orphan_blocker(gid, "missing")
+    board.resolve_cleared_orphan_blockers(["active"])
+    assert {n["item_id"] for n in _orphan_notes(board) if not n["read"]} == {"goal:active"}
+    assert len(_orphan_notes(board)) == 2
