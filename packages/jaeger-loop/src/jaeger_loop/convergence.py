@@ -15,6 +15,7 @@ from jaeger_contracts import ToolResult
 
 from .inline_checks import inline_check
 from .read_budget import ReadBudget
+from .request_scope import after_scope
 from .task_evidence import TaskEvidence
 from .verification_commands import (
     missing_pytest,
@@ -79,6 +80,12 @@ _CODE_EXTENSIONS = frozenset({
 _TEST_REQUEST = re.compile(
     r"\b(?:verify|run (?:the |these |its |your |all |unit |targeted )*(?:tests?|checks?|them)\b"
     r"|test (?:it|both|the (?:change|fix|result)))\b", re.IGNORECASE,
+)
+# A request for actual execution may involve inspection without any edits.
+_RUN_SUITE = re.compile(
+    r"(?:^|[.!?;]\s+|\band\s+)(?:(?:can|could|would) you )?(?:please )?run "
+    r"(?:(?:the|these|all|focused|targeted|unit|regression|integration) ){0,4}tests?\b",
+    re.IGNORECASE,
 )
 _SKIP_TESTS = re.compile(
     r"\b(?:(?:do not|don't|never) (?:run|test|verify)|(?:skip|without running) (?:the )?(?:tests?|checks?))\b",
@@ -264,6 +271,8 @@ class TaskConvergenceController:
     def reset(self, prompt: str = "") -> None:
         self._verify_guard.reset()
         self._skip_tests = bool(_SKIP_TESTS.search(prompt))
+        self._inspect_run_pending = not self._skip_tests and bool(_RUN_SUITE.search(after_scope(prompt)))
+        self._inspected_source = False
         self._check_requested = not self._skip_tests and bool(_TEST_REQUEST.search(prompt))
         self._individual_checks = bool(re.search(
             r"\b(?:one at a time|individually|separately|one by one|separate commands)\b", prompt, re.IGNORECASE,
@@ -356,6 +365,11 @@ class TaskConvergenceController:
                 shell_receipt=shell_receipt, allow_runner_change=self._allow_runner_change,
             )
         name = (tool_name or "").strip().lower()
+        if name == "read_file" and ok:
+            self._inspected_source = True
+        if name in _VERIFY_TOOLS or name.startswith("pty_") or name == "remote_exec":
+            # Even a denied attempt is terminal for this reminder. Never replay it.
+            self._inspect_run_pending = False
         group_checks = (
             verify_edits and self._check_requested and self.needs_verification
             and not self._individual_checks and has_verify_tool and not self.evidence.command
@@ -640,6 +654,7 @@ class TaskConvergenceController:
         has_edit_tool: bool = True,
         verify_edits: bool = True,
         has_browser_verify: bool = False,
+        has_shell: bool = True,
     ) -> str | None:
         """Check missing requested artifacts, unverified code edits, and multi-file self-critique."""
         if self.finish_nudges_used >= self._max_finish_nudges:
@@ -648,6 +663,17 @@ class TaskConvergenceController:
         if repair:
             self.finish_nudges_used += 1
             return repair
+        if (
+            self._inspect_run_pending and self._inspected_source and not self.mutated_files
+            and has_verify_tool and has_shell and not self.evidence.command
+        ):
+            self._inspect_run_pending = False
+            self.finish_nudges_used += 1
+            return (
+                "The user requested a test run. Reading the source did not execute it. "
+                "If permitted, use shell to run the relevant tests directly and report the result. "
+                "Preserve the requested scope. If blocked, explain why without claiming a run."
+            )
         # The user's exact check (which may be a custom script) has its own stricter receipt.
         verify_nudge = self._verify_guard.maybe_nudge(
             has_verify_tool=has_verify_tool and verify_edits and not self.evidence.command and not self._skip_tests,

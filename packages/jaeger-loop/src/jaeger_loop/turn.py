@@ -39,7 +39,6 @@ from .verification_receipt import TurnVerificationReceipt
 if TYPE_CHECKING:
     from .loop import AgentLoop
 
-
 logger = logging.getLogger(__name__)
 _TOOL_TEXT = re.compile(r"<(?:ai:)?tool_call>\s*(?:<function=|<function_name>|\{)", re.IGNORECASE)
 
@@ -450,6 +449,7 @@ def _maybe_turn_end_nudge(
     has_edit_tool: bool,
     has_verify_tool: bool,
     has_browser_verify: bool = False,
+    has_shell: bool = False,
     lsp_checked: list[bool],
     quality_checked: list[bool] | None = None,
     quality_baseline: Mapping[str, Mapping[tuple[str, str, str], int]] | None = None,
@@ -464,7 +464,7 @@ def _maybe_turn_end_nudge(
         has_edit_tool=has_edit_tool,
         has_verify_tool=has_verify_tool,
         verify_edits=loop._verify_after_edit,
-        has_browser_verify=has_browser_verify,
+        has_browser_verify=has_browser_verify, has_shell=has_shell,
     )
     if nudge:
         loop._emit("turn.verify_nudge", {"step": step, "files": list(convergence.mutated_files)})
@@ -704,7 +704,7 @@ def execute_turn(
                 if step < total_steps:
                     if nudge := _maybe_turn_end_nudge(
                         loop, ctx, convergence, step=step, has_edit_tool=has_edit_tool,
-                        has_verify_tool=has_verify_tool, has_browser_verify=has_browser_verify,
+                        has_verify_tool=has_verify_tool, has_browser_verify=has_browser_verify, has_shell=has_shell,
                         lsp_checked=lsp_checked, quality_checked=quality_checked, quality_baseline=quality_baseline,
                     ):
                         ctx.messages.append({"role": "user", "content": nudge, "_synthetic_nudge": True})
