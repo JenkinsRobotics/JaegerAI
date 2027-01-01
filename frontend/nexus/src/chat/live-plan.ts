@@ -17,6 +17,7 @@ export type LivePlanSummary = {
   total: number;
   steps: LivePlanStep[];
   explicitChecklist?: boolean;
+  replyPending: boolean;
 };
 
 const FILE_TOOL_RE = /^(?:read_file|edit_file|write_file|apply_patch|create_file|delete_file|list_dir|search_files|diff)$/i;
@@ -59,6 +60,7 @@ export function buildLivePlan(
       total: steps.length,
       steps,
       explicitChecklist: true,
+      replyPending: Boolean(pending),
     };
   }
 
@@ -104,10 +106,22 @@ export function buildLivePlan(
   const active = steps.find((s) => s.state === 'active') ?? steps[steps.length - 1];
   return {
     headline: active.title,
+    replyPending: Boolean(pending),
     completed,
     total: steps.length,
     steps,
   };
+}
+
+/** Completed steps can still be followed by more tools or a final reply. */
+export function planStatus(plan: LivePlanSummary | null, estopActive = false): string {
+  if (estopActive) return 'E-Stop latched';
+  if (!plan) return 'Pending';
+  if (plan.steps.some(step => step.state === 'active')) return 'Progress';
+  if (plan.steps.some(step => step.state === 'failed')) return 'Failed';
+  if (plan.steps.some(step => step.state === 'paused')) return 'Paused';
+  if (plan.completed !== plan.total) return 'Pending';
+  return plan.replyPending ? 'Reply in progress' : 'Complete';
 }
 
 export type PopOutTarget = {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   TRUST_TIERS,
   buildLivePlan,
+  planStatus,
   extractSafeCodePath,
   inferPopOutTarget,
   isFullAccessMode,
@@ -14,6 +15,25 @@ import type { SessionDiffInfo } from '../gateway/index.ts';
 
 test('buildLivePlan returns null when idle with no active subagents', () => {
   assert.equal(buildLivePlan({ pending: null, turnState: null }, []), null);
+});
+
+test('finished tools and checklists cannot claim completion before the reply settles', () => {
+  const pending: ReplyDraft = {
+    requestId: 'audit', kind: 'chat', reasoning: '', answer: '',
+    tools: [{ callId: 't1', tool: 'read_file', status: 'complete' }],
+  };
+  const tools = buildLivePlan({ pending, turnState: null });
+  const checklist = buildLivePlan({
+    pending, turnState: null, todoRequestId: 'audit',
+    todoSteps: [{ id: 'step', title: 'Read file', status: 'done' }],
+  });
+  for (const plan of [tools, checklist]) {
+    assert.ok(plan);
+    assert.equal(plan.completed, plan.total);
+    assert.equal(planStatus(plan), 'Reply in progress');
+    assert.equal(planStatus(plan, true), 'E-Stop latched');
+    assert.equal(planStatus({ ...plan, replyPending: false }), 'Complete');
+  }
 });
 
 test('buildLivePlan builds checklist from real streaming tool calls', () => {
