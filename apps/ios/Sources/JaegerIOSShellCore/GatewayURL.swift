@@ -20,6 +20,7 @@ public enum GatewayURL {
         case missingHost
         case embeddedCredentials
         case insecureRemoteHost
+        case loopbackOnRemoteClient
     }
 
     static let loopbackHosts: Set<String> = ["127.0.0.1", "localhost", "::1", "[::1]"]

@@ -312,6 +312,17 @@ final class GatewayConfigTests: XCTestCase {
         XCTAssertEqual(try config.activeGatewayURL().absoluteString, "https://hub.example.ts.net:8445/?host=ios")
     }
 
+    func testRemoteBundleIgnoresOldSimulatorPreference() throws {
+        let defaults = makeDefaults()
+        defaults.set(GatewayURL.defaultGateway, forKey: GatewayConfig.configuredURLKey)
+        let config = GatewayConfig(defaults: defaults, defaultRaw: "https://hub.example.ts.net:8445/")
+        XCTAssertEqual(try config.activeGatewayURL().host, "hub.example.ts.net")
+        XCTAssertEqual(config.editableGatewayString(), "https://hub.example.ts.net:8445/")
+        XCTAssertThrowsError(try config.saveGateway(GatewayURL.defaultGateway))
+        let simulator = GatewayConfig(defaults: makeDefaults())
+        XCTAssertTrue(GatewayURL.isLoopback(try simulator.activeGatewayURL()))
+    }
+
     func testRejectsInsecureRemoteSave() {
         let defaults = makeDefaults()
         let config = GatewayConfig(defaults: defaults)
@@ -343,5 +354,11 @@ final class GatewayConfigTests: XCTestCase {
         let ipadConfig = GatewayConfig(defaults: ipadDefaults, cloud: cloud)
         XCTAssertEqual(try ipadConfig.activeGatewayURL().absoluteString, "https://my-mac.example.ts.net:8445?host=ios")
         XCTAssertTrue(ipadConfig.savedGateways().contains("https://my-mac.example.ts.net:8445"))
+
+        // A stale simulator record from another device must not replace a real hub.
+        cloud.set(GatewayURL.defaultGateway, forKey: GatewayConfig.configuredURLKey)
+        let upgraded = GatewayConfig(defaults: ipadDefaults, cloud: cloud, defaultRaw: "https://hub.example.ts.net:8445/")
+        XCTAssertEqual(try upgraded.activeGatewayURL().host, "my-mac.example.ts.net")
+        XCTAssertFalse(upgraded.pullFromCloud())
     }
 }

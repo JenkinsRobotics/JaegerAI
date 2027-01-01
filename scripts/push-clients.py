@@ -154,6 +154,7 @@ def push_ipad(
     validated = validate_gateway_url(gateway_url)
     from scripts import ios_signing
 
+    ios_signing.device_gateway(validated)
     if not team_id.strip() or not udid.strip():
         raise RuntimeError("A device and Apple Developer Team ID are required.")
     if dry_run:

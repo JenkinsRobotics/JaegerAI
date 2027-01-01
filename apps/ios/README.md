@@ -50,7 +50,7 @@ core module built for the simulator (a single combined invocation cannot see the
 ## Gateway URL
 
 `Info.plist` → `JaegerGatewayURL` (default `http://127.0.0.1:8790/`, fine for the
-Simulator). On a physical device use the Mac's Tailscale HTTPS URL.
+Simulator). For physical installs, build with the Mac’s private Tailscale HTTPS URL using the staged installer. Loopback on a phone points to the phone itself. The installer verifies the signed app’s embedded address and refuses to install a simulator build. A remotely configured app ignores old loopback preferences, including values synced from iCloud.
 
 ## Not yet verified
 

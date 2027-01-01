@@ -1,6 +1,7 @@
 """Stage Jaeger's iOS project privately and verify the app and both extensions."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import plistlib
 import re
@@ -8,6 +9,7 @@ import shutil
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 APP = "com.jenkinsrobotics.jaeger.ios"
 THEME = Path("packages/jaeger-design-tokens/dist/JaegerTheme.swift")
@@ -30,6 +32,30 @@ def run(*args: str, cwd: Path | None = None, timeout: int = 60) -> bytes:
             raise SigningError("Unlock the device")
         raise SigningError(f"{args[0]} failed (exit {proc.returncode})")
     return proc.stdout
+
+
+def device_gateway(raw: str | None) -> str:
+    """Physical devices cannot reach the Mac through the simulator fallback."""
+    try:
+        parsed = urlsplit((raw or "").strip())
+        host = (parsed.hostname or "").lower().rstrip(".")
+        port = parsed.port
+    except ValueError as exc:
+        raise SigningError("Malformed physical device Gateway") from exc
+    if (parsed.scheme != "https" or not host or parsed.username is not None or parsed.password is not None
+            or host == "localhost" or host.endswith(".localhost") or port == 0):
+        raise SigningError("Choose a remote HTTPS Gateway for the physical device")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        if re.fullmatch(r"[0-9.]+", host):
+            raise SigningError("Invalid physical device Gateway") from None
+    else:
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        if address.is_loopback or address.is_unspecified:
+            raise SigningError("The physical device Gateway cannot be loopback")
+    return (raw or "").strip()
 
 
 def stage(source: Path, work: Path, gateway: str | None, app: str = APP) -> Path:
@@ -87,6 +113,7 @@ def inspect_bundle(bundle: Path, device: str, team: str, app: str = APP) -> dict
 
 def build(source: Path, work: Path, device: str, team: str, gateway: str | None = None,
           app: str = APP) -> tuple[Path, dict[str, float]]:
+    gateway = device_gateway(gateway)
     project = stage(source, work, gateway, app)
     run("xcodegen", "generate", cwd=project)
     derived = work / "DerivedData"
@@ -96,6 +123,8 @@ def build(source: Path, work: Path, device: str, team: str, gateway: str | None 
         "-derivedDataPath", str(derived), f"DEVELOPMENT_TEAM={team}", "CODE_SIGN_STYLE=Automatic",
         "-allowProvisioningUpdates", "-jobs", "2", "build", cwd=project, timeout=480)
     bundle = derived / "Build/Products/Debug-iphoneos/JaegerIOS.app"
+    if plistlib.loads((bundle / "Info.plist").read_bytes()).get("JaegerGatewayURL") != gateway:
+        raise SigningError("Built Gateway does not match the requested server")
     return bundle, inspect_bundle(bundle, device, team, app)
 
 
@@ -112,6 +141,7 @@ def installed(device: str, app: str = APP) -> dict | None:
 
 def install(bundle: Path, device: str, app: str = APP) -> dict:
     info = plistlib.loads((bundle / "Info.plist").read_bytes())
+    device_gateway(info.get("JaegerGatewayURL"))
     device_command(device, "install", "app", str(bundle))
     row = installed(device, app)
     if not row or (row["version"], str(row["bundleVersion"])) != (

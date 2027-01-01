@@ -52,3 +52,10 @@ def test_reject_partial_or_mismatched_signing(field):
         }[field]
     with pytest.raises(ios.SigningError):
         ios.validate(data, ios.APP, "TEAM", "phone", NOW)
+
+
+@pytest.mark.parametrize("url", [None, "", "http://127.0.0.1:8790/", "https://localhost/", "https://[::1]",
+                                  "http://hub.example/", "https://someone@hub.example/"])
+def test_device_build_rejects_simulator_or_unsafe_gateway(url):
+    with pytest.raises(ios.SigningError):
+        ios.device_gateway(url)

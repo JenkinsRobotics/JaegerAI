@@ -171,6 +171,8 @@ final class GatewayConnectViewController: UIViewController, UITextFieldDelegate 
         } catch let error as GatewayURL.ValidationError {
             statusLabel.isHidden = false
             switch error {
+            case .loopbackOnRemoteClient:
+                statusLabel.text = "This address points to this device. Use your Mac’s HTTPS Gateway address."
             case .insecureRemoteHost:
                 statusLabel.text = "Remote Gateways must use https:// (for example, over Tailscale Serve)."
             case .embeddedCredentials:

@@ -35,6 +35,18 @@ public final class GatewayConfig {
         pullFromCloud()
     }
 
+    // A simulator preference can survive an in-place upgrade or return via iCloud.
+    // Keep explicit remote choices, but never let loopback mask a real bundled hub.
+    private func acceptedServer(_ raw: String) throws -> URL {
+        let server = try GatewayURL.configuredServer(raw)
+        if GatewayURL.isLoopback(server), let defaultRaw,
+           let bundled = try? GatewayURL.configuredServer(defaultRaw),
+           !GatewayURL.isLoopback(bundled) {
+            throw GatewayURL.ValidationError.loopbackOnRemoteClient
+        }
+        return server
+    }
+
     /// Convenience factory used by the iOS/iPadOS app with live iCloud Key-Value sync enabled.
     public static func withICloudSync(defaultRaw: String? = nil) -> GatewayConfig {
         GatewayConfig(defaults: .standard, cloud: NSUbiquitousKeyValueStore.default, defaultRaw: defaultRaw)
@@ -49,7 +61,7 @@ public final class GatewayConfig {
         var activeChanged = false
 
         if let cloudURL = cloud.string(forKey: Self.configuredURLKey),
-           let parsed = try? GatewayURL.configuredServer(cloudURL) {
+           let parsed = try? acceptedServer(cloudURL) {
             let normalized = parsed.absoluteString
             let current = defaults.string(forKey: Self.configuredURLKey)
             if current != normalized {
@@ -57,7 +69,7 @@ public final class GatewayConfig {
                 activeChanged = true
             }
         } else if let localURL = defaults.string(forKey: Self.configuredURLKey),
-                  let parsed = try? GatewayURL.configuredServer(localURL) {
+                  let parsed = try? acceptedServer(localURL) {
             // Seed iCloud from an existing local configuration on first upgrade.
             cloud.set(parsed.absoluteString, forKey: Self.configuredURLKey)
             cloud.synchronize()
@@ -69,7 +81,7 @@ public final class GatewayConfig {
             var merged: [String] = []
             var seen = Set<String>()
             for raw in localHistory + cloudHistory {
-                if let parsed = try? GatewayURL.configuredServer(raw),
+                if let parsed = try? acceptedServer(raw),
                    seen.insert(parsed.absoluteString).inserted {
                     merged.append(parsed.absoluteString)
                 }
@@ -83,7 +95,7 @@ public final class GatewayConfig {
     /// Returns the active Gateway URL (with `?host=ios` marker).
     public func activeGatewayURL() throws -> URL {
         if let saved = defaults.string(forKey: Self.configuredURLKey),
-           let parsed = try? GatewayURL.configuredServer(saved) {
+           let parsed = try? acceptedServer(saved) {
             return GatewayURL.withHostMarker(parsed)
         }
         return try GatewayURL.resolve(defaultRaw)
@@ -92,10 +104,10 @@ public final class GatewayConfig {
     /// Returns the raw display string (without the internal `?host=ios` marker) for editing.
     public func editableGatewayString() -> String {
         if let saved = defaults.string(forKey: Self.configuredURLKey),
-           let parsed = try? GatewayURL.configuredServer(saved) {
+           let parsed = try? acceptedServer(saved) {
             return parsed.absoluteString
         }
-        if let raw = defaultRaw, let parsed = try? GatewayURL.configuredServer(raw) {
+        if let raw = defaultRaw, let parsed = try? acceptedServer(raw) {
             return parsed.absoluteString
         }
         return GatewayURL.defaultGateway
@@ -105,7 +117,7 @@ public final class GatewayConfig {
     /// returning the resolved URL with `?host=ios`.
     @discardableResult
     public func saveGateway(_ raw: String) throws -> URL {
-        let server = try GatewayURL.configuredServer(raw)
+        let server = try acceptedServer(raw)
         let normalized = server.absoluteString
         defaults.set(normalized, forKey: Self.configuredURLKey)
         var history = defaults.stringArray(forKey: Self.savedURLsKey) ?? []
@@ -129,7 +141,7 @@ public final class GatewayConfig {
         var list: [String] = []
         var seen = Set<String>()
         func add(_ raw: String?) {
-            guard let raw, let parsed = try? GatewayURL.configuredServer(raw) else { return }
+            guard let raw, let parsed = try? acceptedServer(raw) else { return }
             let normalized = parsed.absoluteString
             if seen.insert(normalized).inserted {
                 list.append(normalized)

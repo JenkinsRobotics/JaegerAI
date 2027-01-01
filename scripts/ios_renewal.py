@@ -112,7 +112,7 @@ def enroll(name: str, device: str, bundle: Path) -> dict:
         "installation": stamp,
         "expires": dates,
         "status": "Enrolled",
-        "gateway": info.get("JaegerGatewayURL"),
+        "gateway": ios.device_gateway(info.get("JaegerGatewayURL")),
     }
 
 
