@@ -1,6 +1,7 @@
 // Renders the parser's tree from markdown.ts with plain React elements. There is no HTML string anywhere in this
 // module, so nothing from a reply can become markup. Code blocks get a language label and a Copy button.
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Diagram } from '../diagrams/Diagram.tsx';
 import { Check, Copy, PanelRight } from 'lucide-react';
 import { parseMarkdown, type MdBlock, type MdInline } from './markdown.ts';
 
@@ -8,7 +9,7 @@ export const MarkdownImages = createContext(true);
 
 const OpenBeside = createContext<((url: string) => void) | null>(null);
 export function Markdown({ text, className, onPopOut, streaming, allowHttp = false, onOpenBeside = null }: { streaming?: boolean; allowHttp?: boolean; onOpenBeside?: ((url: string) => void) | null; text: string; className?: string; onPopOut?: (lang: string, code: string) => void }) {
-  const blocks = useMemo(() => parseMarkdown(text, allowHttp), [text, allowHttp]);
+  const blocks = useMemo(() => parseMarkdown(text, allowHttp, true), [text, allowHttp]);
   return <OpenBeside.Provider value={onOpenBeside}><div aria-busy={streaming} className={className ?? 'nx-chat-markdown'}>{blocks.map((block, i) => <BlockView key={i} block={block} onPopOut={onPopOut} />)}</div></OpenBeside.Provider>;
 }
 
@@ -30,6 +31,8 @@ function BlockView({ block, onPopOut }: { block: MdBlock; onPopOut?: (lang: stri
         ? <ol className="nx-chat-list" start={block.start}>{items}</ol>
         : <ul className="nx-chat-list">{items}</ul>;
     }
+    case 'diagram':
+      return <Diagram key={block.code} source={block.code} onPopOut={onPopOut} />;
     case 'code':
       return <CodeBlock lang={block.lang} code={block.code} onPopOut={onPopOut} />;
     case 'image':

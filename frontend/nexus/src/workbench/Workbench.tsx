@@ -1,3 +1,4 @@
+import { SupervisedView } from '../browser/SupervisedView.tsx';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Gateway } from '../gateway/index.ts';
@@ -39,6 +40,8 @@ export type WorkbenchProps = {
   gateway: Gateway;
   sid: string | null;
   browserUrl: string | null;
+  browserRequestSeq?: number;
+  onBrowserHandled?: (seq:number) => void;
   // Registered panel contents
   chat: ReactNode;
   overview?: ReactNode;
@@ -168,7 +171,7 @@ export function Workbench({
   onRevealConsumed,
   gateway,
   sid,
-  browserUrl,
+  browserUrl, browserRequestSeq, onBrowserHandled,
   chat,
   overview,
   logs,
@@ -191,6 +194,13 @@ export function Workbench({
   const [railFolded, setRailFolded] = useState(false);
   const [responsiveActiveTabId, setResponsiveActiveTabId] = useState<string | undefined>(undefined);
   const [responsiveRatio, setResponsiveRatio] = useState<number | undefined>(undefined);
+
+  // Preserve the supervised view across responsive tree projections, just like chat.
+  const browserPortal = useMemo(() => {
+    const el = document.createElement('div');
+    el.className = 'jg-watch-host';
+    return el;
+  }, []);
 
   // Persistent DOM container for ChatModule so tree shape changes NEVER unmount ChatModule.
   const chatPortalEl = useMemo(() => {
@@ -291,11 +301,8 @@ export function Workbench({
       case 'terminal':
         return api ? <Shell api={api} key={sid ?? 'default'} sid={sid} /> : <p className="nx-zone-empty">Terminal unavailable.</p>;
       case 'browser':
-        return browserUrl ? (
-          <iframe src={browserUrl} title="Browser" sandbox="allow-scripts allow-same-origin allow-forms" style={{ width: '100%', height: '100%', border: 0, background: '#fff' }} />
-        ) : (
-          <p className="nx-zone-empty">No page opened. Open a link from a chat to show it here.</p>
-        );
+        return sid ? <ChatPortalSlot portalEl={browserPortal} />
+          : <p className="nx-zone-empty">Select a chat to start supervised browsing.</p>;
       case 'logs':
         return logs;
       case 'routines':
@@ -369,6 +376,11 @@ export function Workbench({
             onClick={handleToggleRight}>×</button>}
         </div>
         {createPortal(chat, chatPortalEl)}
+        {sid && containsPanel(effectiveTree, 'browser') && createPortal(
+          <SupervisedView key={sid} gateway={gateway} sessionId={sid}
+            requestedUrl={browserUrl} requestSeq={browserRequestSeq} onHandled={onBrowserHandled} />,
+          browserPortal,
+        )}
       </div>
     </View.Provider>
   );

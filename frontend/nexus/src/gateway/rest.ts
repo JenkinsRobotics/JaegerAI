@@ -3536,11 +3536,12 @@ export class RestClient {
   async executeSupervisedBrowserAction(sessionId: string, input: BrowserActionInput): Promise<BrowserActionResult> {
     const sid = sessionId.trim();
     if (!sid) throw new Error('Session id is required.');
-    const validActions: BrowserActionName[] = ['open', 'observe', 'scroll', 'screenshot', 'click', 'type'];
+    const validActions: BrowserActionName[] = ['pause', 'resume', 'select', 'back', 'forward', 'reload', 'resize', 'open', 'observe', 'scroll', 'screenshot', 'click', 'type'];
     if (!validActions.includes(input.action)) {
       throw new Error('Action must be one of ' + validActions.join(', ') + '.');
     }
     const payload: Json = { action: input.action };
+    if (input.page_id) payload.page_id = input.page_id;
     if (input.direction !== undefined) payload.direction = input.direction;
     if (input.selector !== undefined && input.selector.trim()) payload.selector = input.selector.trim();
     if (input.element !== undefined) payload.element = input.element;
@@ -5931,6 +5932,8 @@ export function toBrowserGrantRecord(raw: unknown): BrowserGrantRecord | null {
   const url = text(raw.url).trim();
   if (!pageId || !url) return null;
   const rec: BrowserGrantRecord = {
+    ...(typeof raw.paused === 'boolean' ? {paused: raw.paused} : {}),
+    ...(typeof raw.selected === 'boolean' ? {selected: raw.selected} : {}),
     url,
     origin: text(raw.origin).trim(),
     page_id: pageId,
@@ -5969,8 +5972,16 @@ export function toBrowserActionResult(raw: unknown): BrowserActionResult {
         .map((h) => ({ level: text(h.level), text: text(h.text) }))
     : undefined;
   const out: BrowserActionResult = {
-    ok: r.ok !== false,
+    ok: isRecord(raw) && r.ok !== false,
   };
+  if (typeof r.page_id === 'string') out.page_id = r.page_id;
+  if (isRecord(r.viewport)) {
+    const width = num(r.viewport.width), height = num(r.viewport.height);
+    if (width && height) out.viewport = {width, height};
+  }
+  if (Array.isArray(r.elements)) out.elements = r.elements.slice(0, 80).filter(isRecord)
+    .filter(el => Number.isSafeInteger(el.index))
+    .map(el => ({index: Number(el.index), tag: text(el.tag), text: text(el.text).slice(0, 120)}));
   if (typeof r.action === 'string') out.action = r.action;
   if (typeof r.url === 'string') out.url = r.url;
   if (typeof r.origin === 'string') out.origin = r.origin;

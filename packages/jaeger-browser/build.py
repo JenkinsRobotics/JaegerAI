@@ -113,6 +113,11 @@ def main():
         if not (bundle / chrome).is_file():
             raise SystemExit("Unexpected Chromium archive layout")
         shutil.copy2(Path(__file__).with_name("worker.mjs"), bundle / "worker.mjs")
+        # Supervision needs Playwright's page handles and per-grant contexts.
+        # Keep the original worker for integrations using the Steel protocol.
+        shutil.copytree(playwright, bundle / "playwright-core")
+        shutil.copy2(Path(__file__).with_name("standalone_worker.mjs"), bundle / "standalone_worker.mjs")
+        run(str(bundle / "node/bin/node"), "--check", str(bundle / "standalone_worker.mjs"))
         manifest = {"steel_commit": STEEL, "steel_patches": ["conversation-file-storage", "authenticated-cast", "single-launch", "retain-page-viewport"], "node_version": NODE, "node_archive_sha256": NODE_SHA,
                     "chromium": browser_spec, "node": "node/bin/node", "chrome": chrome}
         (bundle / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

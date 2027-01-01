@@ -1,6 +1,8 @@
 // Minimal deterministic Playwright mock for jaeger-browser worker tests.
 class FakePage {
-  constructor() {
+  constructor(context) {
+    this.context = () => context;
+    this.once = () => {};
     this._url = 'about:blank';
     this._title = '';
     this._closed = false;
@@ -35,7 +37,7 @@ class FakePage {
     let blocked = false;
     for (const handler of this._routeHandlers) {
       await handler({
-        request: () => ({ url: () => targetUrl }),
+        request: () => ({ url: () => targetUrl, redirectedFrom: () => null }),
         continue: async () => {},
         abort: async (reason) => {
           blocked = true;
@@ -71,8 +73,13 @@ export const chromium = {
     return {
       async newContext() {
         return {
+          on() {},
+          async routeWebSocket() {},
+          async route(pattern, handler) { await this.page.route(pattern, handler); },
+          async close() { await this.page.close(); },
           async newPage() {
-            return new FakePage();
+            this.page = new FakePage(this);
+            return this.page;
           },
         };
       },

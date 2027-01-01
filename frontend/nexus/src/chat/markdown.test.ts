@@ -117,3 +117,14 @@ test('escapes and empty input', () => {
   assert.deepEqual(parseMarkdown(''), []);
   assert.deepEqual(parseMarkdown('\n\n'), []);
 });
+
+test('only completed Mermaid fences become diagrams, preserving source and ordinary code', () => {
+  const para = (text: string) => parseMarkdown(text, false, true)[0];
+  const src = 'flowchart TD\nA --> B';
+  const start = '```Mermaid\n' + src;
+  assert.equal(para(start).type, 'code');
+  assert.deepEqual(para(start+'\n```'), {type:'diagram', code:src});
+  assert.equal(para('```js\n'+src+'\n```').type, 'code');
+  assert.deepEqual(para('  ~~~~ Mermaid\n'+src+'\n  ~~~~'), {type:'diagram', code:src});
+  assert.equal(parseMarkdown(start+'\n```\n'+start+'\n```').length, 2);
+});

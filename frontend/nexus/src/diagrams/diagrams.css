@@ -1,0 +1,43 @@
+.jg-diagram-host { margin: 1rem 0; width: 100%; min-width: 0; max-width: 100%; }
+.jg-diagram, .jg-diagram-dialog {
+  background: var(--jg-surface-elevated, Canvas);
+  color: var(--ink-primary, CanvasText);
+  border: 1px solid var(--border-subtle, ButtonBorder);
+  border-radius: var(--jg-radius-md, 12px);
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.jg-diagram { display: flex; flex-direction: column; isolation: isolate; }
+.jg-diagram-bar, .jg-diagram-actions, .jg-diagram strong, .jg-diagram button, .jg-diagram-close {
+  display: flex; align-items: center; gap: .375rem; flex-wrap: wrap;
+}
+.jg-diagram-bar, .jg-diagram-actions { padding: .35rem .65rem; font-size: .8125rem; }
+.jg-diagram-bar { border-bottom: 1px solid var(--border-subtle, ButtonBorder); }
+.jg-diagram-bar strong { margin-right: auto; font-weight: 550; }
+.jg-diagram-actions { justify-content: flex-end; border-top: 1px solid var(--border-subtle, ButtonBorder); }
+.jg-diagram button, .jg-diagram-close {
+  font: inherit; color: inherit; background: transparent; border: none; border-radius: .45rem;
+  cursor: pointer; min-width: 2rem; min-height: 2rem; justify-content: center; padding: .35rem;
+}
+.jg-diagram button:is(:hover,[aria-pressed=true]), .jg-diagram-close:hover { background: var(--control-hover, ButtonFace); }
+.jg-diagram button:disabled { opacity: .5; cursor: default; }
+.jg-diagram-wait, .jg-diagram-stage { display: grid; grid-template-columns: minmax(0, 1fr); place-items: safe center; min-height: 12rem; overflow: auto; }
+.jg-diagram-stage { background: white; max-height: min(65dvh, 40rem); }
+:root:not([data-theme="light"]) .jg-diagram-stage { background: rgb(22 26 34); }
+.jg-diagram .jg-diagram-stage img { display: block; margin: 0; max-width: 100%; height: auto; max-height: none; border: 0; }
+.jg-diagram[data-expanded=false] .jg-diagram-stage img { max-height: min(65dvh, 40rem); object-fit: contain; }
+.jg-diagram pre { padding: 1rem; margin: 0; overflow: auto; max-height: 48dvh; white-space: pre; font-size: .85rem; }
+.jg-diagram-note { padding: .65rem 1rem; font-size: .875rem; }
+.jg-diagram-dialog { padding: 0; width: min(96vw, 94rem); height: 92dvh; max-height: 92dvh; margin: auto; }
+.jg-diagram-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.jg-diagram-close { position: absolute; top: .35rem; right: .6rem; }
+.jg-diagram-dialog .jg-diagram-host { margin: 0; height: 100%; }
+.jg-diagram[data-expanded=true] { height: 100%; border: 0; }
+.jg-diagram[data-expanded=true] .jg-diagram-bar { padding-right: 3.6rem; }
+.jg-diagram[data-expanded=true] :is(.jg-diagram-stage, pre) { flex: 1; min-height: 0; max-height: none; }
+.jg-diagram[data-expanded=true] .jg-diagram-stage { grid-template-rows: minmax(0, 1fr); }
+.jg-diagram[data-expanded=true] .jg-diagram-stage img { max-width: none; }
+@media (pointer: coarse) {
+  .jg-diagram button, .jg-diagram-close { min-height: 44px; min-width: 44px; }
+}

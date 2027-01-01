@@ -182,17 +182,15 @@ function App() {
   const openBrowserUrl = useCallback((url: string) => {
     runtime.openBrowserUrl(url);
     runtime.navigate('chat');
-    setWorkbenchState((prev) => {
+  }, []);
+
+  useEffect(() => {
+    if (!snap.browserRequestSeq || !snap.browserUrl) return;
+    setWorkbenchState(prev => {
       const next = openPanelInSideGroup(prev, 'browser');
       saveWorkbenchState(next, window.localStorage);
       return next;
     });
-  }, []);
-
-  useEffect(() => {
-    if (snap.browserRequestSeq && snap.browserUrl) {
-      setWorkbenchState(prev => openPanelInSideGroup(prev, 'browser'));
-    }
   }, [snap.browserRequestSeq, snap.browserUrl]);
 
   const applyTheme = useCallback(() => {
@@ -545,7 +543,7 @@ function App() {
           onTabChange={setWorkTab}
           gateway={gateway}
           sessionId={snap.activeSessionId ?? undefined}
-          onOpenChat={() => navigate('chat')}
+          onOpenChat={(sid) => navigate('chat', sid)}
           onNavigate={navigate}
         />
       );
@@ -682,7 +680,8 @@ function App() {
               onRevealConsumed={handleRevealConsumed}
               gateway={gateway}
               sid={snap.activeSessionId}
-              browserUrl={snap.browserUrl}
+              browserUrl={snap.browserUrl} browserRequestSeq={snap.browserRequestSeq}
+              onBrowserHandled={seq => runtime.finishBrowserRequest(seq)}
               onExtensionError={(id, msg) => runtime.markExtensionFailed(id, msg)}
               chat={
                 <ChatModule

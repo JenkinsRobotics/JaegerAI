@@ -298,6 +298,10 @@ export class JaegerAppRuntime {
     this.update(patch);
   }
 
+  finishBrowserRequest(seq: number): void {
+    if (this.state.browserRequestSeq === seq) this.update({ browserUrl: null });
+  }
+
   openBrowserUrl(url: string): void {
     const trimmed = url.trim();
     if (!trimmed) return;

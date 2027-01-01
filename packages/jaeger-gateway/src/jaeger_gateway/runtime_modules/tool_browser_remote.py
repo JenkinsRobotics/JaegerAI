@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import time
+import threading
 import uuid
 from pathlib import Path
 from typing import Any, Mapping
@@ -37,16 +38,20 @@ CHAT_MEDIA_TYPES: dict[str, tuple[str, str]] = {
 MAX_CHAT_MEDIA_BYTES = 250 * 1024 * 1024
 
 
+_BROWSER_INIT = threading.Lock()
+
+
 def supervised_browser(rt: Any) -> SupervisedBrowser:
     """Lazily create the supervised browser policy over the auto-managed or env-configured worker."""
-    if rt._supervised_browser_instance is not None:
+    with _BROWSER_INIT:
+        if rt._supervised_browser_instance is not None:
+            return rt._supervised_browser_instance
+        client = rt.browser_manager.ensure_client()
+        rt._supervised_browser_instance = SupervisedBrowser(
+            client,
+            estop_active=lambda: bool(rt.governor.snapshot().get("estop_active")),
+        )
         return rt._supervised_browser_instance
-    client = rt.browser_manager.ensure_client()
-    rt._supervised_browser_instance = SupervisedBrowser(
-        client,
-        estop_active=lambda: bool(rt.governor.snapshot().get("estop_active")),
-    )
-    return rt._supervised_browser_instance
 
 
 def grant_supervised_browser(rt: Any, session_id: str, url: str, interactive: bool = False) -> dict[str, Any]:
@@ -71,8 +76,8 @@ def supervised_browser_status(rt: Any, session_id: str | None = None) -> dict[st
                 "stopped": False,
                 "in_flight": 0,
                 "total_grants_used": 0,
-                "max_total_grants": 20,
-                "max_active_grants": 4,
+                "max_total_grants": 12,
+                "max_active_grants": 3,
                 "grant_ttl_s": 600.0,
                 "active_grants": [],
             },
@@ -89,9 +94,12 @@ def execute_supervised_browser_action(
     selector: str = "",
     element: int | None = None,
     text: str = "",
+    page_id: str = "",
 ) -> dict[str, Any]:
     return supervised_browser(rt).execute(
         session_id,
+        owner=True,
+        page_id=page_id,
         action=action,
         direction=direction,
         selector=selector,
@@ -131,7 +139,7 @@ def youtube_browse_session(rt: Any) -> Any:
 
     if rt._browser_session is not None:
         return rt._browser_session
-    client = rt.browser_manager.ensure_client()
+    client = getattr(rt, "youtube_browser_manager", rt.browser_manager).ensure_client()
     rt._browser_session = YouTubeBrowserSession(
         client,
         estop_active=lambda: bool(rt.governor.snapshot().get("estop_active")),

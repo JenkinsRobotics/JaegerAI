@@ -295,3 +295,96 @@ def test_browser_routes_reject_non_owner(tmp_path: Path) -> None:
             assert (await tc.post(f"/v1/sessions/{sid}/browser/stop", json={})).status == 403
 
     asyncio.run(_run())
+
+
+def test_watch_selection_owner_control_and_expiry():
+    import pytest
+    from jaeger_gateway.supervised_browser import GrantDenied, NoActiveGrant, SupervisedBrowserError
+
+    now = [0.0]
+    client = _FakeWorkerClient()
+    policy = SupervisedBrowser(client, clock=lambda: now[0], grant_ttl_s=10)
+    first = policy.grant("a", "https://first.example/")["page_id"]
+    second = policy.grant("a", "https://second.example/")["page_id"]
+    assert policy.execute("a", "open")["url"] == "https://second.example/"
+    with pytest.raises(NoActiveGrant):
+        policy.execute("b", "select", owner=True, page_id=first)
+    with pytest.raises(SupervisedBrowserError):
+        policy.execute("a", "select", page_id=first)
+    policy.execute("a", "select", owner=True, page_id=first)
+    assert policy.execute("a", "open")["url"] == "https://first.example/"
+    policy.execute("a", "pause", owner=True, page_id=first)
+    with pytest.raises(GrantDenied):
+        policy.execute("a", "observe")
+    with pytest.raises(GrantDenied):
+        policy.execute("a", "click", owner=True, page_id=first, element=0)
+    assert policy.execute("a", "screenshot", owner=True, page_id=first)["page_id"] == first
+    policy.execute("a", "resume", owner=True, page_id=first)
+    policy.revoke("a", first)
+    with pytest.raises(NoActiveGrant):
+        policy.execute("a", "observe")
+    policy.execute("a", "select", owner=True, page_id=second)
+    now[0] = 10
+    with pytest.raises(NoActiveGrant):
+        policy.execute("a", "screenshot")
+
+
+def test_watch_bounded_controls_and_inflight_revocation():
+    import pytest
+    from jaeger_gateway.supervised_browser import NoActiveGrant
+
+    class Client(_FakeWorkerClient):
+        def action(self, body):
+            result = super().action(body)
+            if body["action"] == "snapshot":
+                result["elements"] = [{"tag": "input", "index": 123, "text": "x"*200,
+                                       "value": "secret", "href": "private"}] * 100
+            if body["action"] == "screenshot":
+                policy.revoke("a", body["page_id"])
+            return result
+
+    policy = SupervisedBrowser(Client())
+    policy.grant("a", "https://docs.example.com/")
+    policy.execute("a", "open")
+    result = policy.execute("a", "observe")
+    assert len(result["elements"]) == 80
+    assert result["elements"][0] == {"tag": "input", "index": 123, "text": "x"*120, "rect": {}}
+    with pytest.raises(NoActiveGrant):
+        policy.execute("a", "screenshot")
+
+
+def test_browser_request_is_correlated_and_does_not_claim_navigation():
+    from jaeger_gateway.canonical_ws_helpers import translate_hub_event
+    from jaeger_gateway.coordinator import ACTIVE_RUN_CONTEXT
+    from jaeger_gateway.runtime_modules.tool_browser_remote import open_in_browser_tool
+
+    events = []
+    hub = SimpleNamespace(publish=lambda sid, kind, payload: events.append(
+        {"session_id": sid, "event": kind, "payload": payload}))
+    token = ACTIVE_RUN_CONTEXT.set({"session_id": "a", "request_id": "r", "hub": hub})
+    try:
+        result = open_in_browser_tool(SimpleNamespace(), {"url": "https://docs.example.com/", "target": "sidebar"})
+    finally:
+        ACTIVE_RUN_CONTEXT.reset(token)
+    assert not result["ok"] and result["status"] == "awaiting_owner"
+    name, data, _ = translate_hub_event(events[0])
+    assert name == "browser.open" and data["action_id"] == result["action_id"]
+    assert data["session_id"] == "a" and data["request_id"] == "r"
+
+
+def test_browser_bundle_keeps_supervision_separate_from_steel(tmp_path, monkeypatch):
+    from jaeger_gateway.browser_manager import BrowserWorkerManager
+
+    monkeypatch.delenv("JAEGER_BROWSER_BUNDLE", raising=False)
+    root = tmp_path / "runtimes/browser"
+    chrome = "chromium/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+    for name in ["node/bin/node", "worker.mjs", "standalone_worker.mjs", "playwright-core/index.mjs", chrome]:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    manager = BrowserWorkerManager(tmp_path)
+    mode, argv, env, cwd = manager._find_launch_spec()
+    assert mode == "playwright-bundle" and cwd == root
+    assert argv[-1] == str(root / "standalone_worker.mjs")
+    assert env["JAEGER_BROWSER_CHROMIUM"] == str(root / chrome)
+    assert BrowserWorkerManager(tmp_path, supervised=False)._find_launch_spec()[0] == "steel-bundle"

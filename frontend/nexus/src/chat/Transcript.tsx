@@ -1,6 +1,7 @@
 // The transcript: history, the reply being streamed (reasoning collapsed, tool cards, markdown), failed rows with Retry,
 // a thinking indicator while the first token is awaited, auto-follow near the bottom and a "Jump to latest" button.
-import { memo, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
+import { View } from '../layout-editor/PanelActions.tsx';
+import { memo, useContext, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
 import { ChevronDown, ChevronRight, CornerUpLeft, PanelRight, RotateCw, SmilePlus, Wrench } from 'lucide-react';
 import { useTranscriptJump } from './useTranscriptJump.ts';
 import { Markdown } from './Markdown.tsx';
@@ -684,6 +685,8 @@ function ReplyView({
 export function ToolCard({ tool, onOpenReview }: { tool: ToolCall; onOpenReview?: () => void }) {
   const [expanded, setExpanded] = useState(false);
   const label = tool.status === 'running' ? 'Running' : tool.status === 'error' ? 'Failed' : 'Done';
+  const view = useContext(View);
+  const watch = view?.openPanel && ['open_in_browser','supervised_browser'].includes(tool.tool);
   const showPopOut = Boolean(onOpenReview && isWorkspaceFileTool(tool.tool));
   const argsSummary = hasDisplayArgs(tool.args)
     ? summarize(tool.args)
@@ -717,6 +720,9 @@ export function ToolCard({ tool, onOpenReview }: { tool: ToolCall; onOpenReview?
           {tool.status !== 'running' && tool.output ? <span className="nx-chat-tool-detail">{summarize(tool.output)}</span> : null}
           {tool.status !== 'running' && !tool.output && tool.error ? <span className="nx-chat-tool-detail nx-chat-tool-error-inline">{summarize(tool.error)}</span> : null}
         </button>
+        {watch && <button type="button" className="jg-popout-btn" onClick={() => view.openPanel?.('browser')}>
+          <PanelRight size={11} aria-hidden="true" /> Watch browser
+        </button>}
         {showPopOut ? (
           <button type="button" className="jg-popout-btn" onClick={onOpenReview} aria-label={'Inspect ' + tool.tool + ' in right panel'}>
             <PanelRight size={11} aria-hidden="true" />

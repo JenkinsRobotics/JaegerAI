@@ -2706,7 +2706,7 @@ export interface ObjectiveAdvanceResult {
   rollup: ObjectiveRollup;
 }
 
-export type BrowserActionName = 'open' | 'observe' | 'scroll' | 'screenshot' | 'click' | 'type';
+export type BrowserActionName = 'select' | 'pause' | 'resume' | 'back' | 'forward' | 'reload' | 'resize' | 'open' | 'observe' | 'scroll' | 'screenshot' | 'click' | 'type';
 export type BrowserScrollDirection = 'up' | 'down';
 
 export interface BrowserWorkerStatus {
@@ -2718,6 +2718,8 @@ export interface BrowserWorkerStatus {
 }
 
 export interface BrowserGrantRecord {
+  selected?: boolean;
+  paused?: boolean;
   session_id?: string;
   url: string;
   origin: string;
@@ -2750,7 +2752,8 @@ export interface BrowserGrantInput {
 
 export interface BrowserActionInput {
   action: BrowserActionName;
-  direction?: BrowserScrollDirection;
+  page_id?: string;
+  direction?: BrowserScrollDirection | '390x844' | '540x720' | '720x540' | '1280x800' | '1440x900';
   selector?: string;
   element?: number;
   text?: string;
@@ -2762,6 +2765,9 @@ export interface BrowserSnapshotHeading {
 }
 
 export interface BrowserActionResult {
+  page_id?: string;
+  viewport?: { width: number; height: number };
+  elements?: Array<{ index: number; tag: string; text: string }>;
   ok: boolean;
   action?: string;
   url?: string;

@@ -9,7 +9,7 @@ type AutonomyBoardItem = NonNullable<AutonomyBoardState['items']>[number];
 
 export interface CreatedArtifactItem {
   id: string;
-  kind: 'image' | 'file' | 'link';
+  kind: 'image' | 'file' | 'link' | 'diagram';
   label: string;
   value: string;
   sessionId: string;
@@ -128,6 +128,7 @@ export function buildArtifactRelationships(input: {
         return true;
       }
       if (!goalKey || goalKey.length < 3) return false;
+      if (asset.kind === 'diagram') return false;
       const hay = normalizeToken(`${asset.label} ${asset.sessionTitle} ${asset.value}`);
       if (hay.includes(goalKey)) {
         claimedCreatedIds.add(asset.id);
@@ -159,6 +160,7 @@ export function buildArtifactRelationships(input: {
         claimedCreatedIds.add(asset.id);
         return true;
       }
+      if (asset.kind === 'diagram') return false;
       const hay = normalizeToken(`${asset.label} ${asset.sessionTitle} ${asset.value}`);
       if (hay.includes(projKey)) {
         claimedCreatedIds.add(asset.id);

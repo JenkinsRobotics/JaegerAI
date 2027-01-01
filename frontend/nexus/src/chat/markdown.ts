@@ -19,6 +19,7 @@ export type MdBlock =
   | { type: 'paragraph'; children: MdInline[] }
   | { type: 'heading'; level: number; children: MdInline[] }
   | { type: 'list'; ordered: boolean; start: number; items: MdInline[][] }
+  | { type: 'diagram'; code: string }
   | { type: 'code'; lang: string; code: string }
   | { type: 'image'; src: string; alt: string };
 
@@ -60,7 +61,7 @@ function tableAt(lines: string[], i: number) {
   return cols.length <= 128 && cols.every(c => /^:?-+:?$/.test(c)) && cells(lines[i]).length === cols.length;
 }
 
-export function parseMarkdown(source: string, allowHttp = false): MdBlock[] {
+export function parseMarkdown(source: string, allowHttp = false, diagrams = false): MdBlock[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   const blocks: MdBlock[] = [];
   let i = 0;
@@ -104,7 +105,11 @@ export function parseMarkdown(source: string, allowHttp = false): MdBlock[] {
         body.push(lines[k]);
       }
       const closed = k < lines.length;
-      blocks.push({ type: 'code', lang: cleanLang(fence[2]), code: body.join('\n') });
+      const lang = cleanLang(fence[2]);
+      const code = body.join('\n');
+      blocks.push(diagrams && closed && fence[2].trim().toLowerCase() === 'mermaid'
+        ? { type: 'diagram', code }
+        : { type: 'code', lang, code });
       i = closed ? k + 1 : lines.length;
       continue;
     }

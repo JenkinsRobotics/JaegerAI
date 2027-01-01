@@ -410,6 +410,7 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
         tool_aliases={"bash": "shell", "terminal": "shell", "run_shell": "shell"},
     )
     rt.browser_manager = BrowserWorkerManager(rt.state_dir, workspace=rt.workspace)
+    rt.youtube_browser_manager = BrowserWorkerManager(rt.state_dir, supervised=False)
     rt._browser_session = None
     rt._supervised_browser_instance = None
     rt._verbatim_anchors = {}

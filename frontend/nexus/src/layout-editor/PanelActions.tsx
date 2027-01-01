@@ -65,6 +65,7 @@ export function PanelActions({label='More options',sidebar,sideOpen,setup,contex
     {open && createPortal(<div ref={menu} id={id} className="nx-chat-more-menu nx-panel-menu" role="menu" aria-label={label}>
       <span>VIEW</span>
       <button role="menuitem" onClick={()=>choose(sidebar ?? view.toggleOverview)}><PanelRight/>Overview sidebar{(sideOpen??(view.overviewOpen||view.sideOpen))&&<span style={{marginLeft:'auto'}}>✓</span>}</button>
+      {view.openPanel && <button role="menuitem" onClick={()=>choose(() => view.openPanel?.('browser'))}><Globe/>Watch browser</button>}
       <button role="menuitem" onClick={()=>choose(view.terminal)}><SquareTerminal/>Terminal{view.terminalOpen&&<span style={{marginLeft:'auto'}}>✓</span>}</button>
       {view.toggleWorldview && <button role="menuitem" data-action="worldview" onClick={()=>choose(view.toggleWorldview!)}><Globe/>Worldview{view.worldviewOpen&&<span style={{marginLeft:'auto'}}>✓</span>}</button>}
       <hr/>

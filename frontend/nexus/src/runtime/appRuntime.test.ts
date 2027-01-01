@@ -68,3 +68,23 @@ test('JaegerAppRuntime isolates extension failures without affecting core state'
   rt.clearExtensionFailure('worldview');
   assert.equal(rt.getSnapshot().failedExtensions.worldview, undefined);
 });
+
+test('browser requests are foreground only, deduplicated and consumed once', () => {
+  const {gw} = fakeGateway();
+  const rt = new JaegerAppRuntime(gw);
+  const event = {type:'browser.open', sessionId:'a', actionId:'one', url:'https://example.org', requestId:'r'} as const;
+  rt.setSession('b');
+  rt.ingestGatewayEvent(event);
+  assert.equal(rt.getSnapshot().browserUrl, null);
+  rt.setSession('a');
+  rt.ingestGatewayEvent(event);
+  rt.ingestGatewayEvent({...event, actionId:'two'});
+  rt.finishBrowserRequest(1);
+  assert.equal(rt.getSnapshot().browserUrl, event.url);
+  rt.finishBrowserRequest(2);
+  rt.ingestGatewayEvent(event);
+  assert.equal(rt.getSnapshot().browserUrl, null);
+  rt.openBrowserUrl(event.url);
+  rt.setSession('b');
+  assert.equal(rt.getSnapshot().browserUrl, null);
+});
