@@ -81,3 +81,11 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.jenkinsroboti
 ```
 
 For a permanent stop, move that plist out of LaunchAgents after unloading it. The job keeps private receipts in `~/.jaeger/ios-renewal/devices.json`. A code rollback does not unload the independent job.
+
+### Signing boundary
+
+The three targets require a private default Keychain group each. The host also
+shares one dedicated group with the widget and a different group with Share.
+The installer checks the actual signed groups and team prefix on each target.
+An older build without these groups cannot serve as a renewal source.
+A successful build alone does not extend an Apple provisioning deadline.

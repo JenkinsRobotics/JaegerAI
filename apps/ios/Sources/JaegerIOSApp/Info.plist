@@ -29,6 +29,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>JaegerTeamPrefix</key>
+	<string>$(AppIdentifierPrefix)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>JaegerGatewayURL</key>

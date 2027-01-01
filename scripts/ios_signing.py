@@ -73,6 +73,8 @@ def stage(source: Path, work: Path, gateway: str | None, app: str = APP) -> Path
     spec = project / "project.yml"
     spec.write_text(spec.read_text().replace("PRODUCT_BUNDLE_IDENTIFIER: " + APP,
                                             "PRODUCT_BUNDLE_IDENTIFIER: " + app))
+    for ent in (project / "Sources").glob("Bridge*.entitlements"):
+        ent.write_text(ent.read_text().replace(APP + ".bridge.", app + ".bridge."))
     if gateway is not None:
         info = project / "Sources/JaegerIOSApp/Info.plist"
         data = plistlib.loads(info.read_bytes())
@@ -99,6 +101,14 @@ def validate(profiles: dict, app: str, team: str, device: str, now: datetime) ->
     return result
 
 
+def check_groups(groups: list, name: str, team: str, app: str) -> None:
+    # First group is the default private keychain. Extensions never get the login group.
+    scopes = ["share", "widgets"] if name == app else [name.rsplit(".", 1)[-1]]
+    expected = [f"{team}.{name}", *[f"{team}.{app}.bridge.{scope}" for scope in scopes]]
+    if groups != expected:
+        raise SigningError("Incorrect private or extension keychain groups")
+
+
 def inspect_bundle(bundle: Path, device: str, team: str, app: str = APP) -> dict[str, float]:
     run("codesign", "--verify", "--deep", "--strict", str(bundle))
     profiles = {}
@@ -107,6 +117,10 @@ def inspect_bundle(bundle: Path, device: str, team: str, app: str = APP) -> dict
         name = info["CFBundleIdentifier"]
         if name in profiles or (part == bundle and name != app):
             raise SigningError("Unexpected bundle identifier")
+        signed = plistlib.loads(run("codesign", "-d", "--entitlements", ":-", str(part)))
+        check_groups(signed.get("keychain-access-groups", []), name, team, app)
+        if info.get("JaegerTeamPrefix") != team + ".":
+            raise SigningError("Incorrect keychain team prefix")
         profiles[name] = plistlib.loads(run("security", "cms", "-D", "-i", str(part / "embedded.mobileprovision")))
     return validate(profiles, app, team, device, datetime.now(UTC))
 

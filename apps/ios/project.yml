@@ -27,6 +27,7 @@ targets:
       base:
         INFOPLIST_FILE: Sources/JaegerIOSApp/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: com.jenkinsrobotics.jaeger.ios
+        CODE_SIGN_ENTITLEMENTS: Sources/Bridge.entitlements
         PRODUCT_NAME: JaegerIOS
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
@@ -50,6 +51,7 @@ targets:
       base:
         INFOPLIST_FILE: Sources/JaegerWidgetExtension/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: com.jenkinsrobotics.jaeger.ios.widgets
+        CODE_SIGN_ENTITLEMENTS: Sources/Bridge.widgets.entitlements
         PRODUCT_NAME: JaegerWidgetExtension
         MARKETING_VERSION: 0.0.9
         CURRENT_PROJECT_VERSION: 1
@@ -72,6 +74,7 @@ targets:
       base:
         INFOPLIST_FILE: Sources/JaegerShareExtension/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: com.jenkinsrobotics.jaeger.ios.share
+        CODE_SIGN_ENTITLEMENTS: Sources/Bridge.share.entitlements
         PRODUCT_NAME: JaegerShareExtension
         MARKETING_VERSION: 0.0.9
         CURRENT_PROJECT_VERSION: 1

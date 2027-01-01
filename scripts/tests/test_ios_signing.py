@@ -59,3 +59,19 @@ def test_reject_partial_or_mismatched_signing(field):
 def test_device_build_rejects_simulator_or_unsafe_gateway(url):
     with pytest.raises(ios.SigningError):
         ios.device_gateway(url)
+
+
+def test_shared_storage_partitions_and_signatures(tmp_path):
+    project = ios.stage(Path(__file__).resolve().parents[2], tmp_path, "https://hub.example")
+    for suffix, scopes in [("", ["share", "widgets"]), (".share", ["share"]), (".widgets", ["widgets"])]:
+        name = ios.APP + suffix
+        expected = ["TEAM." + name, *["TEAM." + ios.APP + ".bridge." + s for s in scopes]]
+        path = project / "Sources" / ("Bridge" + suffix + ".entitlements")
+        groups = loads(path.read_bytes())["keychain-access-groups"]
+        expanded = [s.replace("$(AppIdentifierPrefix)", "TEAM.").replace("$(PRODUCT_BUNDLE_IDENTIFIER)", name)
+                    for s in groups]
+        assert expanded == expected
+        ios.check_groups(expanded, name, "TEAM", ios.APP)
+        for bad in [[], expected[:-1], expected + ["TEAM.other"], list(reversed(expected))]:
+            with pytest.raises(ios.SigningError):
+                ios.check_groups(bad, name, "TEAM", ios.APP)
