@@ -21,7 +21,8 @@ WORKFLOWS = {
         "creative",
         "Perform with a saved avatar and composite foreground footage over a screen recording.",
         ("avatar_express", "avatar_packs", "avatar_perform", "avatar_hud"),
-        ("/v1/avatar/perform", "/v1/avatar/loop", "/v1/avatars/packs"),
+        # Home uses the core voice loop even without the optional production tools.
+        ("/v1/avatar/perform", "/v1/avatars/packs"),
         ("composite_avatar",),
         ("jaeger_avatar",),
         owner_page="record",

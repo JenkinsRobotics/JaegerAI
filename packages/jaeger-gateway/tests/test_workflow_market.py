@@ -328,3 +328,19 @@ async def test_local_production_and_publisher_consent(tmp_path, monkeypatch):
             assert (await client.post(url, json=body)).status == 403
     finally:
         rt.close()
+
+
+@pytest.mark.asyncio
+async def test_home_voice_loop_is_core_while_avatar_production_stays_optional(tmp_path):
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    try:
+        async with TestClient(TestServer(rt.build_app(serve_ui=False))) as client:
+            production = await client.post("/v1/avatar/perform", json={})
+            assert production.status == 403 and (await production.json())["code"] == "plugin_disabled"
+            started = await client.post("/v1/avatar/loop/start", json={"character_id": "jaeger"})
+            assert started.status == 200
+            loop_id = (await started.json())["loop_id"]
+            stopped = await client.post(f"/v1/avatar/loop/{loop_id}/stop")
+            assert stopped.status == 200 and (await stopped.json())["state"] == "off"
+    finally:
+        rt.close()

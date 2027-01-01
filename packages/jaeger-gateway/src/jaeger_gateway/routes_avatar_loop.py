@@ -262,7 +262,7 @@ class AvatarLoopManager:
 
     def stop_loop(self, loop_id: str) -> bool:
         with self._lock:
-            managed = self._loops.get(loop_id)
+            managed = self._loops.pop(loop_id, None)
         if managed is None:
             return False
         managed.runtime.stop()
