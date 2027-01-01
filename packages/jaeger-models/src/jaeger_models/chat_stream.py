@@ -45,10 +45,15 @@ def validate_chat_frame(frame: Any, *, has_tool_call: bool = False) -> None:
             raise RuntimeError("The model provider stopped the response with an error.")
 
 
+class RejectedToolGeneration(RuntimeError):
+    """Explicit model-side rejection before any answer or tool was returned."""
+
+
 def chat_frames(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
     """Keep live deltas but never return an accumulated tool call from a broken stream."""
     choices_seen = False
     saw_tool_call = False
+    saw_answer = False
     for line in lines:
         if line.startswith("event:") and line[6:].strip().lower() in (
             "error", "failed", "response.error", "response.failed", "response.incomplete",
@@ -68,10 +73,16 @@ def chat_frames(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
             if isinstance(ch, dict):
                 delta = ch.get("delta")
                 msg = ch.get("message")
+                if any(isinstance(part, dict) and part.get("content") for part in (delta, msg)):
+                    saw_answer = True
                 if (isinstance(delta, dict) and delta.get("tool_calls")) or (
                     isinstance(msg, dict) and msg.get("tool_calls")
                 ):
                     saw_tool_call = True
+        error = frame.get("error")
+        if (not saw_tool_call and not saw_answer and isinstance(error, dict)
+                and error.get("code") in ("invalid_tool_call", "incomplete_tool_call")):
+            raise RejectedToolGeneration("The provider reported a tool generation error.")
         validate_chat_frame(frame, has_tool_call=saw_tool_call)
         choices_seen = choices_seen or bool(frame.get("choices"))
         yield frame

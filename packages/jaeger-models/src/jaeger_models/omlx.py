@@ -677,13 +677,25 @@ class OmlxLocalModel(OpenAICompatModel):
         cancel_event: threading.Event | None = None,
         **_kwargs: Any,
     ) -> Mapping[str, Any]:
+        from .chat_stream import RejectedToolGeneration
         from .local_concurrency import shared_local_ollama_gate
         from .omlx_trace import trace_completion
 
-        with shared_local_ollama_gate().slot():
-            with trace_completion(self.model_id):
-                res = dict(super().complete(
-                    messages, tools=tools, temperature=temperature, max_tokens=max_tokens, cancel_event=cancel_event,
-                ))
+        for attempt in range(2):
+            try:
+                with shared_local_ollama_gate().slot(), trace_completion(self.model_id):
+                    res = dict(super().complete(
+                        messages, tools=tools, temperature=temperature, max_tokens=max_tokens, cancel_event=cancel_event,
+                    ))
+                break
+            except RejectedToolGeneration:
+                if attempt or not tools or (cancel_event is not None and cancel_event.is_set()):
+                    raise
+                logger.info("oMLX rejected tool generation before delivery. Requesting one fresh response.")
+                messages = [*messages, {"role": "system", "content": (
+                    "The last generation was rejected before any new tool ran. Continue from the last recorded result. "
+                    "Request one tool with complete, valid JSON arguments. Escape backslashes, quotes and newlines. "
+                    "Do not repeat successful actions."
+                )}]
         res["model"] = self.model_id
         return res
