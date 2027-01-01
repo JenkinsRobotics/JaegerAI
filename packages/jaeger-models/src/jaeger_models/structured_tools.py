@@ -106,23 +106,46 @@ def format_assistant_tool_calls(tool_calls: Sequence[Mapping[str, Any]]) -> str:
     return "<jaeger_tool_calls>\n" + json.dumps(compact, ensure_ascii=False) + "\n</jaeger_tool_calls>"
 
 
+def proposal_fields(entry: Mapping[str, Any], *, allow_omitted: bool = False) -> tuple[Any, Any, Any]:
+    """Read a single structured proposal, never infer a call from conversational text.
+
+    Native call arrays and the explicit CLI envelope share this boundary. The
+    Responses item ID is distinct from the call ID used for the tool result.
+    """
+    nested = [key for key in ("function", "functionCall", "function_call") if key in entry]
+    if len(nested) > 1 or (nested and any(k in entry for k in ("name", "arguments", "args", "input"))):
+        raise ValueError("Ambiguous tool envelope")
+    body = entry[nested[0]] if nested else entry
+    if not isinstance(body, Mapping):
+        raise ValueError("Expected a function object")
+    keys = [key for key in ("arguments", "args", "input") if key in body]
+    if len(keys) > 1:
+        raise ValueError("Conflicting tool arguments")
+    if "input" in keys and entry.get("type") != "tool_use":
+        raise ValueError("Expected a tool_use block")
+    cid = entry.get("call_id") or entry.get("id") or body.get("id")
+    if cid is not None and not isinstance(cid, str):
+        raise ValueError("Invalid tool call identifier")
+    args = body[keys[0]] if keys else ({} if allow_omitted else None)
+    return cid, body.get("name"), args
+
+
 def _normalize_call_entry(entry: Any, allowed_names: set[str] | None) -> dict[str, Any] | None:
     if not isinstance(entry, Mapping):
         return None
-    fn = entry.get("function") if isinstance(entry.get("function"), Mapping) else entry
-    name = str(fn.get("name") or "").strip()
+    cid, raw_name, raw_args = proposal_fields(entry)
+    name = raw_name.strip() if isinstance(raw_name, str) else ""
     if not name:
         return None
     if allowed_names is not None and name not in allowed_names:
         logger.debug("Ignoring undeclared structured tool call %r", name)
         return None
-    raw_args = fn.get("arguments", entry.get("args"))
     if isinstance(raw_args, str):
         raw_args = _decode_json(raw_args)
     if not isinstance(raw_args, Mapping):
         return None
     args = dict(raw_args)
-    call_id = str(entry.get("id") or "").strip() or f"call_{uuid.uuid4().hex[:12]}"
+    call_id = str(cid or "").strip() or f"call_{uuid.uuid4().hex[:12]}"
     return {"id": call_id, "name": name, "arguments": args}
 
 

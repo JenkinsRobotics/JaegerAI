@@ -6,6 +6,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from jaeger_models.structured_tools import proposal_fields
 from jaeger_reliability.engine import repair_arguments
 from jaeger_tools.arg_coercion import extract_tool_call
 
@@ -21,12 +22,11 @@ def normalize_tool_calls(
     batch_ids: dict[str, dict[str, Any]] = {}
     for index, item in enumerate(raw):
         item = item if isinstance(item, Mapping) else {}
-        function = item.get("function")
-        fields = function if isinstance(function, Mapping) else item
-        name = fields.get("name")
-        provider_id = item.get("id")
+        try:
+            provider_id, name, args = proposal_fields(item, allow_omitted=True)
+        except ValueError:
+            provider_id, name, args = None, None, None
         provider_id = provider_id.strip() if isinstance(provider_id, str) else ""
-        args = fields.get("arguments", {})
         if isinstance(args, Mapping) and set(args) == {"_raw"}:
             args = args["_raw"]
         if isinstance(args, str):
