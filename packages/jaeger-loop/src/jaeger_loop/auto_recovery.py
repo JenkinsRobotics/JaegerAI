@@ -104,6 +104,9 @@ def extract_retry_after_seconds(exc: BaseException) -> float | None:
 
 def classify_provider_error(exc: BaseException) -> ClassifiedError:
     """Classify a provider exception into transient (retryable) vs deterministic."""
+    # A provider can distinguish a hard allowance limit from a temporary HTTP 429.
+    if getattr(exc, "retryable", None) is False:
+        return ClassifiedError(transient=False, reason="provider_non_retryable")
     if isinstance(exc, TypeError):
         # Adapter failures can mention a parameter named "timeout" or a status code.
         return ClassifiedError(transient=False, reason="type_error")

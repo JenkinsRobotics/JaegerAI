@@ -1,4 +1,4 @@
-/* Jaeger AI Workbench & Recursive Split-Tree Styles — ZERO !important */
+/* Jaeger AI Workbench & Recursive Split-Tree Styles */
 @layer workbench {
   .jg-wb {
     display: flex;
@@ -67,7 +67,8 @@
     position: relative;
     isolation: isolate;
 
-    & > .jg-wb-branch:first-child { flex-grow: 1; width: 100%; min-width: 100%; }
+    /* Contain elevated chat toolbars and the composer below the drawer. */
+    & > .jg-wb-branch:first-child { isolation: isolate; flex-grow: 1; width: 100%; min-width: 100%; }
     & > .jg-wb-splitter { display: none; }
     & > .jg-wb-branch:last-child {
       position: absolute;

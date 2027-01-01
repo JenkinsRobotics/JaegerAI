@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
 import time
@@ -19,13 +20,15 @@ from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from ..store import AGENT_SESSION_ID, resolve_dispatch_session_id
 from .bot_dm_service import append_agent_session, append_bot_dm_message
-from .reactive_wake_coordinator import detect_unexecuted_prose_diff as detect_unexecuted_prose_diff
+from .reactive_wake_coordinator import (
+    detect_unexecuted_prose_diff as detect_unexecuted_prose_diff,
+)
+from .subagent_completion import _make_delegate_on_done
 from .tool_dispatcher import workspace_for_session
 from .turn_model_router import BackgroundRoute, record_turn_telemetry
 from .worker_context import build_prior_execution_trace, build_session_worker_context
-from .subagent_completion import _make_delegate_on_done
 from .worker_decisions import owner_origin, workers_in_chat
-import logging
+from .worker_lifecycle import spawn_worker, worker_result
 
 logger = logging.getLogger(__name__)
 
@@ -96,17 +99,6 @@ def capture_worker_route(
     return {
         "specialist_binding": specialist_binding(bot),
         "inherited_route": None if pinned else BackgroundRoute.capture(rt, is_autonomous=is_autonomous),
-    }
-
-
-def _worker_result(result: Mapping[str, Any]) -> dict[str, Any]:
-    """Use the orchestrator's settled state for both awaited and polled results."""
-    return {
-        "status": result["status"],
-        "verdict": result.get("verdict"),
-        "steps": result.get("steps"),
-        "content": str(result.get("content") or ""),
-        **{key: result[key] for key in ("verification", "error") if result.get(key)},
     }
 
 
@@ -342,6 +334,17 @@ def delegate_task(
     clean_task = (task or "").strip()
     if not clean_task or len(clean_task) > 12_000:
         raise ValueError("task must be 1-12000 characters")
+    from . import delegation_contract as contract
+    from . import planner_pair
+    tool_scope = contract.scope(tool_scope)
+    contract.requirements(deliverables, output_schema)
+    if batch is not None and batch != []:
+        from functools import partial
+        return contract.dispatch_batch(
+            partial(delegate_task, rt), batch, task=clean_task, role=role, profile_id=profile_id,
+            read_only=read_only, max_steps=max_steps, goal_id=goal_id, workspace=workspace,
+            isolate_worktree=isolate_worktree, tool_scope=tool_scope, deliverables=deliverables,
+            output_schema=output_schema, parent_agent_id=parent_agent_id)
     requested = (role or "").strip().lower()
     method = _resume_profile
     if profile_id:
@@ -363,9 +366,12 @@ def delegate_task(
     parent_id = AGENT_SESSION_ID
     supervised = _TRUSTED_SUPERVISED_SESSION.get()
     active_ctx = ACTIVE_RUN_CONTEXT.get() or {}
-    spawn_request_id = str(active_ctx.get("request_id") or "") if not wait else ""
+    spawn_request_id = str(active_ctx.get("request_id") or "")
     origin_session = supervised or resolve_dispatch_session_id(rt)
+    pair = planner_pair.admitted_pair(rt, supervised, active_ctx, bot)
+    from .worker_reviews import review_anchor
     destination = rt.store.get_session(origin_session) if not wait else None
+    anchor = review_anchor(rt, origin_session) if destination and spawn_request_id else None
     handoff_target = (destination["created_at"], destination["workspace"]) if destination else None
     handoff_id = uuid.uuid4().hex
     allow_net = not bool(read_only)
@@ -410,7 +416,7 @@ def delegate_task(
         f"[Origin Thread Context]:\n{origin_history}" if origin_history else "",
         clean_task,
     ) if p]
-    full_task = "\n\n".join(task_parts)
+    full_task = contract.describe("\n\n".join(task_parts), deliverables, output_schema)
     t0 = time.monotonic()
 
     _on_done = _make_delegate_on_done(
@@ -438,9 +444,13 @@ def delegate_task(
         can_mirror=_can_mirror,
     )
 
+    execution_meta: dict[str, Any] = {}
+
     def _on_start(agent_id: str) -> None:
+        nonlocal execution_meta
         # Install metadata before the thread can resolve its model or finish.
-        rt._subagent_meta[agent_id] = {
+        rt._subagent_meta[agent_id] = execution_meta = {
+            "pair": pair,
             "agent_id": agent_id,
             "role": clean_role,
             "goal_id": goal_id,
@@ -448,6 +458,8 @@ def delegate_task(
             "origin_session": origin_session,
             "owner_origin": origin,
             "spawn_request_id": spawn_request_id,
+            "review_anchor": anchor,
+            "planner_model": (active_ctx.get("active_model_info") or {}).get("model_id", ""),
             **route,
             "implicit_role": not requested,
             **({"work_profile": dict(method)} if method else {}),
@@ -456,14 +468,20 @@ def delegate_task(
             "workspace_path": str(target_workspace),
             "started_at": time.time(),
             "deliverables": list(deliverables or ()),
-            "tool_scope": list(tool_scope or ()),
+            "initial_files": contract.file_snapshot(target_workspace, deliverables),
+            "tool_scope": tool_scope,
             "output_schema": dict(output_schema) if isinstance(output_schema, Mapping) else None,
             "parent_agent_id": parent_agent_id or parent_id,
             "batch_size": len(batch) if batch else 0,
             **({"worktree": worktree_info} if worktree_info else {}),
         }
+        if spawn_request_id and origin_session:
+            mailbox = rt.coordinator.get_active_mailbox(origin_session)
+            if mailbox and mailbox.has_abort():
+                execution_meta["parent_stopped"] = True
+                rt.subagents.cancel(agent_id, reason="Parent request stopped")
 
-    agent_id = rt.subagents.spawn(
+    agent_id = spawn_worker(rt,
         full_task,
         user_request=clean_task,
         role=clean_role,
@@ -475,6 +493,7 @@ def delegate_task(
         goal_id=goal_id,
         title=task_title,
         is_autonomous=False,
+        validate_result=lambda result: planner_pair.validate_worker(result, execution_meta, target_workspace, deliverables, output_schema),
         on_start=_on_start,
         on_complete=_on_done,
     )
@@ -506,7 +525,7 @@ def delegate_task(
         }
     res = rt.subagents.await_result(agent_id, timeout=max(1.0, min(float(timeout_s), 180.0)))
     return {
-        "agent_id": agent_id, "role": clean_role, "goal_id": goal_id, **_worker_result(res),
+        "agent_id": agent_id, "role": clean_role, "goal_id": goal_id, **worker_result(res),
         **({"worktree": dict(worktree_info)} if worktree_info else {}),
     }
 
@@ -637,6 +656,8 @@ def resume_subagent(
         task=resume_task,
         role="" if meta.get("implicit_role") else role,
         _resume_profile=meta.get("work_profile"),
+        deliverables=meta.get("deliverables"), tool_scope=meta.get("tool_scope"),
+        output_schema=meta.get("output_schema"),
         read_only=read_only,
         wait=False,
         max_steps=max(4, min(int(max_steps), 40)),
@@ -742,7 +763,7 @@ def delegate_status(
     if agent_id:
         if wait:
             res = rt.subagents.await_result(agent_id, timeout=max(1.0, min(float(timeout_s), 180.0)))
-            return {"agent_id": agent_id, **_worker_result(res), "inbox": inbox}
+            return {"agent_id": agent_id, **worker_result(res), "inbox": inbox}
         rec = rt.subagents.get_agent(agent_id)
         if rec is not None:
             return {**rec, "inbox": inbox}
@@ -759,7 +780,7 @@ def delegate_status(
         res = fut.result()
         return {
             **meta,
-            **_worker_result(res),
+            **worker_result(res),
             "inbox": inbox,
         }
     if visible is None:

@@ -37,7 +37,7 @@ export function ChatTabs({state,controller,chats,agent,rewind,review,tasks}:{sta
     pop.current?.setAttribute('popover','auto');
     close();
     if(id)openChatTabs.open(id);
-    active()?.scrollIntoView({block:'nearest',inline:'nearest'});
+    // TabBar reveals its own selection without scrolling the surrounding workspace.
   },[id]);
   useEffect(()=>{
     if(!state.sessionsLoaded)return;

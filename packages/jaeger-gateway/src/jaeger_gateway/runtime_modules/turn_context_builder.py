@@ -466,12 +466,14 @@ def collect_hysteresis_history(
     # Inject any persisted durable compaction handoff invariants if not already in verbatim history
     handoff_note = ""
     try:
+        from .session_lifecycle import dedupe_invariants
+
         sess_meta = (rt.store.get_session(session_id) or {}).get("metadata") or {}
-        persisted_invs = sess_meta.get("preserved_invariants") or []
+        persisted_invs = dedupe_invariants(sess_meta.get("preserved_invariants") or [], cap=16)
         if persisted_invs and not any("[Session context compressed]" in str(m.get("content") or "") for m in recent_verbatim_newest):
             handoff_note = (
                 "\nPreserved session invariants from earlier compacted turns:\n"
-                + "\n".join(f"- {inv}" for inv in persisted_invs[:16])
+                + "\n".join(f"- {inv}" for inv in persisted_invs)
             )
     except Exception:  # noqa: BLE001
         logger.debug("Unable to read persisted invariants for %s", session_id, exc_info=True)

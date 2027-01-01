@@ -17,3 +17,12 @@ node_modules/
 htmlcov/
 
 *.egg-info/
+
+# Google Desktop registrations and grants belong in the local Gateway profile.
+client_secret*.json
+google_oauth_client.json
+youtube_oauth_client.json
+google_ai_ultra.json
+ultra_desktop.json
+ultra_plan.json
+gemini_oauth.json

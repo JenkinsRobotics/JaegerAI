@@ -186,6 +186,7 @@ def build_runtime_app(
         extension_registry=rt.extensions,
         plugin_runtime=rt.plugin_runtime,
         reminder_store=rt.reminders,
+        character_asset=rt.characters.resolve_avatar_file,
         avatar_packs_provider=lambda: avatar_packs_info(rt),
         characters_getter=lambda: list_characters_info(rt),
         character_upserter=lambda pl: upsert_character_card(rt, pl),

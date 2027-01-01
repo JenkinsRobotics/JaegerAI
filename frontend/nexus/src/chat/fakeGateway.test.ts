@@ -627,3 +627,28 @@ test('hidden chat continues, indicates unread, and never leaks into the selected
     assert.equal(c.getState().pending?.answer, 'second reply');
   } finally { await c.dispose(); }
 });
+
+test('an approval is local and stopping a waiting pane preserves the other pane', async () => {
+  const left = new FakeGateway(), right = new FakeGateway();
+  left.addSession('First');
+  right.addSession('Second');
+  const a = await started(left), b = await started(right);
+  try {
+    left.emit({type:'request.open', requestId:'left', kind:'approval'});
+    right.emit({type:'request.open', requestId:'right', kind:'approval'});
+    await a.respond('right', 'approve');
+    assert.equal(left.callsTo('respond').length, 0);
+    left.stopFails = true;
+    await a.stop();
+    assert.equal(a.getState().openRequest?.requestId, 'left');
+    left.stopFails = false;
+    await a.stop();
+    assert.equal(a.getState().openRequest, null);
+    assert.equal(b.getState().openRequest?.requestId, 'right');
+    assert.equal(right.callsTo('stop').length, 0);
+    await b.respond('right', 'approve');
+    assert.deepEqual(right.callsTo('respond'), [['right','approve',undefined]]);
+  } finally {
+    await Promise.all([a.dispose(), b.dispose()]);
+  }
+});

@@ -28,7 +28,7 @@ _FIELDS = (
 )
 
 
-def _recent(rt: Any, agent_id: str) -> list[dict[str, Any]]:
+def _recent(rt: Any, agent_id: str, limit: int = 5) -> list[dict[str, Any]]:
     progress = []
     for event in reversed(rt.events.history(agent_id)):
         kind = event.event_type
@@ -43,7 +43,7 @@ def _recent(rt: Any, agent_id: str) -> list[dict[str, Any]]:
             )
         elif kind in _PHASES:
             progress.append({"event": kind})
-        if len(progress) == 5:
+        if len(progress) == limit:
             break
     return progress[::-1]
 
@@ -102,6 +102,8 @@ def _worker_row(rt: Any, agent: dict[str, Any], chats: dict[str, str | None]) ->
     activity_state = _derive_worker_activity_state(
         str(row.get("status") or ""), progress, finished_at=row.get("finished_at")
     )
+    if activity_state in {"thinking", "executing"} and agent.get("execution_started_at", 0) is None:
+        activity_state = "queued"
     row["activity_state"] = activity_state
     # Reconcile stale "running" status when a terminal event or finish timestamp is already present.
     if row.get("status") == "running" and activity_state in ("completed", "cancelled", "failed"):
@@ -115,9 +117,25 @@ def _worker_row(rt: Any, agent: dict[str, Any], chats: dict[str, str | None]) ->
     selected = str(meta.get("model_id") or "")
     if re.fullmatch(r"[a-zA-Z0-9._:/-]{1,128}", selected) and "://" not in selected:
         row["selected_model"] = selected
+    if execution := meta.get("execution") or agent.get("execution"):
+        row["execution"] = execution
+        proof = agent.get("structured_result") or {}
+        row["verification_status"] = "blocked" if execution.get("review_reason") else proof.get("verification_status", "unverified")
+    if planner := meta.get("planner_model"):
+        row["planner_model"] = planner
+    if meta.get("review_pending"):
+        row["planner_review"] = "queued"
+    elif rid := meta.get("review_request"):
+        request = rt.store.get_request(rid)
+        if request and request.get("session_id") == meta.get("origin_session"):
+            row["planner_review"] = request["status"]
+    if row.get("status") == "running":
+        row.update(live_tokens=meta.get("live_tokens", 0), live_calls=meta.get("live_calls", 0))
     origin = meta.get("origin_session")
     if origin and rt.store.get_session(origin):
         row["origin_session"] = origin
+        if meta.get("spawn_request_id"):
+            row["parent_request"] = meta["spawn_request_id"]
         row["scope"] = "conversation"
     else:
         row["scope"] = "global"
@@ -135,7 +153,7 @@ def worker_activity(rt: Any) -> dict[str, Any]:
     chats: dict[str, str | None] = {}
     for agent in rt.subagents.list_agents(include_completed=True, limit=24):
         rows.append(_worker_row(rt, agent, chats))
-    return {"ok": True, "subagents": rows}
+    return {"ok": True, "subagents": rows, "running_count": sum(a.get("status") == "running" for a in rows)}
 
 
 def worker_detail(rt: Any, agent_id: str) -> dict[str, Any]:
@@ -149,6 +167,14 @@ def worker_detail(rt: Any, agent_id: str) -> dict[str, Any]:
     meta = rt._subagent_meta.get(aid) or {}
     if meta.get("goal_id"):
         row["goal_id"] = str(meta["goal_id"])
+    from jaeger_orchestration.plan_artifacts import sanitize_artifact_text
+
+    # Only the owner detail endpoint includes the bounded public answer. Exclude
+    # model deliberation, tool arguments, stdout and resume transcripts.
+    row["progress"] = _recent(rt, aid, limit=32)
+    summary = (agent.get("structured_result") or {}).get("summary")
+    if summary and row.get("origin_session"):
+        row["report"] = sanitize_artifact_text(summary, max_len=900)
     row["result_ready"] = bool(rt.subagents.result_ready(aid))
     row["can_stop"] = row.get("status") == "running"
     row["can_resume"] = row.get("status") != "running"

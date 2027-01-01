@@ -1,3 +1,7 @@
+import { isRecord, stringValue as text } from './wire-values.ts';
+import { restoreDirectTabs } from './restoreDirectTabs.ts';
+import { toHistoryMessage } from './history.ts';
+export { toHistoryMessage };
 import { fitPhotos } from './photo-budget.ts';
 // The one gateway client for Nexus. Implements the contract in `types.ts` on top of the JSON-RPC
 // WebSocket (`ws.ts`) and the plain HTTP routes (`rest.ts`), and translates the gateway's own
@@ -29,8 +33,8 @@ import {
   type Gateway,
   type GatewayEvent,
   type GatewayOptions,
+  type ModelInfo,
   type HistoryMessage,
-  type HistoryToolCall,
   type RequestApprovalChoice,
   type PendingPrompt,
   type RequestDecision,
@@ -56,64 +60,6 @@ function newClientId(): string {
   const cryptoApi = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
   if (cryptoApi?.randomUUID) return cryptoApi.randomUUID();
   return `nexus-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function text(value: unknown): string {
-  return typeof value === 'string' ? value : '';
-}
-
-/** `StoredMessageRecord` -> `HistoryMessage`. System and tool rows and internal bookkeeping rows are skipped. */
-export function toHistoryMessage(row: unknown): HistoryMessage | null {
-  if (!isRecord(row)) return null;
-  const role = row.role === 'user' ? 'user' : row.role === 'assistant' ? 'assistant' : null;
-  if (!role) return null;
-  const metadata = isRecord(row.metadata) ? row.metadata : {};
-  if (metadata.internal === true) return null;
-  const presentation = Array.isArray(metadata.presentation) ? metadata.presentation : [];
-  const thinking = presentation
-    .filter((part) => isRecord(part) && part.type === 'thinking' && typeof part.text === 'string')
-    .map((part) => text(part.text))
-    .join('');
-  const tools: HistoryToolCall[] = [];
-  for (let i = 0; i < presentation.length; i++) {
-    const part = presentation[i];
-    if (!isRecord(part) || part.type !== 'tool') continue;
-    const rawStatus = text(part.status).toLowerCase();
-    const status: HistoryToolCall['status'] =
-      rawStatus === 'failed' || rawStatus === 'error'
-        ? 'error'
-        : rawStatus === 'running'
-          ? 'running'
-          : 'complete';
-    const toolName = text(part.toolName) || text(part.tool_name) || text(part.tool) || 'tool';
-    const callId = text(part.callId) || text(part.call_id) || `hist_tool_${i}`;
-    const entry: HistoryToolCall = { callId, tool: toolName, status };
-    if (part.arguments !== undefined) entry.args = part.arguments;
-    else if (part.args !== undefined) entry.args = part.args;
-    const output = text(part.output) || text(part.output_preview);
-    if (output) entry.output = output;
-    const err = text(part.error);
-    if (err) entry.error = err;
-    if (typeof part.durationMs === 'number' && Number.isFinite(part.durationMs)) entry.durationMs = part.durationMs;
-    else if (typeof part.duration_ms === 'number' && Number.isFinite(part.duration_ms)) entry.durationMs = part.duration_ms;
-    tools.push(entry);
-  }
-  const created = typeof row.created_at === 'number' ? row.created_at : 0;
-  const message: HistoryMessage = {
-    id: String(row.id ?? ''),
-    role,
-    content: text(row.content),
-    createdAt: Math.round(created * 1000),
-  };
-  if (typeof metadata.error === 'string' && metadata.error) message.error = metadata.error;
-  if (thinking) message.thinking = thinking;
-  if (tools.length > 0) message.tools = tools;
-  if (Object.keys(metadata).length > 0) message.metadata = metadata;
-  return message;
 }
 
 const VALID_APPROVAL_CHOICES: ReadonlySet<RequestApprovalChoice> = new Set(['approve', 'allow_session', 'allow_always', 'deny']);
@@ -178,6 +124,11 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
       drafts.set(requestId, draft);
       return delta ? [{ type: 'message.delta', channel, delta, requestId }] : [];
     }
+    case 'browser.open': {
+      const url = text(p.url), actionId = text(p.action_id);
+      if (!event.session_id || !actionId || !/^https?:\/\//i.test(url)) return [];
+      return [{type:'browser.open', sessionId:event.session_id, url, actionId, requestId}];
+    }
     case 'message.complete': {
       const draft = drafts.get(requestId);
       drafts.delete(requestId);
@@ -186,8 +137,10 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
       }
       // A cancelled or failed turn may seal with empty content; the streamed text is then the message.
       const content = text(p.content) || draft?.answer || '';
-      const out: GatewayEvent[] = [{ type: 'message.complete', requestId, content }];
-      if (text(p.error)) out.push({ type: 'error', message: text(p.error), requestId });
+      const out: GatewayEvent[] = [{ type: 'message.complete', requestId, content,
+        ...(isRecord(p.model_receipt) ? {modelReceipt:p.model_receipt} : {}) }];
+      if (text(p.error)) out.push({ type: 'error', message: text(p.error), requestId,
+        ...(typeof p.retryable === 'boolean' ? {retryable: p.retryable} : {}) });
       return out;
     }
     case 'tool.delta': {
@@ -201,11 +154,11 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
     case 'session.cleared':
       return [{ type: 'history', messages: [] }];
     case 'tool.start':
-      return [{ type: 'tool.start', callId: text(p.call_id), tool: text(p.tool_name) || 'tool', args: p.arguments ?? undefined, ...(text(p.sender_id) ? { senderId: text(p.sender_id) } : {}), ...(text(p.sender_name) ? { senderName: text(p.sender_name) } : {}) }];
+      return [{ type: 'tool.start', ...(requestId ? { requestId } : {}), callId: text(p.call_id), tool: text(p.tool_name) || 'tool', args: p.arguments ?? undefined, ...(text(p.sender_id) ? { senderId: text(p.sender_id) } : {}), ...(text(p.sender_name) ? { senderName: text(p.sender_name) } : {}) }];
     case 'tool.complete': {
       const error = text(p.error) || (p.ok === false ? 'tool failed' : undefined);
       const durationMs = typeof p.duration_ms === 'number' && Number.isFinite(p.duration_ms) ? p.duration_ms : undefined;
-      return [{ type: 'tool.complete', callId: text(p.call_id), tool: text(p.tool_name) || 'tool', output: text(p.output_preview) || undefined, error, ...(durationMs !== undefined ? { durationMs } : {}), ...(text(p.sender_id) ? { senderId: text(p.sender_id) } : {}), ...(text(p.sender_name) ? { senderName: text(p.sender_name) } : {}) }];
+      return [{ type: 'tool.complete', ...(requestId ? { requestId } : {}), callId: text(p.call_id), tool: text(p.tool_name) || 'tool', output: text(p.output_preview) || undefined, error, ...(durationMs !== undefined ? { durationMs } : {}), ...(text(p.sender_id) ? { senderId: text(p.sender_id) } : {}), ...(text(p.sender_name) ? { senderName: text(p.sender_name) } : {}) }];
     }
     case 'run.steered': {
       const prompt = text(p.prompt).trim();
@@ -303,6 +256,35 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
 }
 
 export function createGateway(options: GatewayOptions = {}): Gateway {
+  // Only sibling panes see a Settings refresh. Never share a catalog between profiles.
+  const listeners = new Set<(models: ModelInfo[]) => void>();
+  let requested = 0;
+  let published = 0;
+  let latest: ModelInfo[] = [];
+  const catalogUpdates = {
+    onModelsRefreshed(handler: (models: ModelInfo[]) => void) {
+      listeners.add(handler);
+      return () => { listeners.delete(handler); };
+    },
+    async load(rest: RestClient, refresh = false) {
+      const revision = refresh ? ++requested : published;
+      const models = await rest.listModels(refresh);
+      if (revision < published) return latest;
+      if (refresh) {
+        latest = models;
+        published = revision;
+        for (const notify of listeners) notify(models);
+      }
+      return models;
+    },
+  };
+  return createClient(options, catalogUpdates);
+}
+
+function createClient(options: GatewayOptions, updates: {
+  onModelsRefreshed: NonNullable<Gateway['onModelsRefreshed']>;
+  load(rest: RestClient, refresh?: boolean): Promise<ModelInfo[]>;
+}): Gateway {
   const origin = (options.url ?? defaultOrigin()).replace(/\/+$/, '');
   const mailStewardNativeProxy = options.mailStewardNativeProxy ?? createNativeMailStewardProxy();
   const rest = new RestClient({ baseUrl: origin, authToken: options.authToken, mailStewardNativeProxy });
@@ -365,7 +347,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       }
       if (event.event === 'request.open') {
         const prompt = isRecord(event.payload.prompt) ? (event.payload.prompt as unknown as PendingPrompt) : null;
-        if (prompt && typeof prompt.prompt_id === 'string') {
+        if (prompt && prompt.session_id === activeSessionId && typeof prompt.prompt_id === 'string') {
           openRequests.set(prompt.prompt_id, prompt);
           emit(toRequestOpenEvent(prompt));
         }
@@ -420,6 +402,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       const continuing = !isResume && ['running','recovering'].includes(snapshot.handle.execution_state ?? '');
       emit({ type: 'history', messages, ...(continuing ? {continuing: true} : {}) });
       for (const prompt of snapshot.open_requests ?? []) {
+        if (prompt.session_id !== sessionId) continue;
         openRequests.set(prompt.prompt_id, prompt);
         emit(toRequestOpenEvent(prompt));
       }
@@ -442,6 +425,8 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
   const ensureGeneration = (sessionId: string): number => generations.get(sessionId) ?? 0;
 
   return {
+    // Each pane has its own socket, active session and routing.
+    createSessionClient: () => createClient({ ...options, url: origin }, updates),
     connect: () => { globalEvents.start(); return socket.connect(); },
     close: () => { globalEvents.close(); socket.close(); },
 
@@ -483,10 +468,11 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     },
 
     async respond(requestId: string, decision: RequestDecision, value?: string, selectedIds?: string[]): Promise<void> {
+      const sessionId = activeSessionId;
+      const prompt = openRequests.get(requestId);
+      if (!sessionId || !prompt || prompt.session_id !== sessionId) throw new Error('Request is not open in this chat.');
       await socket.connect();
-      const prompt = openRequests.get(requestId) ?? null;
-      const sessionId = prompt?.session_id || activeSessionId;
-      if (!sessionId) throw new Error('No session is open; open a session before answering a request.');
+      if (sessionId !== activeSessionId || openRequests.get(requestId) !== prompt) throw new Error('Request changed while connecting.');
       const generation = Math.max(1, prompt?.execution_generation ?? ensureGeneration(sessionId));
       const trimmedNote = typeof value === 'string' ? value.trim() : '';
       const cleanIds = Array.isArray(selectedIds) ? selectedIds.map((id) => String(id).trim()).filter(Boolean) : [];
@@ -503,6 +489,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       if (!result.ok) throw new Error(`The gateway could not apply the decision (${result.status}).`);
     },
 
+    restoreDirectTabs: ids => restoreDirectTabs(origin, authTok, ids),
     listSessions: (opts) => rest.listSessions(opts),
 
     async createSession(title?: string): Promise<SessionSummary> {
@@ -528,7 +515,9 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       }
     },
 
-    listModels: (refresh?:boolean) => rest.listModels(refresh),
+    checkChatModel: id => rest.checkChatModel(id),
+    listModels: (refresh?:boolean) => updates.load(rest, refresh),
+    onModelsRefreshed: updates.onModelsRefreshed,
     getRouting: (sessionId?: string | null) => rest.getRouting(sessionId),
     setRouting: (patch: Record<string, unknown>) => rest.setRouting(patch),
     health: () => rest.health(),
@@ -603,7 +592,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     workProfiles: change => rest.workProfiles(change),
     listSubagents: () => rest.listSubagents(),
     getSubagent: (agentId) => rest.getSubagent(agentId),
-    messageSubagent: (agentId, message, kind) => rest.messageSubagent(agentId, message, kind),
+    messageSubagent: (agentId, message, kind, run) => rest.messageSubagent(agentId, message, kind, run),
     stopSubagent: (agentId, reason) => rest.stopSubagent(agentId, reason),
     resumeSubagent: (agentId, prompt) => rest.resumeSubagent(agentId, prompt),
     listTaskBoard: (filter) => rest.listTaskBoard(filter),

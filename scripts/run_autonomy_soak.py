@@ -17,10 +17,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import subprocess
 import time
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -30,11 +30,33 @@ DEFAULT_GATEWAY = "http://127.0.0.1:33418"
 DEFAULT_WORKSPACE = Path("~/Jaeger Workspace").expanduser()
 
 
-def _http_json(url: str, *, method: str = "GET", payload: dict[str, Any] | None = None, timeout_s: float = 15.0) -> Any:
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _local_auth(gateway: str, state_dir: Path | None) -> dict[str, str]:
+    if state_dir is None:
+        return {}
+    from jaeger_gateway.web_login import local_client_headers
+
+    port = urllib.parse.urlsplit(gateway).port
+    if not port or gateway != f"http://127.0.0.1:{port}":
+        raise ValueError("Local credentials require an exact loopback Gateway origin")
+    headers = local_client_headers(state_dir.expanduser(), port)
+    if not headers:
+        raise RuntimeError("No matching local Gateway process and profile")
+    return headers
+
+
+def _http_json(url: str, *, method: str = "GET", payload: dict[str, Any] | None = None, timeout_s: float = 15.0, auth: dict[str, str] | None = None) -> Any:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {"Content-Type": "application/json"} if data is not None else {}
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+    for key, value in (auth or {}).items():
+        req.add_unredirected_header(key, value)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    with opener.open(req, timeout=timeout_s) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -111,6 +133,34 @@ def _build_soak_tasks(run_id: str, count: int, *, bot_id: str, include_canary: b
     return tasks
 
 
+def _assess(workspace: Path, item: dict[str, Any], spec: dict[str, Any], expected: str):
+    from jaeger_tools.workspace_receipts import check_file
+
+    # The task definitions above each require exactly one file. Never let the
+    # response choose which artifact is checked, or silently drop the contract.
+    (name,) = spec["completion"]["artifacts"]
+    proof = item.get("verification") or {}
+    matches = (
+        item.get("task_key") == spec["task_key"] and item.get("state") == expected
+        and (item.get("completion") or {}).get("artifacts") == [name]
+    )
+    disk = {"path": name, "exists": None, "bytes": 0, "sha256": ""}
+    try:
+        actual = check_file(workspace.resolve(), name, [])
+    except FileNotFoundError:
+        disk["exists"] = False
+        error = f"Expected artifact is missing, unreadable, or invalid: {name}"
+        return matches and expected == "failed" and proof.get("status") == "failed" and proof.get("error") == error, disk
+    except (OSError, ValueError):
+        return False, disk
+    disk.update(exists=True, bytes=actual["size_bytes"], sha256=actual["sha256"])
+    ok = (
+        matches and expected == "done" and proof.get("status") == "verified"
+        and proof.get("kind") == "workspace_files" and proof.get("artifacts") == [actual]
+    )
+    return ok, disk
+
+
 def run_soak(
     *,
     gateway: str,
@@ -120,9 +170,13 @@ def run_soak(
     timeout_s: float,
     poll_s: float,
     include_canary: bool,
+    state_dir: Path | None = None,
 ) -> dict[str, Any]:
+    if count < 1:
+        raise ValueError("At least one positive task is required")
+    auth = _local_auth(gateway, state_dir)
     run_id = f"soak_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
-    health_before = _http_json(f"{gateway}/health")
+    health_before = _http_json(f"{gateway}/health", auth=auth)
     pid = int(health_before.get("pid") or 0)
     mem_before = _pid_metrics(pid)
     peak_rss = mem_before["rss_mb"]
@@ -131,29 +185,38 @@ def run_soak(
     expected_by_key = {s["task_key"]: s.pop("_expected_state") for s in specs}
 
     # Submit in batches of <= 15 (TaskBoard batch limit).
-    created_items: list[dict[str, Any]] = []
+    requested = {spec["task_key"]: spec for spec in specs}
+    tracked_ids: dict[str, str] = {}
     for start in range(0, len(specs), 15):
-        resp = _http_json(f"{gateway}/v1/autonomy/board/items", method="POST", payload={"items": specs[start : start + 15]})
-        if not resp.get("ok"):
-            raise RuntimeError(f"Failed to submit soak batch: {resp}")
-        created_items.extend(resp.get("items") or [])
-
-    tracked_ids = {str(it["item_id"]): str(it.get("task_key") or "") for it in created_items}
+        batch = specs[start : start + 15]
+        resp = _http_json(f"{gateway}/v1/autonomy/board/items", method="POST", auth=auth, payload={"items": batch})
+        items = resp.get("items") or []
+        pending = {spec["task_key"] for spec in batch}
+        if not resp.get("ok") or len(items) != len(batch):
+            raise RuntimeError(f"Incomplete admission for {run_id}. Inspect the board before retrying.")
+        for item in items:
+            iid = str(item.get("item_id") or "").strip()
+            key = item.get("task_key")
+            if not iid or iid in tracked_ids or key not in pending:
+                raise RuntimeError(f"Ambiguous admission for {run_id}. Inspect the board before retrying.")
+            pending.remove(key)
+            tracked_ids[iid] = key
     t0 = time.monotonic()
     deadline = t0 + max(30.0, float(timeout_s))
     final_items: dict[str, dict[str, Any]] = {}
 
     while time.monotonic() < deadline:
-        board = _http_json(f"{gateway}/v1/autonomy/board")
-        by_id = {str(it["item_id"]): it for it in board.get("items") or []}
-        still_open = 0
-        for iid in tracked_ids:
-            it = by_id.get(iid)
-            if it is None:
+        board = _http_json(f"{gateway}/v1/autonomy/board", auth=auth)
+        final_items = {}
+        for item in board.get("items") or []:
+            iid = str(item.get("item_id") or "")
+            if iid not in tracked_ids:
                 continue
-            final_items[iid] = it
-            if it.get("state") not in ("done", "failed", "cancelled"):
-                still_open += 1
+            if iid in final_items:
+                raise RuntimeError(f"Duplicate board entry for {run_id}")
+            final_items[iid] = item
+        still_open = any(final_items.get(iid, {}).get("state") not in ("done", "failed", "cancelled")
+                         for iid in tracked_ids)
         snap = _pid_metrics(pid)
         peak_rss = max(peak_rss, snap["rss_mb"])
         if still_open == 0:
@@ -161,7 +224,7 @@ def run_soak(
         time.sleep(max(1.0, float(poll_s)))
 
     elapsed_s = round(time.monotonic() - t0, 2)
-    health_after = _http_json(f"{gateway}/health")
+    health_after = _http_json(f"{gateway}/health", auth=auth)
     mem_after = _pid_metrics(int(health_after.get("pid") or pid))
 
     rows: list[dict[str, Any]] = []
@@ -170,18 +233,9 @@ def run_soak(
     for iid, key in tracked_ids.items():
         it = final_items.get(iid) or {}
         state = str(it.get("state") or "missing")
-        exp = expected_by_key.get(key, "done")
-        artifacts = list((it.get("completion") or {}).get("artifacts") or [])
-        disk_checks: list[dict[str, Any]] = []
-        for rel in artifacts:
-            p = workspace / rel
-            if p.is_file():
-                raw = p.read_bytes()
-                disk_checks.append({"path": rel, "exists": True, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
-            else:
-                disk_checks.append({"path": rel, "exists": False, "bytes": 0, "sha256": ""})
-        ok = state == exp and (all(c["exists"] and c["bytes"] > 0 for c in disk_checks) if exp == "done" else True)
-        if state == "done" and exp == "failed":
+        exp = expected_by_key[key]
+        ok, check = _assess(workspace, it, requested[key], exp)
+        if state == "done" and not ok:
             false_done += 1
         if ok:
             matched += 1
@@ -193,7 +247,7 @@ def run_soak(
             "ok": ok,
             "attempts": it.get("attempts"),
             "verification": it.get("verification"),
-            "disk_checks": disk_checks,
+            "disk_checks": [check],
         })
 
     report = {
@@ -204,7 +258,11 @@ def run_soak(
         "total_tasks": len(rows),
         "matched_expected": matched,
         "false_completions": false_done,
-        "all_passed": matched == len(rows) and false_done == 0 and bool(health_after.get("all_green")),
+        "all_passed": (
+            matched == len(specs) and false_done == 0 and bool(health_after.get("all_green"))
+            and pid > 0 and int(health_after.get("pid") or 0) == pid
+            and health_before.get("git_commit") == health_after.get("git_commit")
+        ),
         "memory_before": mem_before,
         "memory_after": mem_after,
         "peak_rss_mb": peak_rss,
@@ -212,8 +270,11 @@ def run_soak(
         "tasks": rows,
     }
     out_dir = workspace / "Knowledge" / "research" / "soak-runs" / run_id
+    if out_dir.resolve() != workspace.resolve() / out_dir.relative_to(workspace):
+        raise RuntimeError("Unsafe soak report directory")
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "soak_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    with (out_dir / "soak_report.json").open("x", encoding="utf-8") as target:
+        target.write(json.dumps(report, indent=2) + "\n")
     return report
 
 
@@ -221,6 +282,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gateway", default=DEFAULT_GATEWAY)
     parser.add_argument("--workspace", default=str(DEFAULT_WORKSPACE))
+    parser.add_argument("--state-dir", type=Path, help="Use matching local Gateway credentials for loopback only.")
     parser.add_argument("--count", type=int, default=3, help="Number of positive live engineering tasks to run.")
     parser.add_argument("--bot-id", default="codex")
     parser.add_argument("--timeout-s", type=float, default=600.0)
@@ -231,7 +293,8 @@ def main() -> int:
     rep = run_soak(
         gateway=args.gateway.rstrip("/"),
         workspace=Path(args.workspace).expanduser(),
-        count=max(1, int(args.count)),
+        count=args.count,
+        state_dir=args.state_dir,
         bot_id=args.bot_id,
         timeout_s=args.timeout_s,
         poll_s=args.poll_s,

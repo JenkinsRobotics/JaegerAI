@@ -1,0 +1,45 @@
+@layer components {
+  /* Measure the available workbench before folding rails. Keep drafts mounted when folded. */
+  .jg-wb[data-can-split="false"] :is(.nx-chat-split-secondary, .nx-split-chat-btn) {
+    display: none;
+  }
+
+  .nx-chat-bar :is(.nx-open-rail, .nx-side-toggle) {
+    display: inline-grid;
+    place-items: center;
+    min-width: 28px;
+    min-height: 28px;
+    border-radius: var(--radius-sm);
+    color: var(--ink-secondary);
+  }
+  .nx-chat-bar :is(.nx-open-rail, .nx-side-toggle):hover {
+    color: var(--ink-primary);
+    background: var(--control-hover);
+  }
+  .nx-chat-bar :is(.nx-open-rail, .nx-side-toggle):focus-visible {
+    outline: 2px solid var(--nx-chat-accent);
+    outline-offset: 1px;
+  }
+
+  /* Move tool actions below the status before they cover it. */
+  .nx-chat-tool-header {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .nx-chat-tool-header > .nx-chat-tool-toggle {
+    flex: 1 1 252px;
+    overflow: hidden;
+  }
+  .nx-chat-tool-toggle .nx-chat-tool-name {
+    min-width: 0;
+    flex-shrink: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  @container chatstage (width < 440px) {
+    .nx-chat-tool-toggle :is(.nx-chat-tool-detail, .nx-chat-tool-icon) { display: none; }
+    .nx-chat-tool-header .jg-popout-btn { min-height: 30px; }
+    .nx-chat-bar .nx-split-chat-btn span { display: none; }
+  }
+}

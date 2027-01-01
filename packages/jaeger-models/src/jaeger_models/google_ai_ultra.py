@@ -1,15 +1,8 @@
-"""Optional Google AI Ultra OAuth 2.0 PKCE sign-in & inference adapter (`google-ai-ultra:*`).
+"""Legacy Gemini Developer API OAuth primitives retained for SDK compatibility.
 
-Implements the direct Google OAuth 2.0 PKCE loopback sign-in flow matching how
-Hermes connects to Google AI Ultra (`accounts.google.com` -> `oauth2.googleapis.com`
--> `generativelanguage.googleapis.com/v1beta/openai`), with local 0o600 credential
-storage under `~/.jaeger/credentials/google_ai_ultra.json`, 7-day grant expiry
-enforcement, local sign-out (`logout`), and Google grant revocation (`disconnect`).
-
-Compliance note: Never reuses Nous Research's registered Google Desktop Client ID
-and never copies tokens from Hermes. Callers must provide their own registered
-Google OAuth client ID via `JAEGER_GOOGLE_OAUTH_CLIENT_ID` (or continue using
-Antigravity CLI `agy-gemini:` / `agy-acp:` or `GEMINI_API_KEY` when unconfigured).
+The historical module and route names predate entitlement checks. A project
+grant and the OpenAI-compatible endpoint cannot provide Google AI Ultra plan
+access. Never expose these primitives as a subscription login or model route.
 """
 
 from __future__ import annotations
@@ -20,6 +13,7 @@ import json
 import logging
 import os
 import secrets
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -47,6 +41,9 @@ GOOGLE_AI_ULTRA_MODELS: tuple[dict[str, Any], ...] = (
     {"id": "google-ai-ultra:gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite", "thinking_levels": ("minimal", "low", "medium", "high"), "default_thinking": "low"},
     {"id": "google-ai-ultra:gemini-flash-lite-latest", "label": "Gemini Flash-Lite (Latest)", "thinking_levels": ("minimal", "low", "medium", "high"), "default_thinking": "low"},
 )
+
+
+ULTRA_UNAVAILABLE = "Google AI Ultra plan sign-in is unavailable in Jaeger AI. Google requires an eligible app."
 
 
 class GoogleSubscriptionAuthError(RuntimeError):
@@ -87,15 +84,14 @@ def _post_form(url: str, params: Mapping[str, str], *, timeout_s: float = _HTTP_
             parsed = json.loads(raw) if raw else {}
             return parsed if isinstance(parsed, dict) else {}
     except urllib.error.HTTPError as exc:
-        raw_err = exc.read(8192).decode("utf-8", errors="replace") if exc.fp is not None else ""
-        raise GoogleSubscriptionAuthError(f"Google OAuth HTTP {exc.code}: {raw_err[:200]}") from exc
+        raise GoogleSubscriptionAuthError(f"Google OAuth HTTP {exc.code}") from None
     except (urllib.error.URLError, OSError, ValueError) as exc:
         raise GoogleSubscriptionAuthError(f"Google OAuth request failed: {exc}") from exc
 
 
 def load_google_ultra_credentials(path: Path | None = None) -> dict[str, Any]:
     cred_path = path or default_google_ultra_credentials_path()
-    if not cred_path.is_file():
+    if cred_path.parent.is_symlink() or cred_path.is_symlink() or not cred_path.is_file():
         return {}
     try:
         raw = json.loads(cred_path.read_text(encoding="utf-8"))
@@ -107,14 +103,16 @@ def load_google_ultra_credentials(path: Path | None = None) -> dict[str, Any]:
 
 def save_google_ultra_credentials(record: Mapping[str, Any], path: Path | None = None) -> Path:
     cred_path = path or default_google_ultra_credentials_path()
-    cred_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = cred_path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(dict(record), indent=2) + "\n", encoding="utf-8")
+    cred_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if cred_path.parent.is_symlink() or cred_path.is_symlink():
+        raise GoogleSubscriptionAuthError("Use a local, non-symlinked credentials folder.")
+    fd, name = tempfile.mkstemp(dir=cred_path.parent, prefix=".gemini-")
     try:
-        os.chmod(tmp, 0o600)
-    except OSError as exc:
-        _LOG.debug("chmod 0o600 skipped on %s: %s", tmp, exc)
-    os.replace(tmp, cred_path)
+        with os.fdopen(fd, "w", encoding="utf-8") as dest:
+            json.dump(dict(record), dest)
+        os.replace(name, cred_path)
+    finally:
+        Path(name).unlink(missing_ok=True)
     return cred_path
 
 
@@ -124,7 +122,7 @@ def build_google_ultra_pkce_auth(
     client_id: str | None = None,
     scopes: tuple[str, ...] = ("openid", "email", "https://www.googleapis.com/auth/generative-language"),
 ) -> PkceAuthStart:
-    """Create a Google OAuth 2.0 PKCE (S256) authorization URL for Google AI Ultra sign-in."""
+    """Create a project OAuth URL for legacy SDK callers. This does not grant plan access."""
     cid = (client_id or os.environ.get("JAEGER_GOOGLE_OAUTH_CLIENT_ID") or "").strip()
     if not cid:
         raise GoogleSubscriptionAuthError(
@@ -254,7 +252,7 @@ def build_google_ultra_model(
     cred_path: Path | None = None,
     timeout_s: float | None = None,
 ) -> OpenAICompatModel:
-    """Build an `OpenAICompatModel` backed by Jaeger's Google AI Ultra OAuth bearer token."""
+    """Legacy project OAuth transport, independent of subscription authentication."""
     rec = load_google_ultra_credentials(cred_path)
     token = str(rec.get("access_token") or "").strip()
     if not token:

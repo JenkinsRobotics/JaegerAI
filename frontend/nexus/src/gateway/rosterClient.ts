@@ -311,26 +311,28 @@ export async function retireSession(
   return res.ok ? { ok: true, data: undefined } : res;
 }
 
-export async function archiveSession(
-  sessionId: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<RosterClientResult<void>> {
-  const res = await requestJson(
-    SESSIONS_PATH + '/' + encodeURIComponent(sessionId) + '/archive',
-    { method: 'POST', body: '{}' },
-    fetchImpl,
-  );
-  return res.ok ? { ok: true, data: undefined } : res;
+type ArchiveListener = (sessionId: string, archived: boolean) => void;
+const archiveListeners = new Set<ArchiveListener>();
+
+export function onArchiveChange(listener: ArchiveListener) {
+  archiveListeners.add(listener);
+  return () => { archiveListeners.delete(listener); };
 }
 
-export async function unarchiveSession(
-  sessionId: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<RosterClientResult<void>> {
+export function archiveSession(sessionId: string, fetchImpl: typeof fetch = fetch) {
+  return setArchived(sessionId, true, fetchImpl);
+}
+
+export function unarchiveSession(sessionId: string, fetchImpl: typeof fetch = fetch) {
+  return setArchived(sessionId, false, fetchImpl);
+}
+
+async function setArchived(sessionId: string, archived: boolean, fetchImpl: typeof fetch): Promise<RosterClientResult<void>> {
   const res = await requestJson(
-    SESSIONS_PATH + '/' + encodeURIComponent(sessionId) + '/unarchive',
+    SESSIONS_PATH + '/' + encodeURIComponent(sessionId) + (archived ? '/archive' : '/unarchive'),
     { method: 'POST', body: '{}' },
     fetchImpl,
   );
+  if (res.ok) archiveListeners.forEach(notify => notify(sessionId, archived));
   return res.ok ? { ok: true, data: undefined } : res;
 }

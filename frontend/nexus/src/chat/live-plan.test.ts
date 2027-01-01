@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {
   TRUST_TIERS,
   buildLivePlan,
+  planStatus,
   extractSafeCodePath,
   inferPopOutTarget,
   isFullAccessMode,
   isWorkspaceFileTool,
+  latestEditRowId,
   resolveTurnCheckpointBadge,
 } from './live-plan.ts';
 import type { ChatRow, ReplyDraft } from './state.ts';
@@ -14,6 +16,25 @@ import type { SessionDiffInfo } from '../gateway/index.ts';
 
 test('buildLivePlan returns null when idle with no active subagents', () => {
   assert.equal(buildLivePlan({ pending: null, turnState: null }, []), null);
+});
+
+test('finished tools and checklists cannot claim completion before the reply settles', () => {
+  const pending: ReplyDraft = {
+    requestId: 'audit', kind: 'chat', reasoning: '', answer: '',
+    tools: [{ callId: 't1', tool: 'read_file', status: 'complete' }],
+  };
+  const tools = buildLivePlan({ pending, turnState: null });
+  const checklist = buildLivePlan({
+    pending, turnState: null, todoRequestId: 'audit',
+    todoSteps: [{ id: 'step', title: 'Read file', status: 'done' }],
+  });
+  for (const plan of [tools, checklist]) {
+    assert.ok(plan);
+    assert.equal(plan.completed, plan.total);
+    assert.equal(planStatus(plan), 'Reply in progress');
+    assert.equal(planStatus(plan, true), 'E-Stop latched');
+    assert.equal(planStatus({ ...plan, replyPending: false }), 'Complete');
+  }
 });
 
 test('buildLivePlan builds checklist from real streaming tool calls', () => {
@@ -81,7 +102,7 @@ test('isWorkspaceFileTool identifies workspace file tools accurately', () => {
   assert.equal(isWorkspaceFileTool('web_search'), false);
 });
 
-test('resolveTurnCheckpointBadge only returns real diff or checkpoint evidence on latest assistant row', () => {
+test('resolveTurnCheckpointBadge only returns real diff or checkpoint evidence on matching edit row', () => {
   const assistantRow: ChatRow = { kind: 'message', id: 'm2', role: 'assistant', content: 'Done', createdAt: 2 };
   const userRow: ChatRow = { kind: 'message', id: 'm1', role: 'user', content: 'Fix it', createdAt: 1 };
   const emptyDiff: SessionDiffInfo = { sessionId: 's1', workspace: '/tmp/ws', changedFiles: [], checkpoints: [], unifiedDiff: '', shadowDiff: '' };
@@ -89,14 +110,19 @@ test('resolveTurnCheckpointBadge only returns real diff or checkpoint evidence o
     sessionId: 's1',
     workspace: '/tmp/ws',
     changedFiles: ['src/main.tsx'],
-    checkpoints: [{ checkpointId: 'ckpt_14', workspace: '/tmp/ws', label: 'Before edit', timestamp: 1700000000 }],
+    checkpoints: [{ checkpointId: 'ckpt_14', workspace: '/tmp/ws', label: 'turn:s1:step1', timestamp: 1700000000 }],
     unifiedDiff: '',
     shadowDiff: '',
   };
 
   assert.equal(resolveTurnCheckpointBadge(assistantRow, true, emptyDiff), null);
+  assert.equal(resolveTurnCheckpointBadge(assistantRow, true, { ...realDiff, changedFiles: [] }), null);
   assert.equal(resolveTurnCheckpointBadge(assistantRow, false, realDiff), null);
   assert.equal(resolveTurnCheckpointBadge(userRow, true, realDiff), null);
+  const foreign = { ...realDiff.checkpoints[0], label: 'turn:s2:step1' };
+  assert.deepEqual(resolveTurnCheckpointBadge(assistantRow, true, {
+    ...realDiff, checkpoints: [foreign, ...realDiff.checkpoints],
+  }), { changedFilesCount: 1 });
   assert.deepEqual(resolveTurnCheckpointBadge(assistantRow, true, realDiff), {
     checkpointId: 'ckpt_14',
     changedFilesCount: 1,
@@ -159,4 +185,19 @@ test('a settled 2/5 checklist pauses without restarting on an unrelated reply', 
   assert.deepEqual(idle.steps.map(s => s.state), ['done', 'done', 'paused', 'pending', 'pending']);
   const next = buildLivePlan({ ...state, pending: { ...pending, requestId: 'b' } });
   assert.equal(next?.steps[0].id, 'phase:b');
+});
+
+test('an interrupted edit and a later text response never inherit an earlier session diff', () => {
+  const diff: SessionDiffInfo = { sessionId: 's1', workspace: '/ws', changedFiles: ['a.txt'],
+    checkpoints: [], unifiedDiff: '', shadowDiff: '' };
+  const write = { callId: 'w', tool: 'write_file', status: 'complete' as const, args: { path: '/ws/a.txt' } };
+  const edit: ChatRow = { kind: 'message', id: 'edit', role: 'assistant', content: 'Saved', createdAt: 1, tools: [write] };
+  const later: ChatRow[] = [
+    { kind: 'reply', id: 'stop', status: 'stopped', requestId: 'r', answer: '', reasoning: '', tools: [{ ...write, status: 'error' }] },
+    { kind: 'message', id: 'text', role: 'assistant', content: 'Journal', createdAt: 2 },
+  ];
+  assert.equal(latestEditRowId([edit, ...later], diff), 'edit');
+  assert.equal(latestEditRowId(later, diff), null);
+  assert.equal(latestEditRowId([edit], { ...diff, changedFiles: ['b.txt'] }), null);
+  assert.equal(latestEditRowId([edit], { ...diff, changedFiles: [] }), null);
 });

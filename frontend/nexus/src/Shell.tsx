@@ -3,10 +3,11 @@
 // MacControlMenuController. Settings: hotkey, pause, launch at login, permissions, history consent, deep links, notify.
 // The window's menu-bar item (native.py) calls the same actions by the same names.
 import { useEffect, useState } from 'react';
-import { act, openLink, shellStatus, type ShellStatus, type SysMonPayload } from './agent.ts';
+import { systemMonitor, relievePressure } from './gateway/monitor.ts';
+import { act, openLink, shellStatus, type ShellStatus, type SysMonPayload } from './gateway/agent.ts';
 
 function useStatus() {
-  const [s, setS] = useState<ShellStatus | null>(null);
+  const [s, setS] = useState<ShellStatus | null>();
   const reload = () => shellStatus().then(setS);
   useEffect(() => { void reload(); const t = setInterval(reload, 3000); return () => clearInterval(t); }, []);
   return [s, reload] as const;
@@ -35,8 +36,7 @@ function SystemMonitorPanel({ fallback, gatewayUp }: { fallback?: SysMonPayload;
   const [reliefMsg, setReliefMsg] = useState('');
 
   const refresh = () => {
-    fetch('/v1/system/monitor')
-      .then(r => (r.ok ? r.json() : null))
+    systemMonitor()
       .then((d: SysMonPayload | null) => { if (d?.current) setMon(d); })
       .catch(() => undefined);
   };
@@ -57,8 +57,7 @@ function SystemMonitorPanel({ fallback, gatewayUp }: { fallback?: SysMonPayload;
     setRelieving(true);
     setReliefMsg('');
     try {
-      const r = await fetch('/v1/system/monitor/relieve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-      const j = await r.json().catch(() => ({}));
+      const j = await relievePressure();
       if (j?.monitor?.current) setMon(j.monitor);
       const acts = Array.isArray(j?.actions) ? j.actions.join(', ') : 'Memory relieved';
       setReliefMsg(acts);
@@ -205,7 +204,8 @@ function Button({ name, arg, label, confirm, disabled, after, onResult }: {
 export function Shell({ webui, only }: { webui: string; only?: string }) {
   const [s, reload] = useStatus();
   const [mac, setMac] = useState<Record<string, string> | null>(null);
-  if (!s) return <div className="settings dim">Loading…</div>;
+  if (s === undefined) return <div className="settings dim">Loading…</div>;
+  if (!s) return <p role="status">Mac controls are unavailable here. Open the Jaeger AI Mac app to manage its window, login item and system permissions.</p>;
   const d = s.droid_raw ?? {}, up = s.gateway_up, estop = !!d.estop_latched, awake = !!d.awake;
   const t = s.tasks;
   const show = (k: string) => {
@@ -275,7 +275,8 @@ const HOTKEYS = { 'ctrl-opt-j': '⌃⌥J', 'ctrl-opt-k': '⌃⌥K', 'ctrl-opt-sp
 export function Settings() {
   const [s, reload] = useStatus();
   const [link, setLink] = useState(''), [linkMsg, setLinkMsg] = useState('');
-  if (!s) return <div className="settings dim">Loading…</div>;
+  if (s === undefined) return <div className="settings dim">Loading…</div>;
+  if (!s) return <p role="status">Mac controls are unavailable here. Open the Jaeger AI Mac app to manage its window, login item and system permissions.</p>;
   return (
     <div className="settings">
       <section>

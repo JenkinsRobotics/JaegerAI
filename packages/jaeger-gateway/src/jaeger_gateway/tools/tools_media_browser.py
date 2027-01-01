@@ -87,7 +87,7 @@ def register_media_browser_tools(runtime: Any, reg: ToolRegFn) -> None:
     )
     reg(
         "open_in_browser",
-        "Open a web URL, YouTube video/soundtrack, docs page, or localhost preview either in Jaeger AI's right-sidebar browser (target='sidebar', default, with native YouTube video/audio playback) or directly in macOS system Safari (target='safari'). ALWAYS use this tool instead of `shell` (`open`/`osascript`), because `shell` runs inside macOS Seatbelt which blocks GUI app launches.",
+        "Open a web URL, YouTube video/soundtrack, docs page, or localhost preview either in Jaeger AI's right-sidebar browser (target='sidebar', default, awaiting owner confirmation) or directly in macOS system Safari (target='safari'). ALWAYS use this tool instead of `shell` (`open`/`osascript`), because `shell` runs inside macOS Seatbelt which blocks GUI app launches.",
         {
             "type": "object",
             "properties": {
@@ -98,7 +98,7 @@ def register_media_browser_tools(runtime: Any, reg: ToolRegFn) -> None:
                 "target": {
                     "type": "string",
                     "enum": ["sidebar", "safari", "system"],
-                    "description": "'sidebar' (default) opens inside Jaeger AI's right-sidebar browser beside chat; 'safari' opens directly in macOS Safari; 'system' opens in the Mac's default browser.",
+                    "description": "'sidebar' (default) requests a supervised browser view beside chat and requires owner consent; 'safari' opens directly in macOS Safari; 'system' opens in the Mac's default browser.",
                 },
                 "title": {
                     "type": "string",

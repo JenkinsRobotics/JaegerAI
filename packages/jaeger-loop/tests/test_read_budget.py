@@ -54,8 +54,8 @@ def test_agent_loop_enforces_per_file_read_cap(tmp_path: Path) -> None:
     )
     replies = [
         {"content": "", "tool_calls": [{"name": "read_file", "arguments": {"path": "sample.txt"}}]}
-        for _ in range(10)
-    ] + [{"content": "Done.", "tool_calls": []}]
+        for _ in range(9)
+    ] + [{"content": "Synthesized summary from chunks 1-8; chunk 9 was skipped due to read cap.", "tool_calls": []}]
     model = ReplayModel(replies)
     loop = AgentLoop(model=model, tools=tools, system_prompt="You are Jaeger.", workspace=tmp_path, progressive_tools=False)
     res = loop.run_turn("Read sample.txt carefully.")
@@ -63,3 +63,75 @@ def test_agent_loop_enforces_per_file_read_cap(tmp_path: Path) -> None:
     assert loop.read_budget.count_for_file("sample.txt") == 8
     assert loop.read_budget.refusals == 1
     assert any(tc.get("ok") is False for tc in res["tool_calls"])
+    # P0-1: must force a real synthesis step from the model instead of a hardcoded stub
+    assert "Synthesized summary from chunks 1-8" in res["content"]
+    assert "Reached the per-file read budget for this turn; summarizing from content already read." not in res["content"]
+
+
+def test_read_budget_paging_distinct_slices_allowed_beyond_base_cap(tmp_path: Path) -> None:
+    budget = ReadBudget(max_reads_per_file=4, max_reads_per_turn=16, workspace=tmp_path)
+    # Paging 8 distinct line ranges of a large file is forward progress (allowed up to 2x per-file cap)
+    for page in range(8):
+        start = page * 100 + 1
+        end = start + 99
+        v = budget.check_and_record("read_file", {"path": "large.py", "start_line": start, "end_line": end})
+        assert v.allowed is True
+        assert v.distinct_slice is True
+        assert v.repeated_slice is False
+    # 9th distinct page hits the 2x hard cap (8/8)
+    over = budget.check_and_record("read_file", {"path": "large.py", "start_line": 801, "end_line": 900})
+    assert over.allowed is False
+    assert budget.refusals == 1
+
+
+def test_read_budget_post_edit_verification_read_allowed(tmp_path: Path) -> None:
+    budget = ReadBudget(max_reads_per_file=3, max_reads_per_turn=16, workspace=tmp_path)
+    for _ in range(3):
+        assert budget.check_and_record("read_file", {"path": "app.py"}).allowed is True
+    # Before edit, 4th unchanged read is refused
+    assert budget.check_and_record("read_file", {"path": "app.py"}).allowed is False
+    # After editing app.py, slice cache resets and verification reads are granted
+    budget.record_file_mutation("edit_file", {"path": "app.py"})
+    after_edit = budget.check_and_record("read_file", {"path": "app.py"})
+    assert after_edit.allowed is True
+
+
+def test_agent_loop_per_turn_read_cap_forces_synthesis(tmp_path: Path) -> None:
+    def _read_handler(args: dict[str, str]) -> ToolResult:
+        return ToolResult("read_file", True, output=f"content of {args.get('path')}")
+
+    tools = ToolRegistry(workspace=tmp_path)
+    tools.register(
+        ToolSpec(
+            name="read_file",
+            description="Read a file",
+            schema={"type": "object", "properties": {"path": {"type": "string"}}},
+            handler=_read_handler,
+            read_only=True,
+        )
+    )
+    replies = [
+        {"content": "", "tool_calls": [{"name": "read_file", "arguments": {"path": f"file_{i}.py"}}]}
+        for i in range(5)
+    ] + [{"content": "Final synthesis across files 0-3; files 4+ were not read.", "tool_calls": []}]
+    model = ReplayModel(replies)
+    loop = AgentLoop(model=model, tools=tools, system_prompt="You are Jaeger.", workspace=tmp_path, progressive_tools=False)
+    loop._read_budget = ReadBudget(max_reads_per_file=2, max_reads_per_turn=4, workspace=tmp_path)
+    res = loop.run_turn("Inspect the codebase.")
+    assert loop.read_budget.refusals == 1
+    assert "Final synthesis across files 0-3" in res["content"]
+    assert "Reached the per-file read budget" not in res["content"]
+
+
+def test_real_read_file_offsets_grant_only_forward_pages():
+    from jaeger_loop.convergence import _read_slice_key
+
+    budget = ReadBudget()
+    for page in range(9):
+        start = page * 20 + 1
+        args = {"path": "pages.txt", "offset": start, "limit": 20}
+        verdict = budget.check_and_record("read_file", args)
+        assert verdict.allowed and verdict.distinct_slice
+        assert _read_slice_key(args) == _read_slice_key({"start_line": start, "end_line": start + 19})
+    for offset, limit in [(161, 20), (175, 20), (181, 19)]:
+        assert not budget.check_and_record("read_file", {"path": "pages.txt", "offset": offset, "limit": limit}).allowed

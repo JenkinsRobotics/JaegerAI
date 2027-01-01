@@ -137,6 +137,7 @@ class AgentLoop:
         self._last_context_receipt: ContextReceipt | None = None
         self._read_budget = ReadBudget(workspace=self._workspace)
         self._read_budget_refused_in_batch: bool = False
+        self._read_budget_refusal_reason: str = ""
         self._compactions_in_turn: int = 0
         self._context_guard = ContextGuard(
             ContextBudget(ctx_window=self._window),
@@ -535,8 +536,9 @@ class AgentLoop:
         rv = self._read_budget.check_and_record(tool_name, args)
         if not rv.allowed:
             self._read_budget_refused_in_batch = True
+            self._read_budget_refusal_reason = rv.reason or "Read budget exceeded."
             return ToolResult(
-                tool_name=tool_name, ok=False, error=rv.reason or "Read budget exceeded.",
+                tool_name=tool_name, ok=False, error=self._read_budget_refusal_reason,
                 metadata={"read_budget_exceeded": True, "path": rv.path, "file_reads": rv.file_count},
             )
 
@@ -570,6 +572,8 @@ class AgentLoop:
                     result = chain(tool_name, args)
                     if getattr(result, "ok", True) is False:
                         mark(current, **{"error.type": "tool_error"})
+                    else:
+                        self._read_budget.record_file_mutation(tool_name, args)
                     return result
         finally:
             if callable(touch_cb):
@@ -717,6 +721,7 @@ class AgentLoop:
         """Compile turn policy/receipt, enforce zero-tool greetings, and pre-promote Domain Toolsets."""
         self._read_budget.reset()
         self._read_budget_refused_in_batch = False
+        self._read_budget_refusal_reason = ""
         all_tools = [t for t in (self._tools.list_tools() or ()) if isinstance(t, Mapping) and t.get("name")]
         all_names = [str(t["name"]) for t in all_tools]
         raw_prompt = user_request if (user_request is not None and user_request.strip()) else prompt

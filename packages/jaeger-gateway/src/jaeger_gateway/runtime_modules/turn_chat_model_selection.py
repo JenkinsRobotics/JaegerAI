@@ -25,6 +25,7 @@ def resolve_chat_turn_model(
     direct_bot: Any,
     sensitive_local_required: bool,
     routing_cfg: Any,
+    session_effort: str = "",
 ) -> tuple[Any, str, bool]:
     """Pick the turn model. Exact Codex/Grok selections do not silently change provider."""
     from . import turn_runner as _turn_runner
@@ -67,4 +68,12 @@ def resolve_chat_turn_model(
         )
         exact = selection_is_exact(pinned_primary, capability_tier=tier)
         turn_model, task_route = _turn_runner.resolve_turn_model(rt, prompt)
+    # WebSocket admission also passes the saved chat model as a client control.
+    # Only apply the effort to that exact, freshly constructed adapter.
+    if (
+        exact and session_effort and session_model_override
+        and (task_route == "session_override" or (task_route == "client" and client_controls.model == session_model_override))
+        and hasattr(turn_model, "reasoning_effort")
+    ):
+        turn_model.reasoning_effort = session_effort
     return turn_model, task_route, exact

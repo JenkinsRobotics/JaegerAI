@@ -40,3 +40,9 @@
 .nx-task-progress-list { margin: 2px 0 0; padding-left: 16px; }
 .nx-roster-trigger-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; font-size: 10px; font-weight: 700; background: #60a5fa; color: #0b1020; }
 .nx-roster-trigger-badge[data-needs-you='true'] { background: #fbbf24; color: #1f1400; }
+
+.nx-task-details { font-size: 12px; overflow-wrap: anywhere; line-height: 1.5; }
+.nx-task-details strong { color: var(--jg-text-primary); }
+.nx-task-progress-list { max-height: 12rem; overflow: auto; }
+.nx-roster-head, .nx-working-item { flex-wrap: wrap; }
+.nx-working-list .nx-task-details { flex-basis: 100%; min-width: 0; }

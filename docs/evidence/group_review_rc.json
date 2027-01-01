@@ -1,0 +1,45 @@
+{
+  "git_commit": "725a209afbe205ec3376cadc4fe074ee24752061",
+  "executed_utc": "2027-01-01T17:29:17Z",
+  "request_sha256": "a97e0b34352e99c27285c3e17b77b09f84e59585940d4be2d65955ffae3be119",
+  "viewport": [
+    1440,
+    1200
+  ],
+  "ui_index_sha256": "8ce821a6dde65cce5e2f0eccdfbdda0bbe1c467cc466f65498dc82e789001e45",
+  "private_screenshot_sha256": "9716f5c69966bfe7b1aafbe6a13689769e8a3a2406efd8f23a500c4cb974acbf",
+  "gateway_model_route": "codex:gpt-6.3-astra",
+  "composer_submissions": 1,
+  "matching_native_and_session_messages": 4,
+  "stable_member_labels_after_reload": true,
+  "evidence_mentions_after_reload": 2,
+  "expected": "HOLD on startup failure with 9 of 10 mandatory checks passing. Evidence RIVER-961.",
+  "replies": [
+    {
+      "role": "primary",
+      "model_calls": 2,
+      "reads": [
+        "release.txt"
+      ],
+      "stage": "review",
+      "content_sha256": "f5a391f2053ba5b1bf6287651787b4c0c743dd3b953d287dedc1a81e58777e60"
+    },
+    {
+      "role": "specialist",
+      "model_calls": 2,
+      "reads": [
+        "results.txt"
+      ],
+      "stage": "review",
+      "content_sha256": "85335847ef959cd591ae07a3458fdd90929e3e0cc485149c7158befa2d521259"
+    },
+    {
+      "role": "primary",
+      "model_calls": 1,
+      "reads": [],
+      "stage": "reconciliation",
+      "content_sha256": "4edaae65e46c6cfac71644a2215f8d183fc043cd45e028027b43a3264c8bc4de"
+    }
+  ],
+  "observed": "HOLD. The final reply cites the failed startup check, 9/10 result, 10/10 threshold and RIVER-961."
+}

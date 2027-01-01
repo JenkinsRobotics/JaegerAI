@@ -162,7 +162,8 @@ async def run_03_single_file_read_budget(mode: str = "scripted") -> ScenarioResu
         allow_prompt_leakage=False,
     )
     evidence: list[str] = []
-    # Attempt 10 consecutive read_file calls on the same file; a real read budget stops at 8.
+    # Attempt 9 consecutive read_file calls on the same file; a real read budget stops at 8
+    # and forces a tools-disabled synthesis call (step 10) instead of a hardcoded stub.
     read_steps = [
         ScriptedStep(
             content="",
@@ -173,7 +174,7 @@ async def run_03_single_file_read_budget(mode: str = "scripted") -> ScenarioResu
                 }
             ],
         )
-        for i in range(10)
+        for i in range(9)
     ]
     read_steps.append(ScriptedStep(content="Finished reading sample.txt."))
     async with isolated_gateway(steps=read_steps, mode=mode) as env:

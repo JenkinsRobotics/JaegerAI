@@ -34,6 +34,7 @@ export type TaskCard = {
   readOnly?: boolean;
   steps?: number;
   progressText?: string;
+  worker?: SubagentRun;
   progressEvents?: SubagentProgressEvent[];
   startedAt: number | null;
   endedAt: number | null;
@@ -232,9 +233,10 @@ export function buildTaskRoster({ state, subagents = [], runs = [], readIds = ne
   }
 
   for (const sub of subagents) {
-    const cardState = normalizeSubagentState(sub.status);
+    const reviewing = sub.review === 'running' || sub.review === 'queued';
+    const cardState = normalizeSubagentState(reviewing ? sub.review! : sub.activity === 'queued' ? 'queued' : sub.status);
     const terminal = isTerminalTaskState(cardState);
-    const needsYou = cardState === 'waiting_approval' || cardState === 'waiting_input' || Boolean(sub.deliveryIncomplete);
+    const needsYou = cardState === 'waiting_approval' || cardState === 'waiting_input' || Boolean(sub.deliveryIncomplete || sub.reviewReason || sub.review === 'failed');
     const bucket = bucketForState(cardState, needsYou);
     const id = 'subagent:' + sub.agentId;
     const progressText = summarizeSubagentProgress(sub.progress);
@@ -242,6 +244,11 @@ export function buildTaskRoster({ state, subagents = [], runs = [], readIds = ne
     if (sub.role) subtitleParts.push(sub.role);
     if (sub.deliveryIncomplete) subtitleParts.push('delivery incomplete');
     if (sub.project) subtitleParts.push(sub.project);
+    if (sub.servedModel) subtitleParts.push('Served by '+sub.servedModel);
+    if (sub.tokens) subtitleParts.push(sub.tokens.toLocaleString()+' tokens');
+    if (sub.contract) subtitleParts.push('Output '+sub.contract);
+    if (sub.verification) subtitleParts.push('Evidence '+sub.verification.replaceAll('_',' '));
+    if (sub.reviewReason) subtitleParts.push(sub.reviewReason);
     cards.push({
       id,
       kind: 'subagent',
@@ -250,7 +257,8 @@ export function buildTaskRoster({ state, subagents = [], runs = [], readIds = ne
       state: cardState,
       bucket,
       needsYou,
-      sessionId: sub.originSession || sub.directSession || undefined,
+      sessionId: sub.originSession || undefined,
+      worker: sub,
       directSession: sub.directSession || undefined,
       agentId: sub.agentId,
       role: sub.role || undefined,
@@ -261,9 +269,9 @@ export function buildTaskRoster({ state, subagents = [], runs = [], readIds = ne
       progressEvents: sub.progress,
       startedAt: normalizeEpochMs(sub.startedAt),
       endedAt: normalizeEpochMs(sub.finishedAt),
-      canStop: sub.canStop ?? !terminal,
-      canResume: sub.canResume ?? terminal,
-      canMessage: !terminal,
+      canStop: !reviewing && (sub.canStop ?? !terminal),
+      canResume: !reviewing && (sub.canResume ?? terminal),
+      canMessage: !reviewing && !terminal,
       unread: (terminal || Boolean(sub.deliveryIncomplete)) && !readIds.has(id),
     });
   }
@@ -312,9 +320,7 @@ export function filterTaskRoster(cards: readonly TaskCard[], filter: TaskRosterF
   const q = filter.query.trim().toLowerCase();
   return cards.filter((card) => {
     if (filter.bucket !== 'all' && card.bucket !== filter.bucket) return false;
-    if (filter.scope === 'session' && currentSessionId) {
-      if (card.sessionId && card.sessionId !== currentSessionId) return false;
-    }
+    if (filter.scope === 'session' && (!currentSessionId || card.sessionId !== currentSessionId)) return false;
     if (q) {
       const hay = [
         card.title, card.subtitle ?? '', card.progressText ?? '', card.role ?? '',
@@ -365,4 +371,20 @@ export function saveReadTaskIds(ids: ReadonlySet<string>): Set<string> {
     if (typeof localStorage !== 'undefined') localStorage.setItem(TASK_ROSTER_READ_KEY, JSON.stringify(list));
   } catch { /* ignore */ }
   return next;
+}
+
+export function workerStage(run: SubagentRun) {
+  if (run.status === 'cancelled') return run.finishedAt ? 'Stopped' : 'Stopping';
+  if (run.reviewReason || run.activity === 'blocked') return 'Blocked';
+  if (run.review === 'failed') return 'Review failed';
+  if (run.review === 'running') return 'Reviewing';
+  if (run.review === 'queued') return 'Awaiting review';
+  if (run.status === 'failed') return 'Failed';
+  if (run.status === 'completed') {
+    if (run.verification === 'verified') return 'Verified';
+    return run.contract === 'verified' ? 'Output verified' : 'Completed';
+  }
+  if (run.activity === 'queued' || run.status === 'queued') return 'Queued';
+  if (run.activity === 'paused') return 'Paused';
+  return run.activity === 'thinking' ? 'Thinking' : 'Running';
 }

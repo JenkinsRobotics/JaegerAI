@@ -119,3 +119,17 @@ test('buildArtifactRelationships prefers explicit goalId and projectId foreign k
   assert.equal(goalGroup.created.length, 1);
   assert.equal(goalGroup.created[0].id, 'a-fk');
 });
+
+test('diagrams stay with the originating chat even when a goal title matches', () => {
+  const result = buildArtifactRelationships({
+    goals: [{ goal_id: 'g-1', title: 'Flow diagram', domain: 'work', priority: 1, status: 'active' }],
+    created: [{
+      id: 'diagram-7-0', kind: 'diagram', label: 'Flow diagram · 7.1',
+      value: 'diagram-7-0.mmd', sessionId: 'original', sessionTitle: 'Chat', timestamp: 100,
+    }],
+    query: 'diagram-7', knowledge: [],
+  });
+  assert.equal(result.groups.length, 1);
+  assert.equal(result.groups[0].sessionId, 'original');
+  assert.equal(result.groups[0].created[0].id, 'diagram-7-0');
+});

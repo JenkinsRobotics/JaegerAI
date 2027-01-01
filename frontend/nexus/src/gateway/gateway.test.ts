@@ -81,6 +81,29 @@ async function withGateway(overrides: Record<string, Handler> | undefined, recon
   }
 }
 
+test('split chat keeps history and socket lifetime local to each pane', async () => {
+  await withGateway(undefined, undefined, async ({ gateway, state }) => {
+    const primary = collector(), secondary = collector();
+    gateway.onEvent(primary.handler);
+    const left = await gateway.openSession(SESSION);
+    assert.ok(gateway.createSessionClient);
+    const other = gateway.createSessionClient();
+    other.onEvent(secondary.handler);
+    const original = state.snapshot;
+    try {
+      state.snapshot = { ...original, messages: [] };
+      await other.openSession(SESSION);
+      assert.deepEqual(secondary.of('history'), [{ type: 'history', messages: [] }]);
+      assert.deepEqual(primary.of('history'), [{ type: 'history', messages: left }]);
+    } finally {
+      other.close();
+      state.snapshot = original;
+    }
+    assert.deepEqual(await gateway.openSession(SESSION), left);
+    assert.equal(secondary.of('history').length, 1);
+  });
+});
+
 test('connect opens the socket, runs client.hello and reports connection states', async () => {
   await withGateway(undefined, undefined, async ({ server, gateway }) => {
     const seen = collector();
@@ -206,8 +229,8 @@ test('tool and turn events are translated to the contract names', async () => {
     client.pushEvent('session.updated', SESSION, { revision: 2, title: 'Unit' }, 5, 2);
     await waitFor(() => seen.of('turn.state').length === 2, 'turn states');
     assert.deepEqual(seen.events, [
-      { type: 'tool.start', callId: 'call_1', tool: 'shell', args: { cmd: 'ls' } },
-      { type: 'tool.complete', callId: 'call_1', tool: 'shell', error: 'permission denied', durationMs: 12 },
+      { type: 'tool.start', requestId: 'req_4', callId: 'call_1', tool: 'shell', args: { cmd: 'ls' } },
+      { type: 'tool.complete', requestId: 'req_4', callId: 'call_1', tool: 'shell', error: 'permission denied', durationMs: 12 },
       { type: 'turn.state', state: 'running' },
       { type: 'turn.state', state: 'recovering' },
     ]);
@@ -281,7 +304,12 @@ test('request.open becomes a request event and respond answers it with the promp
     await gateway.respond('ap_1', 'deny');
     const respond = server.frames.find((f) => f.method === 'request.respond');
     assert.deepEqual(respond?.params, { prompt_id: 'ap_1', session_id: SESSION, execution_generation: 4, payload: { decision: 'deny' } });
-    await gateway.respond('ap_1', 'answer', 'because');
+    await assert.rejects(gateway.respond('ap_1', 'approve'), /not open/);
+    client.pushEvent('request.open', SESSION,
+      { prompt: { kind: 'clarify', prompt_id: 'cl_2', session_id: SESSION, execution_generation: 4, clarify: {question: 'Why?'} } },
+      21, 4);
+    await waitFor(() => seen.of('request.open').length === 2, 'clarification');
+    await gateway.respond('cl_2', 'answer', 'because');
     const second = server.frames.filter((f) => f.method === 'request.respond')[1];
     assert.deepEqual((second?.params as Params).payload, { selected_ids: [], freeform_text: 'because' });
   });
@@ -393,7 +421,7 @@ test('respond forwards allow_session, allow_always, and deny reason note', async
     gateway.onEvent(seen.handler);
     await gateway.openSession(SESSION);
     const client = server.clients()[0];
-    client.pushEvent(
+    const offer = (seq: number) => client.pushEvent(
       'request.open',
       SESSION,
       {
@@ -412,9 +440,10 @@ test('respond forwards allow_session, allow_always, and deny reason note', async
           clarify: null,
         },
       },
-      21,
+      seq,
       5,
     );
+    offer(21);
     await waitFor(() => seen.of('request.open').length === 1, 'scoped request.open');
     assert.deepEqual(seen.of('request.open')[0], {
       type: 'request.open',
@@ -426,7 +455,11 @@ test('respond forwards allow_session, allow_always, and deny reason note', async
       choices: ['approve', 'allow_session', 'allow_always', 'deny'],
     });
     await gateway.respond('ap_scope', 'allow_session');
+    offer(22);
+    await waitFor(() => seen.of('request.open').length === 2, 'next approval');
     await gateway.respond('ap_scope', 'allow_always');
+    offer(23);
+    await waitFor(() => seen.of('request.open').length === 3, 'last approval');
     await gateway.respond('ap_scope', 'deny', 'Not on production');
     const frames = server.frames.filter((f) => f.method === 'request.respond');
     assert.deepEqual(frames[0]?.params, { prompt_id: 'ap_scope', session_id: SESSION, execution_generation: 5, payload: { decision: 'allow_session' } });
@@ -543,5 +576,52 @@ test('BUG-014 & BUG-016: canonical WS translates tool.delta and run.steered fram
       { type: 'tool.delta', delta: '{"q":"jaeger"}', step: 1, requestId: 'req_9' },
       { type: 'run.steered', prompt: 'Skip docs', requestId: 'req_9', messageId: '77', receiptId: 'rcpt_9', createdAt: 1700000010 },
     ]);
+  });
+});
+
+test('two live sockets route approval and stop to distinct session generations', async () => {
+  const second = 'sess_other';
+  await withGateway({
+    'session.resume': (frame, client) => {
+      const session_id = (frame.params as Params).session_id;
+      const execution_generation = session_id === SESSION ? 8 : 13;
+      const prompt = { session_id, execution_generation, prompt_id: 'p_' + session_id, kind: 'approval' };
+      client.reply(frame.id, {
+        handle: { session_id, revision: 1, execution_generation, execution_state: 'waiting_approval' },
+        messages: [], latest_seq: 1, queued: [], open_requests: [prompt, { ...prompt, session_id: 'wrong', prompt_id: 'invalid' }],
+      });
+    },
+  }, undefined, async ({gateway, calls}) => {
+    const other = gateway.createSessionClient!();
+    const a = collector(), b = collector();
+    gateway.onEvent(a.handler);
+    other.onEvent(b.handler);
+    try {
+      await Promise.all([gateway.openSession(SESSION), other.openSession(second)]);
+      assert.equal(a.of('request.open').length, 1);
+      assert.equal(b.of('request.open').length, 1);
+      await assert.rejects(gateway.respond('p_' + second, 'approve'), /not open/);
+      await Promise.all([gateway.stop(SESSION), other.respond('p_' + second, 'approve')]);
+      assert.deepEqual(calls('prompt.stop').map(f => f.params), [{session_id: SESSION, execution_generation: 8}]);
+      assert.deepEqual(calls('request.respond').map(f => f.params), [{
+        session_id: second, execution_generation: 13, prompt_id: 'p_' + second, payload: {decision: 'approve'},
+      }]);
+    } finally {
+      other.close();
+    }
+  });
+});
+
+test('provider retry policy reaches the chat alongside the reset time', async () => {
+  await withGateway(undefined, undefined, async ({ gateway, server }) => {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    await gateway.openSession(SESSION);
+    const message = 'Monthly allowance used up. Resets Jan 01 at 12:00 AM PST.';
+    server.clients()[0].pushEvent('message.complete', SESSION, {
+      request_id: 'quota', content: message, verdict: 'error', error: message, retryable: false,
+    }, 8, 1);
+    await waitFor(() => seen.of('error').length === 1, 'non-retryable completion');
+    assert.deepEqual(seen.of('error'), [{ type: 'error', message, requestId: 'quota', retryable: false }]);
   });
 });

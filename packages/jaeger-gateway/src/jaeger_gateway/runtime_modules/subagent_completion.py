@@ -88,6 +88,8 @@ def _make_delegate_on_done(
         summary = str(res.get("content") or res.get("error") or "").strip()
         status = res["status"]
         evidence = {"verification": res["verification"]} if res.get("verification") else {}
+        if res.get("execution"):
+            evidence["execution"] = res["execution"]
         verdict = str(res.get("verdict") or "complete").strip().lower()
         steps = int(res.get("steps") or 0)
         elapsed_ms = int((time.monotonic() - t0) * 1000)

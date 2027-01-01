@@ -1,3 +1,4 @@
+import { observeKeyboard } from './keyboardViewport.ts';
 import {NavIcon} from '../registry/NavIcon.tsx';
 import {
   Bell,
@@ -26,12 +27,14 @@ import {
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   ADDON_DESTINATIONS,
+  phoneMenu,
   CORE_DESTINATIONS,
   FOOTER_DESTINATIONS,
   SECONDARY_DESTINATIONS,
   type DestinationDef,
   type DestinationIconId,
 } from '../registry/destinations.ts';
+import { usePhoneTabs } from '../registry/PhoneTabs.tsx';
 import { countLabel, visibleCount } from '../app-shell/sidebar.ts';
 import { SearchPalette } from '../app-shell/SearchPalette.tsx';
 import { FooterIcon } from '../status/FooterIcon.tsx';
@@ -207,72 +210,7 @@ export function AppShell({
     };
   }, []);
 
-  useEffect(() => {
-    const vv = window.visualViewport;
-    const root = document.documentElement.style;
-    let nativeHeight = 0;
-    let restingHeight = window.innerHeight;
-    let restingWidth = window.innerWidth;
-    const reset = () => {
-      root.removeProperty('--jg-typing-height');
-      root.removeProperty('--jg-typing-top');
-      root.removeProperty('--jg-keyboard-inset');
-    };
-    let rafScroll = 0;
-    const lockTop = () => {
-      if (window.scrollY > 0 || (vv?.offsetTop ?? 0) > 0) {
-        window.scrollTo(0, 0);
-      }
-    };
-    const onResize = () => {
-      if (vv && Math.abs(vv.scale - 1) > 0.01) return;
-      const layout = window.innerHeight;
-      const visual = vv?.height ?? layout;
-      const editing = document.activeElement?.matches('textarea,input,[contenteditable=true]');
-      if (restingWidth !== window.innerWidth || (!nativeHeight && !editing && layout - visual <= 140)) {
-        restingWidth = window.innerWidth;
-        restingHeight = layout;
-      } else if (!nativeHeight) restingHeight = Math.max(restingHeight, layout);
-      const vvDelta = Math.max(0, layout - visual);
-      const covered = nativeHeight > 0 || vvDelta > 140;
-      if (covered) {
-        const inset = Math.max(nativeHeight, vvDelta);
-        const safeInset = Math.min(inset, Math.max(0, Math.max(restingHeight, layout) - 240));
-        root.setProperty('--jg-keyboard-inset', `${Math.round(safeInset)}px`);
-        root.removeProperty('--jg-typing-height');
-        root.removeProperty('--jg-typing-top');
-        lockTop();
-        cancelAnimationFrame(rafScroll);
-        rafScroll = requestAnimationFrame(lockTop);
-      } else reset();
-      setKeyboardOpen(covered);
-    };
-    const onWindowScroll = () => {
-      if (nativeHeight > 0 || (vv && window.innerHeight - vv.height > 140)) lockTop();
-    };
-    const onIosKeyboard = (e: Event) => {
-      const detail = (e as CustomEvent<{ visible: boolean; height: number }>).detail;
-      nativeHeight = detail?.visible && Number.isFinite(detail.height) ? Math.max(0, detail.height) : 0;
-      onResize();
-    };
-    onResize();
-    vv?.addEventListener('scroll', onResize, { passive: true });
-    vv?.addEventListener('resize', onResize, { passive: true });
-    window.addEventListener('scroll', onWindowScroll, { passive: true });
-    window.addEventListener('resize', onResize, { passive: true });
-    window.addEventListener('orientationchange', onResize, { passive: true });
-    window.addEventListener('jaeger:ios-keyboard', onIosKeyboard);
-    return () => {
-      cancelAnimationFrame(rafScroll);
-      reset();
-      vv?.removeEventListener('scroll', onResize);
-      vv?.removeEventListener('resize', onResize);
-      window.removeEventListener('scroll', onWindowScroll);
-      window.removeEventListener('resize', onResize);
-      window.removeEventListener('orientationchange', onResize);
-      window.removeEventListener('jaeger:ios-keyboard', onIosKeyboard);
-    };
-  }, []);
+  useEffect(() => observeKeyboard(setKeyboardOpen), []);
 
   const select = (id: string) => {
     setDrawerOpen(false);
@@ -284,7 +222,10 @@ export function AppShell({
     window.dispatchEvent(new CustomEvent('jaeger:cover-rail-action', { detail: { action } }));
   };
 
-  const pinnedAddons = ADDON_DESTINATIONS.filter((d) => pinnedAddonIds.includes(d.id));
+  const [phoneTabs] = usePhoneTabs();
+  const primary = drawerOpen ? phoneMenu(phoneTabs) : CORE_DESTINATIONS;
+  const pinnedAddons = ADDON_DESTINATIONS.filter(d =>
+    pinnedAddonIds.includes(d.id) && !primary.some(row => row.id === d.id));
   const notifVisible = visibleCount(notificationsCount);
   const inboxVisible = visibleCount(inboxUnread);
 
@@ -368,7 +309,7 @@ export function AppShell({
 
         <div className="jg-sidebar-scroll">
           <nav className="jg-nav-group" aria-label="Primary navigation">
-            {CORE_DESTINATIONS.map(renderNavRow)}
+            {primary.map(renderNavRow)}
           </nav>
 
           {SECONDARY_DESTINATIONS.length > 0 && (

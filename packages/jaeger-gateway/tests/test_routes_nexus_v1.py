@@ -8,10 +8,13 @@ from typing import Any
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
-
 from jaeger_gateway.routes_helpers import ACTOR_KEY, SCOPES_KEY
 from jaeger_gateway.routes_nexus_v1 import register_nexus_v1_routes
 from jaeger_gateway.routes_system_admin import register_system_admin_routes
+from jaeger_gateway.runtime_modules.session_lifecycle import (
+    archive_session,
+    unarchive_session,
+)
 from jaeger_gateway.store import GatewayStore
 
 
@@ -61,6 +64,14 @@ async def test_nexus_v1_routes_roundtrip(tmp_path: Path) -> None:
         assert resp.status == 200
         groups_body = await resp.json()
         assert any(g["title"] == "Design Team" for g in groups_body["groups"])
+
+        room = next(g for g in groups_body["groups"] if g["session_id"] == sid)
+        archive_session(store, sid)
+        hidden = await (await client.get("/v1/sessions/groups")).json()
+        assert all(g["session_id"] != sid for g in hidden["groups"])
+        unarchive_session(store, sid)
+        restored = await (await client.get("/v1/sessions/groups")).json()
+        assert [g for g in restored["groups"] if g["session_id"] == sid] == [room]
 
         # 2. Pin session
         resp = await client.put(f"/v1/sessions/{sid}/pin", json={"pinned": True})

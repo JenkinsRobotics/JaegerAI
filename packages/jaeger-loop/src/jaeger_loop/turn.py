@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from collections.abc import Mapping, Sequence
@@ -19,9 +18,13 @@ from .convergence import _CODE_EDIT_TOOLS, _VERIFY_TOOLS, TaskConvergenceControl
 from .liveness import ACTIVE_LIVENESS_WATCHDOG, TurnLivenessWatchdog
 from .skill_hints import attach_request_skill_hints
 from .task_evidence import unchanged_write
-from .tool_calls import maybe_retry_tool_parse_error, normalize_tool_calls, unwrap_bridge_calls
+from .tool_calls import (
+    maybe_retry_tool_parse_error,
+    normalize_tool_calls,
+    unique_adjacent_reads,
+    unwrap_bridge_calls,
+)
 from .turn_harness import (
-    _GOAL_DEFER_RE,
     _drain_step_mailbox,
     _finalize_step_budget_exhausted,
     _finalize_tool_budget_exhausted,
@@ -127,10 +130,11 @@ class _TurnState:
             "usage": dict(self.usage),
             "served_model": self.served_model,
             "served_models": list(self.served_models),
+            **({"hinted_skills": ctx.metadata["hinted_skills"]} if ctx.metadata.get("hinted_skills") else {}),
             "provider_confirmed": bool(self.served_model),
             "context_compactions": int(getattr(loop, "_compactions_in_turn", 0)),
             "verification_receipt": self.receipt.to_dict(),
-            **({"context_receipt": loop.last_context_receipt.to_dict()} if getattr(loop, "last_context_receipt", None) is not None else {}),
+            **({"context_receipt": receipt.to_dict()} if (receipt := getattr(loop, "last_context_receipt", None)) is not None else {}),
             **outcome,
         }
 
@@ -544,6 +548,9 @@ def _execute_and_record_tool_batch(
     return len(batch_results), strategy_hint
 
 
+from .read_budget import synthesize_on_read_budget
+
+
 def execute_turn(
     loop: AgentLoop,
     prompt: str,
@@ -581,7 +588,7 @@ def execute_turn(
             max_read_stall=max_read_stall, workspace=loop._workspace,
         )
         proof = convergence.evidence
-        tool_call_limit = max(4, min(int(max_tool_calls), 400))
+        tool_call_limit = max(1, min(int(max_tool_calls), 400))
         tool_warning_at = max(1, int(tool_call_limit * 0.85))
         available_tool_names = {str(t.get("name") or "").strip().lower() for t in (loop._tools.list_tools() or ()) if isinstance(t, Mapping)}
         has_edit_tool = bool(available_tool_names & _CODE_EDIT_TOOLS)
@@ -665,7 +672,7 @@ def execute_turn(
             )
             tool_calls = unwrap_bridge_calls(tool_calls, loop._model_tool_schemas())
             tool_calls, tool_calls_truncated, mutation_batch_truncated = _bound_calls(
-                loop, tool_calls, tool_call_limit - tool_calls_made, mutation_limit,
+                loop, unique_adjacent_reads(tool_calls, call_errors), tool_call_limit - tool_calls_made, mutation_limit,
             )
 
             reasoning_items = resp.get("codex_reasoning_items")
@@ -726,9 +733,7 @@ def execute_turn(
             )
             tool_calls_made += batch_count
             if getattr(loop, "_read_budget_refused_in_batch", False):
-                msg = "Reached the per-file read budget for this turn; summarizing from content already read."
-                ctx.messages.append({"role": "assistant", "content": msg})
-                return state.finish(msg, step, checkpoint=True)
+                return synthesize_on_read_budget(loop, ctx, state, prompt, step)
             if proof.awaiting_run and proof.rejected >= 3:
                 ctx.messages.append({"role": "assistant", "content": ""})
                 return state.finish("", step)

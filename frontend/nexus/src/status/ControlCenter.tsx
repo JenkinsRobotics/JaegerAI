@@ -42,7 +42,7 @@ export function ControlCenter({bar, sid, page, showWork, access, close}:Props) {
     return {...old,wide:compact?old.wide:toggle(old.wide,id),compact:compact||wide?toggle(old.compact,id):old.compact};
   });
   const flip=(field:'wide'|'hidden'|'pinned',id:Widget)=>set(old=>({...old,[field]:toggle(old[field],id)}));
-  const move=(from:Widget,to:Widget)=>set(old=>({...old,order:reorder(old.order,from,to)}));
+  const move=(from:Widget,to:Widget)=>set(old=>({...old,order:reorder(old.order,from,to,old.pinned)}));
   const resize=(height:number)=>set(old=>({...old,height:Math.min(720,Math.max(160,height))}));
   const pinned=(id:Widget)=>layout.pinned.includes(id);
   const visible=layout.order.filter(id=>!layout.hidden.includes(id)).sort((a,b)=>Number(pinned(b))-Number(pinned(a)));
@@ -50,7 +50,7 @@ export function ControlCenter({bar, sid, page, showWork, access, close}:Props) {
   const waiting = connection==='loading'?'Connecting…':'Live feed unavailable';
   function content(id:Widget) {
     if(id==='access') return <div className="cc-access"><small>System defaults · not session grants</small>{access}</div>;
-    if(id==='model') return <><strong>{facts.primaryModel || 'Unknown'}</strong><small>{facts.routingMode || 'Routing unknown'}{facts.effort && ` · ${facts.effort} effort`}</small></>;
+    if(id==='model') return <><strong>{facts.primaryModel || 'Unknown'}</strong><small>{facts.routingMode==='primary_fallback' ? 'Primary with fallback' : facts.routingMode==='jev' ? 'Smart routing' : facts.routingMode || 'Routing unknown'}{facts.effort && ` · ${facts.effort} effort`}</small></>;
     if(id==='machine') return <Machine monitor={facts.monitor}/>;
     if(!live) return <button onClick={refresh}>{waiting} · Retry</button>;
     if(id==='modules') return <button onClick={()=>openStatusSheet({section:'modules'})}>{live.health.enabled ? `${live.health.up} up · ${live.health.degraded} degraded · ${live.health.down} down` : 'Monitoring disabled'}</button>;
@@ -93,7 +93,7 @@ export function ControlCenter({bar, sid, page, showWork, access, close}:Props) {
         return <article key={id} data-widget={id} data-compact={compact} data-wide={wide || focus===id} data-current={current && agentKey(current.agent)===id || undefined}
           onDragOver={e=>{if(e.dataTransfer.types.includes(dragType))e.preventDefault();}}
           onDrop={e=>{e.preventDefault();move(e.dataTransfer.getData(dragType) as Widget,id);}}>
-          <header><button draggable title="Drag or use Alt + arrows" aria-label={`Move ${widgets[id]}`} onDragStart={e=>e.dataTransfer.setData(dragType,id)}
+          <header><button draggable title="Drag or use Alt + arrows within the same pin group" aria-label={`Move ${widgets[id]}`} onDragStart={e=>e.dataTransfer.setData(dragType,id)}
             onKeyDown={e=>{if(e.altKey && ['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();move(id,visible[visible.indexOf(id)+(e.key==='ArrowLeft'?-1:1)]);}}}><GripVertical size={13}/></button>
             {id==='ares'||id==='alpha' ? <Portrait alpha={id==='alpha'} active={!!live?.runs.some(r=>agentKey(r.agent)===id && r.status==='running')}/> : <Icon size={16}/>}<b>{widgets[id]}</b>
             <button aria-label={`Pin ${widgets[id]}`} aria-pressed={pinned(id)} onClick={()=>flip('pinned',id)}><Pin size={13}/></button>

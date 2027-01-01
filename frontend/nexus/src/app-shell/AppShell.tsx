@@ -61,7 +61,8 @@ export function Row({ item, current, onSelect, className }: { item: ShellItem; c
     : <button {...shared} type="button" disabled={item.disabled} aria-pressed={item.pressed} onClick={go}>{body}</button>;
 }
 
-function Section({ id, section, current, onSelect, afterItem }: {
+function Section({ id, section, current, onSelect, afterItem, rail }: {
+  rail: boolean;
   id: string;
   section: ShellSection;
   current?: string;
@@ -75,7 +76,7 @@ function Section({ id, section, current, onSelect, afterItem }: {
     <nav className="nx-section" aria-label={section.title ?? 'Navigation'}>
       {section.title ? <button type="button" className="nx-caption" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} ${section.title}`} onClick={toggle}>
         <span>{section.title}</span><Icon name={open ? 'chevron-down' : 'chevron-right'} /></button> : null}
-      <div className="nx-section-items" hidden={!open}>
+      <div className="nx-section-items" hidden={!open && !rail}>
         {section.items.map((it) => (
           <div key={it.id} className="nx-section-slot">
             <Row item={it} current={it.id === current} onSelect={onSelect} />
@@ -246,7 +247,7 @@ export function AppShell({ id, brand, sections, current, onSelect, afterItem, to
         ) : null}
         <div className="nx-sidebar-body">
           <div className="nx-sections">
-            {shown.map((s) => <Section key={s.id} id={id} section={s} current={current} onSelect={select} afterItem={searching ? undefined : afterItem} />)}
+            {shown.map((s) => <Section rail={rail && !drawer} key={s.id} id={id} section={s} current={current} onSelect={select} afterItem={searching ? undefined : afterItem} />)}
             {searching && searchIsEmpty(sections, query) ? <p className="nx-search-empty" role="status">No matching items</p> : null}
           </div>
           {addons.length > 0 && !searching && (

@@ -14,6 +14,8 @@ export type IOSLiveActivityPayload = {
 
 export type IOSIntentDetail = {
   action: string;
+  sessionId?: string;
+  requestId?: string;
   prompt?: string;
 };
 

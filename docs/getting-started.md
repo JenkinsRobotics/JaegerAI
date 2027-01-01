@@ -103,7 +103,8 @@ Jaeger uses cloud models by default, with hybrid routing to local models for fal
 | ChatGPT / Codex OAuth | `codex:*` | Sign in through Connections or the Codex CLI. |
 | xAI / Grok | `grok:*` / `xai-oauth:*` | Sign in through the Grok CLI or Connections. |
 | Google Antigravity | `agy-gemini:*` / `agy-claude:*` / `agy-acp:*` | Available when the Antigravity CLI is signed in on the host. |
-| Optional adapters | `nous:*`, `google-ai-ultra:*` | Stay unwired until credentials are configured. |
+| Nous Portal | `nous:*` | Available once configured. |
+| Google AI Ultra personal plan | `google-ai-ultra:*` | Public release disabled pending [Google partner approval](https://ai.dev/connect). [Activation and verification](google-ai-plan.md) |
 
 Switch models or reasoning effort from the chat model selector or Settings without losing session history.
 

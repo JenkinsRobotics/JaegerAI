@@ -1,6 +1,6 @@
 /* Mac scene budget: pause CSS animation while the native window is hidden. */
-html[data-jaeger-scene-budget="hidden"] *,
-html[data-jaeger-scene-budget="hidden"] *::before,
-html[data-jaeger-scene-budget="hidden"] *::after {
-  animation-play-state: paused !important;
+html[data-jaeger-scene-budget="hidden"] #root *,
+html[data-jaeger-scene-budget="hidden"] #root *::before,
+html[data-jaeger-scene-budget="hidden"] #root *::after {
+  animation-play-state: paused;
 }

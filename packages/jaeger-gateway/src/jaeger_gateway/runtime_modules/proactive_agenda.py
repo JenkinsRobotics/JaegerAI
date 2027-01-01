@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import time
 from typing import Any, Mapping
@@ -13,7 +14,7 @@ from jaeger_contracts import SandboxProfile
 from ..store import AGENT_SESSION_ID
 from .bot_dm_service import post_proactive_chat_briefing
 from .turn_model_router import record_turn_telemetry
-import logging
+from .worker_lifecycle import spawn_worker
 
 logger = logging.getLogger(__name__)
 
@@ -183,7 +184,17 @@ def autonomous_agenda_step(rt: Any, _payload: dict[str, Any]) -> dict[str, Any]:
         except Exception:
             logger.debug("Suppressed exception", exc_info=True)
 
-    agent_id = rt.subagents.spawn(
+    def register_worker(agent_id: str) -> None:
+        rt._subagent_meta[agent_id] = {
+            "agent_id": agent_id,
+            "role": "proactive_agenda",
+            "goal_id": item["key"],
+            "read_only": not allow_writes,
+            "task": f"[{item['kind']}] {item['title'][:160]}",
+            "started_at": now_ts,
+        }
+
+    agent_id = spawn_worker(rt,
         item["brief"],
         role="proactive_agenda",
         parent_profile=child_profile,
@@ -194,16 +205,9 @@ def autonomous_agenda_step(rt: Any, _payload: dict[str, Any]) -> dict[str, Any]:
         goal_id=item["key"],
         title=item["title"],
         is_autonomous=True,
+        on_start=register_worker,
         on_complete=_on_complete,
     )
-    rt._subagent_meta[agent_id] = {
-        "agent_id": agent_id,
-        "role": "proactive_agenda",
-        "goal_id": item["key"],
-        "read_only": not allow_writes,
-        "task": f"[{item['kind']}] {item['title'][:160]}",
-        "started_at": now_ts,
-    }
     return {
         "acted": True,
         "spawned": True,

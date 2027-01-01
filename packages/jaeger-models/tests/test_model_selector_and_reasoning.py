@@ -207,3 +207,13 @@ def test_antigravity_acp_model_applies_reasoning_effort_slug() -> None:
     res2 = mdl.complete([{"role": "user", "content": "hi"}], reasoning_effort="xhigh")
     assert captured[-1] == "gemini-4-neon-xhigh"
     assert res2["served_model"] == "gemini-4-neon-xhigh"
+
+
+def test_cli_effort_is_forwarded_with_transport_limits(monkeypatch):
+    from jaeger_models import CliSubscriptionModel
+
+    monkeypatch.setattr("jaeger_models.cli_subscription._find_binary", lambda name: name)
+    grok = CliSubscriptionModel("grok:grok-4.7")._build_command("test", effort="low")
+    assert grok[grok.index("--reasoning-effort") + 1] == "low"
+    codex = CliSubscriptionModel("codex:gpt-6.3-astra")._build_command("test", effort="ultra")
+    assert 'model_reasoning_effort="max"' in codex

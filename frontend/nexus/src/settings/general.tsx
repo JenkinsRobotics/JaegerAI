@@ -39,7 +39,7 @@ export default function General({ gateway, open }: TabProps) {
       });
     getAuthorizedSettings()
       .then((s) => { if (alive) setAuthCfg(s); })
-      .catch(() => {});
+      .catch(() => { if (alive) setError('Could not read authorized run settings.'); });
     return () => { alive = false; };
   }, [gateway]);
 
@@ -106,7 +106,7 @@ export default function General({ gateway, open }: TabProps) {
               type="radio"
               name="jg-exec-mode"
               checked={mode === m.id}
-              disabled={busy || Boolean(m.disabled)}
+              disabled={!mode || busy || Boolean(m.disabled)}
               onChange={() => void changeMode(m.id as AutonomyMode)}
             />
             <span>
@@ -122,7 +122,7 @@ export default function General({ gateway, open }: TabProps) {
         <label className="ns-row" style={{ cursor: 'pointer' }}>
           <input
             type="checkbox"
-            checked={authCfg?.direct_chat ?? true}
+            checked={authCfg?.direct_chat === true}
             disabled={busy || !authCfg}
             onChange={(e) => void toggleAuthorized('direct_chat', e.target.checked)}
           />
@@ -134,7 +134,7 @@ export default function General({ gateway, open }: TabProps) {
         <label className="ns-row" style={{ cursor: 'pointer' }}>
           <input
             type="checkbox"
-            checked={authCfg?.owner_autonomy ?? true}
+            checked={authCfg?.owner_autonomy === true}
             disabled={busy || !authCfg}
             onChange={(e) => void toggleAuthorized('owner_autonomy', e.target.checked)}
           />
@@ -145,7 +145,7 @@ export default function General({ gateway, open }: TabProps) {
         </label>
       </div>
 
-      <h2>Phone Bottom Bar</h2>
+      <h2>Phone navigation</h2>
       <div className="ns-card" style={{ padding: 12 }}>
         <PhoneEditor tabs={phoneTabsList} change={changePhoneTabs} />
       </div>

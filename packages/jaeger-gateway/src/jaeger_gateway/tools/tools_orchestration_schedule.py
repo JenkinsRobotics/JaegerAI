@@ -24,6 +24,8 @@ def _dispatch_wait(args: Mapping[str, Any]) -> dict[str, Any]:
 def _remember_dispatch(result: dict[str, Any]) -> dict[str, Any]:
     """Record actual admitted IDs, never the model's proposed arguments."""
     workers = _TURN_WORKERS.get()
+    if workers is not None:
+        workers.update(result.get("agent_ids", ()))
     if workers is not None and result.get("agent_id"):
         workers.add(str(result["agent_id"]))
     return result
@@ -83,10 +85,10 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
                     "default": False,
                     "description": "Run this subagent inside an isolated git worktree branch and attach its unified diff upon completion.",
                 },
-                "deliverables": {"type": "array", "items": {"type": "string"}, "description": "Explicit deliverables required from the Worker."},
+                "deliverables": {"type": "array", "items": {"type": "string"}, "description": "Required nonempty workspace-relative file paths, up to four."},
                 "output_schema": {"type": "object", "description": "Optional JSON Schema for structured Worker output."},
                 "tool_scope": {"type": "array", "items": {"type": "string"}, "description": "Explicit allowlist of tools the Worker may use."},
-                "batch": {"type": "array", "items": {"type": "object"}, "description": "Optional batch of Worker briefs."},
+                "batch": {"type": "array", "items": {"type": "object"}, "description": "One to four concurrent briefs with distinct task fields. Shared scope limits every worker."},
             },
             "required": ["task"],
         },

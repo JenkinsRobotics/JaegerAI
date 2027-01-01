@@ -124,6 +124,8 @@ def build_default_model(
     state_dir: Any = None,
 ) -> Any:
     """Resolve the active model provider from env, ContextVar overlay, or explicit override."""
+    if is_autonomous and (model or "").strip().startswith("google-ai-ultra:"):
+        raise ValueError("The personal Google AI plan requires a user-initiated request.")
     built = _build_default_model_inner(model=model, ollama_url=ollama_url, timeout_s=timeout_s, state_dir=state_dir)
     if preflight_gate is not None:
         from .preflight import PreflightGuardedModel
@@ -151,6 +153,11 @@ def _build_default_model_inner(
     chosen_raw = (model or os.environ.get("JAEGER_GATEWAY_OLLAMA_MODEL") or "deepseek-v4-pro:0813-cloud").strip()
     if chosen_raw.startswith(("chatgpt:", "xai-oauth:")):
         raise ValueError("Use Gateway plan access for subscription models.")
+    # An explicit personal plan must never be redirected to a metered model via an overlay.
+    if chosen_raw.startswith("google-ai-ultra:"):
+        from .ultra_interactions import UltraModel
+
+        return UltraModel(chosen_raw, state_dir, timeout_s)
     overlaid = resolve_overlaid_model(chosen_raw)
     if not isinstance(overlaid, str):
         return overlaid

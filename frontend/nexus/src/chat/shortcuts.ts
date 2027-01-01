@@ -1,6 +1,8 @@
 // Keyboard shortcuts for the chat module: new chat, focus the composer, stop a streaming reply, and the help sheet.
 // Pure matching plus a tiny installer, so the rules are tested without a DOM.
 
+import {bindings,override} from './shortcutOverrides.ts';
+
 export type Shortcut = 'new-chat' | 'focus-composer' | 'stop' | 'toggle-help' | 'toggle-review' | 'toggle-tasks';
 export type Platform = 'mac' | 'other';
 export type KeyLike = { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; repeat?: boolean; isComposing?: boolean; preventDefault?: () => void };
@@ -13,6 +15,10 @@ export function platformFor(userAgent: string | undefined, platform?: string): P
 
 /** Which shortcut a keydown is, or null. Escape counts only without modifiers and never while an IME is composing. */
 export function matchShortcut(e: KeyLike): Shortcut | null {
+  return override(e,defaultShortcut(e));
+}
+
+function defaultShortcut(e: KeyLike): Shortcut | null {
   if (e.isComposing) return null;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const mod = e.metaKey || e.ctrlKey;
@@ -34,6 +40,8 @@ export function matchShortcut(e: KeyLike): Shortcut | null {
 }
 
 export function shortcutLabel(shortcut: Shortcut, os: Platform): string {
+  const custom = bindings()[shortcut];
+  if (custom !== undefined) return custom || 'Unassigned';
   const mod = os === 'mac' ? '⌘' : 'Ctrl+';
   switch (shortcut) {
     case 'new-chat': return `${mod}K`;

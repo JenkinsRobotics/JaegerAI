@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from typing import Any, Mapping
@@ -20,9 +21,13 @@ from jaeger_orchestration.objective_planner import (
 from ..store import AGENT_SESSION_ID
 from .assignment_coordinator import run_assignment_worker
 from .board_worker_coordinator import task_board_update
-from .subagent_delegator import dispatch_autonomous_work, message_subagent, resume_subagent, stop_subagent
+from .subagent_delegator import (
+    dispatch_autonomous_work,
+    message_subagent,
+    resume_subagent,
+    stop_subagent,
+)
 from .turn_model_router import efficiency_report
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -184,8 +189,8 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
             return worker_detail(rt, str(payload.get("agent_id") or ""))
         return worker_activity(rt)
     if action == "list":
-        agents = rt.subagents.list_agents(include_completed=True, limit=24)
-        running_count = sum(1 for a in agents if a.get("status") == "running")
+        from .worker_activity import worker_activity
+        activity = worker_activity(rt)
         inbox = rt.mailbox.peek(AGENT_SESSION_ID, limit=15)
         dossiers: dict[str, dict[str, Any]] = {}
         for g in rt.learning.list_goals(status=None):
@@ -204,8 +209,7 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
             logger.debug("Suppressed exception", exc_info=True)
         return {
             "ok": True,
-            "subagents": agents,
-            "running_count": running_count,
+            **activity,
             "inbox": inbox,
             "dossiers": dossiers,
         }
@@ -351,7 +355,10 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
         if move == "run":
             origin_sid = str((plan.get("source") or {}).get("session_id") or "").strip() if isinstance(plan.get("source"), Mapping) else ""
             if origin_sid:
-                from .execution_mode_service import get_effective_session_mode, set_session_mode
+                from .execution_mode_service import (
+                    get_effective_session_mode,
+                    set_session_mode,
+                )
 
                 if get_effective_session_mode(rt, origin_sid).value == "plan":
                     set_session_mode(rt, origin_sid, "agent")

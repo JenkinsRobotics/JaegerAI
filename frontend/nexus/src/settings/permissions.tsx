@@ -1,3 +1,4 @@
+import { ruleError } from './permission-pattern.ts';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion } from '../gateway/types';
 import type { TabProps } from './shared';
@@ -59,6 +60,8 @@ export default function Page({ gateway }: TabProps) {
     e.preventDefault();
     const pattern = newPattern.trim();
     if (!pattern || !gateway.createPermissionRule) return;
+    const issue = ruleError(pattern);
+    if (issue) { setNotice(''); setError(issue); return; }
     setBusyId('__create__');
     setError('');
     setNotice('');
@@ -119,10 +122,8 @@ export default function Page({ gateway }: TabProps) {
   async function handleSaveEdit(ruleId: string) {
     if (!gateway.updatePermissionRule) return;
     const pattern = editPattern.trim();
-    if (!pattern) {
-      setError('Pattern cannot be empty.');
-      return;
-    }
+    const issue = ruleError(pattern);
+    if (issue) { setNotice(''); setError(issue); return; }
     setBusyId(ruleId);
     setError('');
     setNotice('');
@@ -184,7 +185,7 @@ export default function Page({ gateway }: TabProps) {
 
       <section>
         <h2>Add permission rule</h2>
-        <p>Allow or block specific tool patterns (for example <code>shell:pytest</code> or <code>file_read:/path</code>). Catastrophic actions are always rejected.</p>
+        <p>Allow or block specific tool patterns (for example <code>shell:pytest</code> or <code>write_file:/project/docs</code>). Use tool:* for all actions of one tool. A file path covers that path and its children. Block rules take priority.</p>
         <div className="ns-card">
           <form className="ns-line" onSubmit={(e) => void handleCreate(e)} style={{ gap: '8px' }}>
             <input

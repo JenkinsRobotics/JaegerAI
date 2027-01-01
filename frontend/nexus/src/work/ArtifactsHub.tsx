@@ -10,6 +10,7 @@ import {
   Layers,
   Link2,
   MessageSquare,
+  Network,
   RefreshCw,
   Search,
   Sparkles,
@@ -24,21 +25,24 @@ import {
   type CreatedArtifactItem,
   type KnowledgeEntryItem,
 } from './artifactsModel.ts';
+import { SavedDiagram } from '../diagrams/SavedDiagram.tsx';
 import './artifacts-hub.css';
 
-type HubFilter = 'all' | 'creating' | 'created' | 'knowledge';
+type HubFilter = 'all' | 'creating' | 'created' | 'knowledge' | 'diagrams';
 
 function isArtifactRow(x: unknown): x is CreatedArtifactItem {
   const row = x as CreatedArtifactItem;
   return (
     !!row &&
-    (row.kind === 'image' || row.kind === 'file' || row.kind === 'link') &&
+    (row.kind === 'image' || row.kind === 'file' || row.kind === 'link' ||
+      (row.kind === 'diagram' && !!row.sessionId && typeof row.sessionId === 'string' && /^diagram-\d+-\d+$/.test(row.id))) &&
     typeof row.id === 'string' &&
     typeof row.label === 'string'
   );
 }
 
 function assetIcon(kind: CreatedArtifactItem['kind']) {
+  if (kind === 'diagram') return <Network size={14} />;
   if (kind === 'image') return <ImageIcon size={14} />;
   if (kind === 'link') return <Link2 size={14} />;
   return <FileText size={14} />;
@@ -70,6 +74,8 @@ export function ArtifactsHub({
   onNavigate: (dest: string) => void;
 }) {
   const [filter, setFilter] = useState<HubFilter>('all');
+  const [selected, setSelected] = useState<CreatedArtifactItem | null>(null);
+  const [libraryFailed, setLibraryFailed] = useState(false);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [goals, setGoals] = useState<Goal[]>([]);
@@ -94,6 +100,7 @@ export function ArtifactsHub({
         setBoard(boardRes);
         setProjects(Array.isArray(projectsRes) ? projectsRes : []);
         const rawItems = Array.isArray(libRes?.items) ? libRes.items.filter(isArtifactRow) : [];
+        setLibraryFailed(!Array.isArray(libRes?.items));
         setCreated(rawItems);
         setKnowledge(Array.isArray(learnRes) ? learnRes : []);
       } finally {
@@ -123,6 +130,11 @@ export function ArtifactsHub({
   );
 
   const visibleGroups = useMemo(() => {
+    if (filter === 'diagrams') {
+      return summary.groups.map(group => ({
+        ...group, inFlight: [], created: group.created.filter(item => item.kind === 'diagram'),
+      })).filter(group => group.created.length > 0);
+    }
     if (filter === 'creating') return summary.groups.filter((g) => g.inFlight.length > 0);
     if (filter === 'created') return summary.groups.filter((g) => g.created.length > 0);
     if (filter === 'knowledge') return [];
@@ -172,6 +184,13 @@ export function ArtifactsHub({
             <span>Created</span>
             <span className="jg-art-count">{summary.createdCount}</span>
           </button>
+          <button type="button" aria-pressed={filter === 'diagrams'}
+            className={'jg-art-filter-btn' + (filter === 'diagrams' ? ' is-active' : '')}
+            onClick={() => setFilter('diagrams')}>
+            <Network size={14} />
+            <span>Diagrams</span>
+            <span className="jg-art-count">{created.filter(item => item.kind === 'diagram').length}</span>
+          </button>
           <button
             type="button"
             aria-pressed={filter === 'knowledge'}
@@ -206,6 +225,8 @@ export function ArtifactsHub({
         </div>
       </div>
 
+      {selected && <SavedDiagram key={selected.id} gateway={gateway} asset={selected} close={() => setSelected(null)} />}
+      {libraryFailed && !loading && <p role="alert">The asset library is unavailable. Refresh to retry.</p>}
       {/* Lineage Groups: Objective / Project / Session -> Being Created -> Created */}
       {filter !== 'knowledge' && (
         <section className="jg-art-section" aria-label="Artifact relationships">
@@ -213,6 +234,8 @@ export function ArtifactsHub({
             <p className="jg-art-empty" role="status">
               Mapping objectives, in-flight work, and created artifacts…
             </p>
+          ) : filter === 'diagrams' && visibleGroups.length === 0 ? (
+            libraryFailed ? null : <p className="jg-art-empty">No matching diagrams in recent replies.</p>
           ) : visibleGroups.length === 0 ? (
             <div className="jg-art-empty-card">
               <Layers size={18} />
@@ -242,7 +265,8 @@ export function ArtifactsHub({
                         {groupIcon(group.kind)}
                         <span>{groupKindLabel(group.kind)}</span>
                       </span>
-                      <h3>{group.title}</h3>
+                      <h3>{group.title}{group.kind === 'session' && group.created.some(item => item.kind === 'diagram')
+                        ? ' · ' + new Date(group.created[0].timestamp).toLocaleString() : ''}</h3>
                     </div>
                     <div className="jg-art-card-meta">
                       {group.domain && <span className="jg-art-meta-pill">{group.domain}</span>}
@@ -293,17 +317,22 @@ export function ArtifactsHub({
                       <div className="jg-art-track is-created">
                         <div className="jg-art-track-head">
                           <span>Created ({group.created.length})</span>
-                          <button type="button" className="jg-art-inline-btn" onClick={() => onOpenTab('library')}>
-                            Inspect all →
-                          </button>
+                          {filter !== 'diagrams' && (group.created.some(asset => asset.kind === 'diagram') ?
+                            <button type="button" className="jg-art-inline-btn" onClick={() => setFilter('diagrams')}>
+                              All diagrams →
+                            </button> :
+                            <button type="button" className="jg-art-inline-btn" onClick={() => onOpenTab('library')}>
+                              Inspect all →
+                            </button>)}
+
                         </div>
                         <ul>
-                          {group.created.slice(0, 4).map((asset) => (
+                          {(filter === 'diagrams' ? group.created : group.created.slice(0, 4)).map((asset) => (
                             <li key={asset.id}>
                               <button
                                 type="button"
                                 className="jg-art-row-btn"
-                                onClick={() => onOpenTab('library')}
+                                onClick={() => asset.kind === 'diagram' ? setSelected(asset) : onOpenTab('library')}
                               >
                                 <span className="jg-art-asset-label">
                                   {assetIcon(asset.kind)}

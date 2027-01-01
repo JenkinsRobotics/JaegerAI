@@ -122,6 +122,10 @@ def trial(monkeypatch, tmp_path):
         assert env["OMLX_BASE_URL"] == "http://127.0.0.1:13245"
         assert env["OLLAMA_HOST"] == env["OMLX_BASE_URL"]
         assert env["JAEGER_MODEL"] == f"omlx:{MODEL}"
+        directory = Path(env["JAEGER_STATE_DIR"]) / "run"
+        directory.mkdir(parents=True)
+        (directory / "gateway.lock").write_text(json.dumps({"port": 15432, "pid": os.getpid()}))
+        (directory / "gateway-client.key").write_text("fixture-local-only")
         state.launches.append(env)
 
         def wait(timeout):
@@ -147,39 +151,39 @@ def trial(monkeypatch, tmp_path):
                 self.body = json.dumps(
                     {"models": [1] if state.fault == "busy" else []}
                 ).encode()
-            else:
-                assert (
-                    self.port == getattr(state, "port", 8000)
-                    and method == "POST"
-                    and path == relay.CHAT
-                )
-                assert headers["Authorization"] == f"Bearer {KEY}"
-                assert json.loads(body)["model"] == MODEL
-                state.calls.append(path)
-                served = (
-                    "other"
-                    if state.fault == "mixed" and len(state.calls) % 2 == 0
-                    else MODEL
-                )
-                chunk = json.dumps(
-                    {"model": served, "choices": [{"delta": {"content": "ok"}}]}
-                )
-                self.body = f"data: {chunk}\n\ndata: [DONE]\n\n".encode()
-                if len(state.calls) % 2 == 0:
-                    if state.fault == "provider_error":
-                        self.body = f'data: {chunk}\n\ndata: {{"error":{{"message":"private abort reason"}}}}\n\ndata: [DONE]\n\n'.encode()
-                    elif state.fault == "truncated":
-                        self.body = f"data: {chunk}\n\n".encode()
-                    elif state.fault == "keepalive_only":
-                        self.body = self.body.replace(
-                            b'"content": "ok"', b'"role": "assistant", "content": ""'
-                        )
-                    elif state.fault == "abort":
-                        self.body = self.body.replace(
-                            b'"delta":', b'"finish_reason": "abort", "delta":'
-                        )
-                    elif state.fault == "http_error":
-                        self.status = 503
+                return
+            assert (
+                self.port == getattr(state, "port", 8000)
+                and method == "POST"
+                and path == relay.CHAT
+            )
+            assert headers["Authorization"] == f"Bearer {KEY}"
+            assert json.loads(body)["model"] == MODEL
+            state.calls.append(path)
+            served = (
+                "other"
+                if state.fault == "mixed" and len(state.calls) % 2 == 0
+                else MODEL
+            )
+            chunk = json.dumps(
+                {"model": served, "choices": [{"delta": {"content": "ok"}}]}
+            )
+            self.body = f"data: {chunk}\n\ndata: [DONE]\n\n".encode()
+            if len(state.calls) % 2 == 0:
+                if state.fault == "provider_error":
+                    self.body = f'data: {chunk}\n\ndata: {{"error":{{"message":"private abort reason"}}}}\n\ndata: [DONE]\n\n'.encode()
+                elif state.fault == "truncated":
+                    self.body = f"data: {chunk}\n\n".encode()
+                elif state.fault == "keepalive_only":
+                    self.body = self.body.replace(
+                        b'"content": "ok"', b'"role": "assistant", "content": ""'
+                    )
+                elif state.fault == "abort":
+                    self.body = self.body.replace(
+                        b'"delta":', b'"finish_reason": "abort", "delta":'
+                    )
+                elif state.fault == "http_error":
+                    self.status = 503
 
         def getresponse(self):
             data = io.BytesIO(self.body)
@@ -195,7 +199,11 @@ def trial(monkeypatch, tmp_path):
         assert model == f"omlx:{MODEL}" and not provider
         env = state.launches[-1]
         path = Path(env["JAEGER_STATE_DIR"])
-        path.mkdir()
+        import gateway_turn
+
+        assert gateway_turn._auth(origin) == {"Authorization": "Bearer fixture-local-only"}
+        with pytest.raises(ValueError, match="origin"):
+            gateway_turn._auth("http://127.0.0.1:15433")
         (path / "model_routing.json").write_text(
             json.dumps({"primary": model, "primary_pinned": state.fault != "unpinned"})
         )

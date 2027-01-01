@@ -100,6 +100,7 @@ class RuntimeDescribeParams(Params):
 class SubsystemStatus(Result):
     name: str
     healthy: bool
+    enabled: bool = True
     isolated: bool = False
     detail: str = ""
 

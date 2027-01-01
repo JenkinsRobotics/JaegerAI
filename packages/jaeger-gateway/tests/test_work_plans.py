@@ -151,8 +151,22 @@ async def test_http_owner_review_dispatch_and_persisted_receipt(tmp_path, monkey
             {"content": "See the result of my proposal call."},
         ])
 
+    # The supervisor starts asynchronously. Stopping before start races the
+    # manual ticks below and can dispatch the dependent before we verify it.
+    import threading
+
+    started = threading.Event()
+    start_dispatcher = rt.board_dispatcher.start
+
+    def start_and_signal():
+        task = start_dispatcher()
+        started.set()
+        return task
+
+    monkeypatch.setattr(rt.board_dispatcher, "start", start_and_signal)
     try:
         async with TestClient(TestServer(rt.build_app(auth=auth))) as client:
+            assert await asyncio.to_thread(started.wait, 5), "dispatcher never started"
             await rt.board_dispatcher.stop()
             for i, prompt in enumerate([
                 "Outline how we would build a pipeline as an ongoing project, do not start yet.",

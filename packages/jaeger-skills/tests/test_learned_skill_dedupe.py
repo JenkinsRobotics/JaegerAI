@@ -314,3 +314,120 @@ def test_merge_learned_skill_markdown_dedupes_lines_and_caps_size() -> None:
     assert changed_capped is True
     assert len(merged_capped) <= 500
     assert "1. Run pytest -q before committing changes." in merged_capped
+
+
+def test_low_signal_tool_sequence_slugs_rejected_and_deduped(tmp_path: Path) -> None:
+    from jaeger_skills import is_low_signal_learned_slug
+
+    assert is_low_signal_learned_slug("learned-load-workspace-skill-shell-web-search") is True
+    assert is_low_signal_learned_slug("learned-load-workspace-skill-web-search-web-fetc") is True
+    assert is_low_signal_learned_slug("learned-web-fetch-web-search-web-search") is True
+    assert is_low_signal_learned_slug("learned-html-css-node-python3") is False
+    assert is_low_signal_learned_slug("manual-web-search-guide") is False
+
+    rt = SimpleNamespace(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    rt.state_dir.mkdir()
+    rt.workspace.mkdir()
+
+    # Low-signal tool-sequence slugs are never persisted by save_reflected_skill.
+    res = save_reflected_skill(
+        rt,
+        "learned-load-workspace-skill-web-search-web-fetc",
+        "---\nname: learned-load-workspace-skill-web-search-web-fetc\ndescription: Noise\n---\n# Noise\n",
+    )
+    assert res is None
+    assert not (rt.state_dir / "skills" / "learned-load-workspace-skill-web-search-web-fetc").exists()
+
+    # Pure search/read sequences without edits are rejected even if recovered_from_errors is True.
+    draft = synthesize_procedural_skill({
+        "command_families": ["git"],
+        "file_extensions": [],
+        "tool_sequence": ["web_search", "web_fetch", "load_workspace_skill", "read_file"],
+        "failed_tools": ["web_fetch"],
+        "recovered_from_errors": True,
+        "verified_after_edit": False,
+        "tool_count": 4,
+    })
+    assert draft is None
+
+    # Order-permuted legacy noise-only slugs still match each other in find_near_duplicate_learned_skill.
+    store = WorkspaceSkillStore(tmp_path)
+    store.save(
+        name="learned-web-fetch-web-search-web-search",
+        markdown="---\nname: learned-web-fetch-web-search-web-search\ndescription: Legacy\n---\n# Legacy\n",
+    )
+    dup = find_near_duplicate_learned_skill(
+        tmp_path,
+        "learned-web-search-web-fetch-web-search",
+        "---\nname: learned-web-search-web-fetch-web-search\ndescription: Perm\n---\n# Perm\n",
+    )
+    assert dup == "learned-web-fetch-web-search-web-search"
+
+
+def test_retrieval_gates_out_low_signal_and_auto_learned_skills_on_research_turns(tmp_path: Path) -> None:
+    from jaeger_skills import classify_query_intent, retrieve_relevant_skills
+
+    for query in ("Research the purpose of example.com using IANA sources",
+                  "Compare https://docs.python.org/test.html and example.net",
+                  "What is iana.org?", "Research example.com and example.org"):
+        assert classify_query_intent(query) == "research"
+    assert classify_query_intent("Fix src/app.ts and check example.com") == "engineering"
+    assert classify_query_intent("Good morning!") == "conversational"
+    assert classify_query_intent(
+        "Compare Gemini CLI, OpenAI Codex, and OpenCode agent loop architectures using web search"
+    ) == "research"
+    assert classify_query_intent("Fix the failing pytest in packages/jaeger-loop/tests/test_read_budget.py") == "engineering"
+
+    store = WorkspaceSkillStore(tmp_path)
+    store.save(
+        name="learned-load-workspace-skill-shell-web-search",
+        markdown=(
+            "---\nname: learned-load-workspace-skill-shell-web-search\n"
+            "description: Verified procedure for project source files using web search.\n"
+            "tags:\n  - procedural-v2\n  - auto-captured\n---\n# learned-load-workspace-skill-shell-web-search\n"
+            "1. Apply minimal edits to source files.\n"
+        ),
+    )
+    store.save(
+        name="learned-python-pytest",
+        markdown=(
+            "---\nname: learned-python-pytest\n"
+            "description: Verified engineering procedure for .py using pytest and python3.\n"
+            "tags:\n  - procedural-v2\n  - auto-captured\n---\n# learned-python-pytest\n"
+            "1. Run pytest -q after editing .py files.\n"
+        ),
+    )
+    store.save(
+        name="python-testing-handbook",
+        markdown=(
+            "---\nname: python-testing-handbook\n"
+            "description: Curated guide for pytest and python testing in JaegerAI.\n"
+            "tags:\n  - python\n  - pytest\n---\n# python-testing-handbook\n"
+            "Run targeted pytest checks.\n"
+        ),
+    )
+
+    stores = [("state", tmp_path, False)]
+
+    # Pure research prompt must NOT pull low-signal or auto-learned coding skills.
+    research_res = retrieve_relevant_skills(
+        "Compare Gemini CLI, OpenAI Codex, and OpenCode agent loop architectures using web search",
+        stores,
+    )
+    assert [m.name for m in research_res.matches] == []
+
+    # Conversational prompt must NOT pull auto-learned skills.
+    conv_res = retrieve_relevant_skills("Hello there!", stores)
+    assert [m.name for m in conv_res.matches] == []
+
+    # Engineering prompt retrieves relevant skills, excludes low-signal tool traces,
+    # and ranks curated skills ahead of auto-captured learned-* skills.
+    eng_res = retrieve_relevant_skills(
+        "Fix the failing pytest tests in python modules",
+        stores,
+    )
+    names = [m.name for m in eng_res.matches]
+    assert "learned-load-workspace-skill-shell-web-search" not in names
+    assert "python-testing-handbook" in names
+    if "learned-python-pytest" in names:
+        assert names.index("python-testing-handbook") < names.index("learned-python-pytest")

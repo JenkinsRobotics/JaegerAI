@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import secrets
 import shutil
+import sysconfig
 import socket
 import subprocess
 import threading
@@ -52,9 +53,10 @@ def _probe_ready(port: int, token: str, timeout: float = 1.0) -> bool:
 class BrowserWorkerManager:
     """Lazy, thread-safe supervisor for Jaeger's private localhost browser worker."""
 
-    def __init__(self, state_dir: Path, workspace: Path | None = None) -> None:
+    def __init__(self, state_dir: Path, workspace: Path | None = None, *, supervised: bool = True) -> None:
+        self._supervised = supervised
         self._state_dir = Path(state_dir).expanduser().resolve()
-        self._workspace = Path(workspace).expanduser().resolve() if workspace else Path.cwd().resolve()
+        # Never launch a worker or JS dependency from an owner-selected project.
         self._lock = threading.RLock()
         self._proc: subprocess.Popen[bytes] | None = None
         self._port: int = 0
@@ -71,8 +73,14 @@ class BrowserWorkerManager:
         for bundle in bundle_candidates:
             worker = bundle / "worker.mjs"
             node_bin = bundle / "node" / "bin" / "node"
-            if worker.is_file() and node_bin.is_file():
+            if not self._supervised and worker.is_file() and node_bin.is_file():
                 return ("steel-bundle", [str(node_bin), str(worker)], {}, bundle)
+            watch = bundle / "standalone_worker.mjs"
+            module = bundle / "playwright-core/index.mjs"
+            chrome = bundle / "chromium/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+            if self._supervised and all(p.is_file() for p in (node_bin, watch, module, chrome)):
+                return ("playwright-bundle", [str(node_bin), str(watch)],
+                        {"JAEGER_PLAYWRIGHT_MODULE": str(module), "JAEGER_BROWSER_CHROMIUM": str(chrome)}, bundle)
 
         # 2. Standalone Playwright worker using repo/system Node + Playwright (Win/Mac/Linux)
         node_sys = shutil.which("node") or next(
@@ -91,12 +99,13 @@ class BrowserWorkerManager:
         if not node_sys:
             return None
         repo_candidates = [
-            self._workspace,
             Path(__file__).resolve().parents[4],
         ]
         for root in repo_candidates:
             standalone = root / "packages" / "jaeger-browser" / "standalone_worker.mjs"
             pw_entry = root / "jaeger_ai" / "interfaces" / "ui" / "node_modules" / "playwright" / "index.mjs"
+            if not pw_entry.is_file():
+                pw_entry = Path(sysconfig.get_path("purelib")) / "playwright/driver/package/index.mjs"
             if standalone.is_file() and pw_entry.is_file():
                 return (
                     "playwright-standalone",
@@ -124,7 +133,7 @@ class BrowserWorkerManager:
             if spec is None:
                 raise RuntimeError(
                     "browser worker unavailable: neither JAEGER_BROWSER_PORT/JAEGER_BROWSER_TOKEN, "
-                    "packaged Steel runtime, nor Playwright standalone worker could be located"
+                    "compatible packaged runtime, nor Playwright standalone worker could be located"
                 )
             mode, argv, extra_env, cwd = spec
             port = _pick_free_port()

@@ -123,8 +123,8 @@ class _SubagentLivenessMiddleware:
         with bind_activity_heartbeat(lambda label="": touch_cb(label or "subagent_activity")):
             return call_next(ctx)
 
-    def on_tool_call(self, ctx: Any, tool_name: str, args: Mapping[str, Any], call_next: Any) -> Any:
-        return call_next(tool_name, args)
+    def on_tool_call(self, ctx: Any, tool_name: str, arguments: Mapping[str, Any], call_next: Any) -> Any:
+        return call_next(tool_name, arguments)
 
 
 class _SubagentToolsetRouter:
@@ -239,14 +239,17 @@ def _worker_model(
     """An admitted delegate must never fall through to a newly selected route."""
     routing = getattr(rt, "routing", None)
     cfg = routing.load() if routing is not None else None
-    if cfg is not None and getattr(cfg, "worker_policy", ""):
+    meta = rt._subagent_meta.get(child_id, {})
+    pair = meta.get("pair")
+    if cfg is not None and (pair or getattr(cfg, "worker_policy", "")):
         from .worker_policy import policy_model
         if inherited_route is not None:
             inherited_route.validate(rt)
         override = bot.model_override.strip() if bot else ""
         if admitted and not override and inherited_route is None:
             raise ValueError("Missing admitted worker route. Dispatch again.")
-        meta = rt._subagent_meta.get(child_id, {})
+        if pair:
+            override = pair["model"]
         model = policy_model(rt, cfg, is_autonomous=is_autonomous, override=override, meta=meta, owner=child_id)
         meta["model_id"] = model.route_id
         return model
@@ -352,6 +355,7 @@ def _prepare_child_tool_registry(
     worker: WorkerDecision | None,
     bot: SpecialistBot | None,
     is_autonomous: bool,
+    allowed_tools: frozenset[str] | None = None,
     extra_writable_roots: tuple[Path, ...] = (),
 ) -> tuple[ToolRegistry, frozenset[str], frozenset[str], bool, bool]:
     read_only_child = bool(effective_profile and effective_profile.read_only_default)
@@ -367,6 +371,7 @@ def _prepare_child_tool_registry(
     child_sandbox = _select_child_sandbox(rt, child_elevated=child_elevated)
     child_tools = ToolRegistry(
         workspace=child_workspace,
+        allowed_tools=allowed_tools,
         policy=rt.policy,
         sandbox=child_sandbox,
         autonomy_mode=child_mode,
@@ -556,6 +561,7 @@ def build_subagent_loop(
         worker=worker,
         bot=bot,
         is_autonomous=is_autonomous,
+        allowed_tools=frozenset(meta["tool_scope"]) if meta.get("tool_scope") is not None else None,
         extra_writable_roots=extra_writable,
     )
     for name, spec in source_registry._tools.items():
@@ -649,7 +655,7 @@ def build_subagent_loop(
     _register_report_to_parent_tool(rt, child_tools, child_id, role)
     try:
         # A reusable method is not a persistent identity or a shared memory namespace.
-        specialist_mem_store = None if meta.get("work_profile") else _register_specialist_memory_tools(
+        specialist_mem_store = None if meta.get("work_profile") or meta.get("tool_scope") is not None else _register_specialist_memory_tools(
             rt, child_tools, role, read_only_child=read_only_child,
         )
     except Exception:
@@ -711,13 +717,14 @@ def build_subagent_loop(
             )
         specialist_memory_instruction += "\n"
 
+    from .planner_pair import WorkerProgress
     loop = AgentLoop(
         model=model,
         tools=child_tools,
         memory=rt.memory,
         reliability=rt.reliability,
         events=rt.events,
-        middlewares=[_SubagentLivenessMiddleware()],
+        middlewares=[_SubagentLivenessMiddleware(), WorkerProgress(meta)],
         session_id=child_id,
         name=f"jaeger_subagent:{role}",
         progressive_tools=progressive_enabled,

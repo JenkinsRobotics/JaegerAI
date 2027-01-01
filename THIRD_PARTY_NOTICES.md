@@ -6,6 +6,10 @@ JaegerAI is licensed under the Apache License, Version 2.0.
 
 The Hermes-derived browser workbench (`frontend/web`) and its bundled fonts left the 0.0.8 release. Nexus (`frontend/nexus`) is the only web UI and carries no Hermes Agent code. The [Hermes Agent MIT text](licenses/Hermes-Agent-MIT.txt) stays with the release because the backend modules listed below derive from that project. The same upstream revision once supplied the test corpus from `tests/fixtures/identifier_speech_corpus.json`, the Bot Relay parameter names from `tui_gateway/contracts/canonical_projections.py` and the adapted guest preview from `hermes_cli/webapp_previews.py`.
 
+## Nexus diagram previews
+
+Nexus renders Mermaid diagrams locally with [beautiful-mermaid 0.1.3](licenses/beautiful-mermaid-MIT.txt) and [Dagre 1.1.8 and Graphlib 2.2.4](licenses/dagre-graphlib-MIT.txt). All three packages use the MIT license.
+
 ## Other components
 
 This repository incorporates adapted modular components, specifications, and reference assets from the following permissively licensed open-source projects (all MIT or Apache-2.0 compatible):

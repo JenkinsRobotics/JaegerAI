@@ -7,6 +7,7 @@ import type { NavigationAgent, SubagentRun } from '../../gateway/types.ts';
 import type { AssignmentSummary, RosterSessionSummary } from '../../gateway/rosterTypes.ts';
 import {
   archiveSession,
+  onArchiveChange,
   listAssignments,
   pinSession,
   retireSession,
@@ -112,7 +113,8 @@ export function ChatRoster({
   const { snapshot: liveWork } = useLiveWorkFeed();
   const [assignments, setAssignments] = useState<AssignmentSummary[] | null>(null);
   const [archivedExtra, setArchivedExtra] = useState<RosterSessionSummary[]>([]);
-  const [archivedLoaded, setArchivedLoaded] = useState(false);
+  const [archiveRevision, setArchiveRevision] = useState(0);
+  const [archiveStatus, setArchiveStatus] = useState('');
   const [projectFilter, setProjectFilter] = useState<string | null>(null);
   const [attentionOpen, setAttentionOpen] = useState(false);
   const [footerOpen, setFooterOpen] = useState(() => readBoolPref(FOOTER_STORAGE_KEY, false));
@@ -189,13 +191,25 @@ export function ChatRoster({
     const next = !footerOpen;
     setFooterOpen(next);
     saveBoolPref(FOOTER_STORAGE_KEY, next);
-    if (next && !archivedLoaded && onLoadArchived) {
-      setArchivedLoaded(true);
-      void onLoadArchived().then((rows) => {
-        setArchivedExtra(rows.map((r) => ({ ...r, archived: true, lifecycle: 'archived' })));
-      }).catch(() => { /* degrade gracefully */ });
-    }
   };
+
+  useEffect(() => onArchiveChange(() => setArchiveRevision(value => value + 1)), []);
+  useEffect(() => {
+    if (!footerOpen || !onLoadArchived) {
+      setArchivedExtra([]);
+      return;
+    }
+    let cancelled = false;
+    setArchiveStatus('Loading archived chats…');
+    void onLoadArchived().then(rows => {
+      if (cancelled) return;
+      setArchivedExtra(rows.map(r => ({ ...r, archived: true, lifecycle: 'archived' })));
+      setArchiveStatus('');
+    }).catch(() => {
+      if (!cancelled) setArchiveStatus('Could not load archived chats. Reopen to retry.');
+    });
+    return () => { cancelled = true; };
+  }, [footerOpen, onLoadArchived, archiveRevision]);
 
   const openAgentChat = useCallback(
     (agent: RosterAgent) => {
@@ -393,7 +407,7 @@ export function ChatRoster({
       subtitle={g.memberCount > 0 ? (g.memberCount + ' agents') : null}
       status={g.live.status}
       statusLabel={g.live.label}
-      pinned={false}
+      pinned={g.pinned}
       selected={g.sessionId === selectedId}
       leading={<GroupClusterAvatar memberCount={g.memberCount} size={30} />}
       onSelect={() => onSelect(g.sessionId)}
@@ -535,7 +549,7 @@ export function ChatRoster({
                 <RosterRow
                   key={'arch:' + t.sessionId}
                   title={t.title} updatedAt={t.updatedAt}
-                  subtitle=""
+                  subtitle="Archived"
                   status="idle"
                   statusLabel="Archived"
                   selected={t.sessionId === selectedId}
@@ -550,6 +564,8 @@ export function ChatRoster({
                     agentId: t.agentId,
                     pinned: false,
                     archived: true,
+                    canPin: false,
+                    canRetire: false,
                   })}
                 />
               ))}
@@ -596,7 +612,8 @@ export function ChatRoster({
                 />
               ))}
               {roster.footer.historicalGroups.map(renderGroupRow)}
-              {totalFooter === 0 ? (
+              {archiveStatus ? <p className="jg-roster-empty" role="status">{archiveStatus}</p> : null}
+              {!archiveStatus && totalFooter === 0 ? (
                 <p className="jg-roster-empty" role="status">No archived or hidden chats.</p>
               ) : null}
             </div>

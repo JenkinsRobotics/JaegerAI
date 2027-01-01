@@ -1,9 +1,13 @@
+import './pane-layout.css';
+import { SupervisedView } from '../browser/SupervisedView.tsx';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Gateway } from '../gateway/index.ts';
 import type { PanelId } from '../registry/panels.ts';
 import { PanelActions, View } from '../layout-editor/PanelActions.tsx';
 import { Shell, WorkspaceTool } from '../layout-editor/Tools.tsx';
+import { useWindowChoice } from '../ui/windowChoice.ts';
+import { canDockRoster, SPLIT_CHAT_MIN } from './responsive.ts';
 import { PanelGroup } from './PanelGroup.tsx';
 import { SplitHandle } from './SplitHandle.tsx';
 import {
@@ -39,6 +43,8 @@ export type WorkbenchProps = {
   gateway: Gateway;
   sid: string | null;
   browserUrl: string | null;
+  browserRequestSeq?: number;
+  onBrowserHandled?: (seq:number) => void;
   // Registered panel contents
   chat: ReactNode;
   overview?: ReactNode;
@@ -168,7 +174,7 @@ export function Workbench({
   onRevealConsumed,
   gateway,
   sid,
-  browserUrl,
+  browserUrl, browserRequestSeq, onBrowserHandled,
   chat,
   overview,
   logs,
@@ -188,9 +194,22 @@ export function Workbench({
   const canvasRef = useRef<HTMLDivElement>(null);
   const [canvasWidth, setCanvasWidth] = useState(0);
   const [dims, setDims] = useState({ width: 0, height: 0 });
-  const [railFolded, setRailFolded] = useState(false);
-  const [responsiveActiveTabId, setResponsiveActiveTabId] = useState<string | undefined>(undefined);
+  const [rail, selectRail] = useWindowChoice('chatList', ['open', 'closed'] as const, 'open');
+  const [splitChoice, setSplit] = useWindowChoice('chatSplit', ['open', 'closed'] as const, 'closed');
+  const splitOpen = splitChoice === 'open';
+  const [splitEntry, setSplitEntry] = useState<WorkbenchState | null>(() => splitOpen ? state : null);
+  function setSplitOpen(open: boolean) {
+    setSplitEntry(open ? stateRef.current : null);
+    setSplit(open ? 'open' : 'closed');
+  }
   const [responsiveRatio, setResponsiveRatio] = useState<number | undefined>(undefined);
+
+  // Preserve the supervised view across responsive tree projections, just like chat.
+  const browserPortal = useMemo(() => {
+    const el = document.createElement('div');
+    el.className = 'jg-watch-host';
+    return el;
+  }, []);
 
   // Persistent DOM container for ChatModule so tree shape changes NEVER unmount ChatModule.
   const chatPortalEl = useMemo(() => {
@@ -203,10 +222,11 @@ export function Workbench({
     const el = rootRef.current;
     if (!el) return;
     const ro = new ResizeObserver(([entry]) => {
+      if (!entry.contentRect.width || !entry.contentRect.height) return;
       setDims({ width: entry.contentRect.width, height: entry.contentRect.height });
     });
     ro.observe(el);
-    const canvas = new ResizeObserver(([entry]) => setCanvasWidth(entry.contentRect.width));
+    const canvas = new ResizeObserver(([entry]) => { if (entry.contentRect.width) setCanvasWidth(entry.contentRect.width); });
     if (canvasRef.current) canvas.observe(canvasRef.current);
     return () => { ro.disconnect(); canvas.disconnect(); };
   }, []);
@@ -218,7 +238,12 @@ export function Workbench({
     onRevealConsumed?.();
   }, [reveal?.path, reveal?.seq, onChange, onRevealConsumed]);
 
-  const effectiveTree = resolveResponsiveTree(state, canvasWidth, dims.height, responsiveActiveTabId, responsiveRatio);
+  // Temporary split constraints must not overwrite the saved desktop layout.
+  const canSplit = dims.width >= SPLIT_CHAT_MIN && dims.height >= 460;
+  const split = splitOpen && canSplit;
+  const projected = resolveResponsiveTree(state, canvasWidth, dims.height, responsiveRatio, split);
+  const tucked = split && splitEntry === state && projected.id === 'split-responsive-drawer';
+  const effectiveTree = tucked && projected.kind === 'split' ? projected.first : projected;
   const drawer = effectiveTree.kind === 'split' && effectiveTree.id === 'split-responsive-drawer';
   useEffect(() => {
     const chatBranch = canvasRef.current?.querySelector<HTMLElement>(':scope > .jg-wb-split > .jg-wb-branch');
@@ -228,12 +253,16 @@ export function Workbench({
   }, [drawer]);
   const effectiveGroups = listGroups(effectiveTree);
   const sideOpen = state.mode === 'advanced' && effectiveGroups.length > 1;
-  const wide = dims.width === 0 ? true : dims.width >= (sideOpen ? 1020 : 840);
-  const railVisible = wide && !railFolded;
+  const wide = dims.width === 0 || canDockRoster(dims.width, state.mode === 'advanced' && listGroups(state.root).length > 1, split);
+  const railVisible = wide && rail === 'open';
   const api = gateway.workspace;
 
-  const toggleRail = () => setRailFolded((f) => !f);
-  const handleToggleRight = () => onChange(toggleRightPanel(stateRef.current));
+  const toggleRail = () => selectRail(rail === 'open' ? 'closed' : 'open');
+  const handleToggleRight = () => {
+    if (tucked) setSplitEntry(null);
+    else if (split && drawer) setSplitEntry(stateRef.current);
+    else onChange(toggleRightPanel(stateRef.current));
+  };
   const handleToggleTerminal = () => onChange(toggleTerminalPanel(stateRef.current));
   const handleToggleWorldview = () => {
     const cur = stateRef.current;
@@ -254,20 +283,11 @@ export function Workbench({
   };
 
   function handleSelectTab(groupId: string, instanceId: string) {
-    if (groupId === 'group-responsive-secondary') {
-      setResponsiveActiveTabId(instanceId);
-    }
     onChange(selectTab(stateRef.current, groupId, instanceId));
   }
 
   function handleOpenPanel(groupId: string, panelId: PanelId) {
-    const next = openPanelInGroup(stateRef.current, groupId, panelId);
-    onChange(next);
-    if (groupId === 'group-responsive-secondary') {
-      const found = findGroupWithPanel(next.root, panelId);
-      const inst = found?.tabs.find((t) => t.panelId === panelId);
-      if (inst) setResponsiveActiveTabId(inst.instanceId);
-    }
+    onChange(openPanelInGroup(stateRef.current, groupId, panelId));
   }
 
   function handleResizeSplit(splitId: string, ratio: number) {
@@ -291,11 +311,8 @@ export function Workbench({
       case 'terminal':
         return api ? <Shell api={api} key={sid ?? 'default'} sid={sid} /> : <p className="nx-zone-empty">Terminal unavailable.</p>;
       case 'browser':
-        return browserUrl ? (
-          <iframe src={browserUrl} title="Browser" sandbox="allow-scripts allow-same-origin allow-forms" style={{ width: '100%', height: '100%', border: 0, background: '#fff' }} />
-        ) : (
-          <p className="nx-zone-empty">No page opened. Open a link from a chat to show it here.</p>
-        );
+        return sid ? <ChatPortalSlot portalEl={browserPortal} />
+          : <p className="nx-zone-empty">Select a chat to start supervised browsing.</p>;
       case 'logs':
         return logs;
       case 'routines':
@@ -318,6 +335,7 @@ export function Workbench({
   return (
     <View.Provider
       value={{
+        splitOpen, setSplitOpen,
         rail: railVisible,
         wide,
         toggleRail,
@@ -340,6 +358,7 @@ export function Workbench({
         ref={rootRef}
         className="jg-wb"
         data-mode={state.mode}
+        data-can-split={canSplit}
         data-template={state.templateId}
         data-rail={railVisible}
       >
@@ -369,6 +388,11 @@ export function Workbench({
             onClick={handleToggleRight}>×</button>}
         </div>
         {createPortal(chat, chatPortalEl)}
+        {sid && containsPanel(effectiveTree, 'browser') && createPortal(
+          <SupervisedView key={sid} gateway={gateway} sessionId={sid}
+            requestedUrl={browserUrl} requestSeq={browserRequestSeq} onHandled={onBrowserHandled} />,
+          browserPortal,
+        )}
       </div>
     </View.Provider>
   );

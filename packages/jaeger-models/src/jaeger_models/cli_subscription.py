@@ -399,6 +399,7 @@ class CliSubscriptionModel:
 
     model_id: str
     timeout_s: float = 180.0
+    reasoning_effort: str = ""
 
     def __post_init__(self) -> None:
         if ":" not in self.model_id:
@@ -415,6 +416,8 @@ class CliSubscriptionModel:
         return ModelProfile(model_id=model_id, provider=self._provider, context_window=200_000)
 
     def _build_command(self, prompt: str, *, system_prompt: str = "", effort: str | None = None) -> list[str]:
+        from .reasoning_effort import clamp_reasoning_effort
+        level = clamp_reasoning_effort(effort, provider=self._provider, model=self._slug)
         if self._provider == "codex":
             binary = _find_binary("codex")
             if not binary:
@@ -422,6 +425,8 @@ class CliSubscriptionModel:
             cmd = [binary, "exec", "--skip-git-repo-check", "-s", "read-only", "--json", "-C", tempfile.gettempdir()]
             if self._slug and self._slug != "default":
                 cmd.extend(["-m", self._slug])
+            if level:
+                cmd.extend(["-c", f"model_reasoning_effort={json.dumps(level)}"])
             if system_prompt:
                 cmd.extend(["-c", f"developer_instructions={json.dumps(system_prompt)}"])
             cmd.append(prompt)
@@ -444,25 +449,19 @@ class CliSubscriptionModel:
             ]
             if self._slug and self._slug != "default":
                 cmd.extend(["-m", self._slug])
+            if level:
+                cmd.extend(["--reasoning-effort", level])
             return cmd
-        if self._provider == "claude":
-            binary = _find_binary("claude")
+        if self._provider in ("claude", "gemini-cli"):
+            claude = self._provider == "claude"
+            binary = _find_binary("claude" if claude else "gemini")
             if not binary:
-                raise RuntimeError("Claude CLI (`claude`) is not installed.")
-            cmd = [
-                binary, "-p", prompt, "--output-format", "json",
-                "--tools", "", "--permission-mode", "plan", "--no-session-persistence",
-            ]
+                raise RuntimeError("Claude Code CLI (`claude`) is not installed." if claude else "Gemini CLI (`gemini`) is not installed.")
+            flags = (["--output-format", "json", "--tools", "", "--permission-mode", "plan", "--no-session-persistence"]
+                     if claude else ["-o", "json", "--approval-mode", "plan", "--skip-trust"])
+            cmd = [binary, "-p", prompt, *flags]
             if self._slug and self._slug != "default":
-                cmd.extend(["--model", self._slug])
-            return cmd
-        if self._provider == "gemini-cli":
-            binary = _find_binary("gemini")
-            if not binary:
-                raise RuntimeError("Gemini CLI (`gemini`) is not installed.")
-            cmd = [binary, "-p", prompt, "-o", "json", "--approval-mode", "plan", "--skip-trust"]
-            if self._slug and self._slug != "default":
-                cmd.extend(["-m", self._slug])
+                cmd.extend(["--model" if claude else "-m", self._slug])
             return cmd
         raise ValueError(f"Unsupported CLI subscription provider: {self._provider!r}")
 

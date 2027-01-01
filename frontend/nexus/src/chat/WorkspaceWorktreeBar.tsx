@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
-  Camera,
   Check,
   ChevronDown,
   ExternalLink,
@@ -10,14 +9,12 @@ import {
   FolderOpen,
   FolderSearch,
   GitBranch,
-  GitMerge,
   Globe,
   Monitor,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
-  Trash2,
 } from 'lucide-react';
 import type { Gateway, SessionDiffInfo, WorktreeLease } from '../gateway/index.ts';
 import { isNativeProjectPickerAvailable, pickNativeProjectPaths } from '../shell/macMenuBridge.ts';
@@ -26,12 +23,11 @@ import {
   detectWorktreeForPath,
   folderLeafName,
   formatBranchModeLabel,
-  formatWorktreeLabel,
   parentDirectory,
   persistSelectedWorktreeId,
-  shortSha,
   summarizeWorktreePool,
 } from './worktree-bar-model.ts';
+import { WorkspaceGitLists } from './WorkspaceGitLists.tsx';
 import './worktree-bar.css';
 
 export type WorkspaceWorktreeBarProps = {
@@ -66,7 +62,7 @@ export function WorkspaceWorktreeBar({
 }: WorkspaceWorktreeBarProps) {
   const [openMenu, setOpenMenu] = useState<PopoverKind>('');
   const [defaultCwd, setDefaultCwd] = useState<string>('');
-  const [defaultBranch, setDefaultBranch] = useState<string>('');
+  const refreshSeq = useRef(0);
   const [chosenFolder, setChosenFolder] = useState<string | null>(null);
   const [projects, setProjects] = useState<ProjectItem[]>([]);
   const [projectFilter, setProjectFilter] = useState('');
@@ -76,7 +72,7 @@ export function WorkspaceWorktreeBar({
   const [browseLoading, setBrowseLoading] = useState(false);
 
   const [leases, setLeases] = useState<WorktreeLease[]>([]);
-  const [gitBranch, setGitBranch] = useState<string>('');
+  const [git, setGit] = useState<{path: string; branch: string; tracked: boolean} | null>(null);
   const [gitDirtyCount, setGitDirtyCount] = useState<number>(0);
   const [branches, setBranches] = useState<GitBranchItem[]>([]);
   const [branchFilter, setBranchFilter] = useState('');
@@ -121,48 +117,44 @@ export function WorkspaceWorktreeBar({
 
   const refresh = useCallback(async () => {
     if (offline) return;
+    const seq = ++refreshSeq.current;
     setLoading(true);
     try {
-      const [cwdRes, branchRes, wtRes, projRes] = await Promise.all([
+      const [cwdRes, wtRes, projRes] = await Promise.all([
         gateway.workspace?.defaultCwd ? gateway.workspace.defaultCwd().catch(() => '') : Promise.resolve(''),
-        gateway.workspace?.defaultBranch ? gateway.workspace.defaultBranch().catch(() => '') : Promise.resolve(''),
         gateway.listWorktrees ? gateway.listWorktrees({ limit: 30 }).catch(() => null) : Promise.resolve(null),
         gateway.footer?.projects ? gateway.footer.projects().catch(() => []) : Promise.resolve([]),
       ]);
+      if (seq !== refreshSeq.current) return;
       if (cwdRes) setDefaultCwd(cwdRes);
-      if (branchRes) setDefaultBranch(branchRes);
       if (wtRes?.leases) setLeases(wtRes.leases.filter((l: WorktreeLease) => l.state !== 'released'));
       if (Array.isArray(projRes)) setProjects(projRes);
 
       const effectivePath = (chosenFolder ?? sessionWorkspace ?? sessionDiff?.workspace ?? cwdRes ?? '').trim();
       if (effectivePath && gateway.getGitStatus) {
         const gs = await gateway.getGitStatus(effectivePath).catch(() => null);
-        if (gs?.ok) {
-          setGitBranch(cleanGitBranch(gs.branch));
-          setGitDirtyCount(gs.dirty_count);
-        }
+        if (seq !== refreshSeq.current) return;
+        setGit(gs?.ok ? {path:effectivePath, branch:cleanGitBranch(gs.branch), tracked:gs.is_git_repo !== false} : null);
+        setGitDirtyCount(gs?.ok ? gs.dirty_count : 0);
       }
     } finally {
-      setLoading(false);
+      if (seq === refreshSeq.current) setLoading(false);
     }
   }, [gateway, offline, chosenFolder, sessionWorkspace, sessionDiff?.workspace]);
 
   useEffect(() => {
+    setBranches([]);
+    setNewWtOpen(false);
     if (!offline) void refresh();
+    return () => { refreshSeq.current++; };
   }, [offline, sessionId, sessionWorkspace, refresh]);
 
   const loadBranchesAndGit = useCallback(async () => {
     if (offline || !repoForGit) return;
-    const [gs, br] = await Promise.all([
-      gateway.getGitStatus ? gateway.getGitStatus(workspacePath || repoForGit).catch(() => null) : Promise.resolve(null),
-      gateway.listGitBranches ? gateway.listGitBranches(repoForGit).catch(() => null) : Promise.resolve(null),
-    ]);
-    if (gs?.ok) {
-      setGitBranch(cleanGitBranch(gs.branch));
-      setGitDirtyCount(gs.dirty_count);
-    }
-    if (br?.ok) setBranches(br.branches);
-  }, [gateway, offline, repoForGit, workspacePath]);
+    const seq = refreshSeq.current;
+    const br = await gateway.listGitBranches?.(repoForGit).catch(() => null);
+    if (seq === refreshSeq.current) setBranches(br?.ok ? br.branches : []);
+  }, [gateway, offline, repoForGit]);
 
   const loadRemoteHosts = useCallback(async () => {
     if (offline || !gateway.listRemoteHosts) return;
@@ -232,7 +224,6 @@ export function WorkspaceWorktreeBar({
       persistSelectedWorktreeId(sessionId, leaseId, typeof window !== 'undefined' ? window.localStorage : null);
       onWorkspaceChanged?.(resolved);
       setOpenMenu('');
-      await refresh();
     } catch (e) {
       setNotice((e as Error).message || 'Could not switch workspace folder.');
     } finally {
@@ -297,7 +288,7 @@ export function WorkspaceWorktreeBar({
       if (!res.ok) {
         setNotice(res.error || `Could not switch to ${branchName}.`);
       } else {
-        setGitBranch(branchName);
+        await refresh();
         setNotice(`Switched to ${branchName}`);
         await loadBranchesAndGit();
       }
@@ -373,10 +364,9 @@ export function WorkspaceWorktreeBar({
 
   const summary = useMemo(() => summarizeWorktreePool(leases), [leases]);
   const folderName = folderLeafName(activeWorktree?.repo || workspacePath) || 'Workspace';
-  const branchBadge = useMemo(
-    () => formatBranchModeLabel(gitBranch || defaultBranch, activeWorktree),
-    [gitBranch, defaultBranch, activeWorktree],
-  );
+  const status = !offline && git?.path === workspacePath ? git : null;
+  const canUseGit = Boolean(activeWorktree || status?.tracked);
+  const branchBadge = formatBranchModeLabel(status?.branch, activeWorktree, status?.tracked);
   const changedCount = Math.max(sessionDiff?.changedFiles.length ?? 0, gitDirtyCount);
 
   const filteredProjects = useMemo(() => {
@@ -388,12 +378,6 @@ export function WorkspaceWorktreeBar({
     if (!q) return list;
     return list.filter((p) => p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q));
   }, [projects, projectFilter, workspacePath]);
-
-  const filteredBranches = useMemo(() => {
-    const q = branchFilter.trim().toLowerCase();
-    if (!q) return branches;
-    return branches.filter((b) => b.name.toLowerCase().includes(q) || b.subject.toLowerCase().includes(q));
-  }, [branches, branchFilter]);
 
   return (
     <div
@@ -440,16 +424,17 @@ export function WorkspaceWorktreeBar({
           title={
             activeWorktree
               ? `Isolated worktree: ${activeWorktree.branch} (${activeWorktree.path})`
-              : `Local checkout: ${branchBadge.label} (${workspacePath || 'default workspace'})`
+              : !canUseGit ? branchBadge.label : `Local checkout: ${branchBadge.label} (${workspacePath || 'default workspace'})`
           }
           onClick={() => toggleMenu('branch')}
         >
           <GitBranch size={13} strokeWidth={1.8} aria-hidden="true" />
           <span className="nx-wt-pill-text">{branchBadge.label}</span>
-          <span className="nx-wt-mode-sep" aria-hidden="true">·</span>
+          {canUseGit && <><span className="nx-wt-mode-sep" aria-hidden="true">·</span>
           <span className="nx-wt-mode-tag" data-mode={branchBadge.mode}>
             {branchBadge.mode === 'worktree' ? 'worktree' : 'local'}
           </span>
+          </>}
           {summary.active > 0 && <span className="nx-wt-count">{summary.active}</span>}
           <ChevronDown size={11} strokeWidth={1.8} aria-hidden="true" />
         </button>
@@ -487,7 +472,7 @@ export function WorkspaceWorktreeBar({
             <div>
               <div className="nx-wt-pop-title">Active Target · This Computer</div>
               <div className="nx-wt-pop-sub">
-                {activeWorktree ? 'Isolated Git worktree active' : 'Direct local checkout active'}
+                {activeWorktree ? 'Isolated Git worktree active' : canUseGit ? 'Direct local checkout active' : 'Local folder · ' + branchBadge.label}
               </div>
             </div>
             <span className="nx-wt-state-badge" data-state="active">local</span>
@@ -698,11 +683,11 @@ export function WorkspaceWorktreeBar({
               <div className="nx-wt-pop-sub">
                 {offline
                   ? 'Gateway offline'
-                  : `${folderName} · ${summary.active} active worktree${summary.active === 1 ? '' : 's'}`}
+                  : !canUseGit ? branchBadge.label : `${folderName} · ${summary.active} active worktree${summary.active === 1 ? '' : 's'}`}
               </div>
             </div>
             <div className="nx-wt-item-actions">
-              {gateway.acquireWorktree && (
+              {canUseGit && gateway.acquireWorktree && (
                 <button
                   type="button"
                   className="nx-wt-action-btn nx-wt-action-primary"
@@ -715,6 +700,7 @@ export function WorkspaceWorktreeBar({
               <button
                 type="button"
                 className="nx-wt-action-btn"
+                aria-label="Refresh Git status"
                 disabled={offline || loading}
                 onClick={() => { void refresh(); void loadBranchesAndGit(); }}
               >
@@ -724,7 +710,7 @@ export function WorkspaceWorktreeBar({
           </div>
 
           {/* Inline New Worktree Creator */}
-          {newWtOpen && (
+          {newWtOpen && canUseGit && (
             <div className="nx-wt-create-box">
               <input
                 type="text"
@@ -762,100 +748,8 @@ export function WorkspaceWorktreeBar({
             </button>
           )}
 
-          {/* Active Worktrees */}
-          {leases.length > 0 && (
-            <div className="nx-wt-section">
-              <div className="nx-wt-section-label">Isolated Worktrees</div>
-              <div className="nx-wt-list">
-                {leases.map((lease) => {
-                  const selected = activeWorktree?.lease_id === lease.lease_id;
-                  const busy = busyId === lease.lease_id;
-                  return (
-                    <div key={lease.lease_id} className="nx-wt-item" data-selected={selected ? 'true' : 'false'}>
-                      <div className="nx-wt-item-top">
-                        <button
-                          type="button"
-                          className="nx-wt-item-select"
-                          disabled={offline || !sessionId || busy}
-                          onClick={() => void applyWorkspacePath(lease.path, lease.lease_id)}
-                        >
-                          <GitBranch size={12} aria-hidden="true" />
-                          <span className="nx-wt-pill-text">{formatWorktreeLabel(lease)}</span>
-                        </button>
-                        <span className="nx-wt-state-badge" data-state={lease.state}>
-                          {selected ? 'editing' : lease.state}
-                        </span>
-                      </div>
-                      <div className="nx-wt-item-meta" title={lease.path}>
-                        {folderLeafName(lease.path)}
-                        {shortSha(lease.base_sha) ? ` · ${shortSha(lease.base_sha)}` : ''}
-                      </div>
-                      <div className="nx-wt-item-actions">
-                        {gateway.getWorktree && (
-                          <button type="button" className="nx-wt-action-btn" disabled={busy} onClick={() => void inspectDiff(lease.lease_id)}>
-                            <FileDiff size={11} aria-hidden="true" /> Diff
-                          </button>
-                        )}
-                        {gateway.snapshotWorktree && (
-                          <button type="button" className="nx-wt-action-btn" disabled={busy} onClick={() => void runWorktreeAction(lease.lease_id, 'snapshot')}>
-                            <Camera size={11} aria-hidden="true" /> Snapshot
-                          </button>
-                        )}
-                        {gateway.mergeBackWorktree && (
-                          <button type="button" className="nx-wt-action-btn" disabled={busy} onClick={() => void runWorktreeAction(lease.lease_id, 'merge')}>
-                            <GitMerge size={11} aria-hidden="true" /> Merge back
-                          </button>
-                        )}
-                        {gateway.releaseWorktree && (
-                          <button type="button" className="nx-wt-action-btn" disabled={busy} onClick={() => void runWorktreeAction(lease.lease_id, 'release')}>
-                            <Trash2 size={11} aria-hidden="true" /> Release
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Local Git Branches */}
-          {branches.length > 0 && !activeWorktree && (
-            <div className="nx-wt-section">
-              <div className="nx-wt-section-label">Local Branches</div>
-              {branches.length > 6 && (
-                <div className="nx-wt-search-wrap">
-                  <Search size={12} aria-hidden="true" />
-                  <input
-                    type="text"
-                    className="nx-wt-search-input"
-                    placeholder="Filter branches…"
-                    value={branchFilter}
-                    onChange={(e) => setBranchFilter(e.target.value)}
-                  />
-                </div>
-              )}
-              <div className="nx-wt-list nx-wt-list-branches">
-                {filteredBranches.map((br) => (
-                  <button
-                    key={br.name}
-                    type="button"
-                    className="nx-wt-pick-row"
-                    data-selected={br.current ? 'true' : 'false'}
-                    disabled={offline || br.current || busyId !== null}
-                    onClick={() => void handleSwitchBranch(br.name)}
-                  >
-                    <GitBranch size={12} aria-hidden="true" />
-                    <span className="nx-wt-pick-main">
-                      <span className="nx-wt-pick-name">{br.name}</span>
-                      <span className="nx-wt-item-meta">{br.sha} · {br.subject}</span>
-                    </span>
-                    {br.current && <Check size={12} aria-hidden="true" />}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+          <WorkspaceGitLists {...{gateway, leases, activeWorktree, busyId, offline, sessionId, applyWorkspacePath,
+            inspectDiff, runWorktreeAction, branches:canUseGit ? branches : [], branchFilter, setBranchFilter, handleSwitchBranch}} />
 
           {diffPreview && <pre className="nx-wt-diff-box">{diffPreview.diff}</pre>}
           {notice && <div className="nx-wt-notice" role="status">{notice}</div>}

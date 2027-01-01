@@ -130,3 +130,18 @@ def maybe_retry_tool_parse_error(
         ),
     })
     return attempt
+
+
+def unique_adjacent_reads(calls: list[dict[str, Any]], errors: Mapping[str, str]) -> list[dict[str, Any]]:
+    """Coalesce consecutive identical file reads in one proposal before charging the budget."""
+    result = []
+    previous = None
+    for call in calls:
+        args = call["arguments"]
+        key = None
+        if call["name"] == "read_file" and call["id"] not in errors and args.get("path"):
+            key = json.dumps(args, sort_keys=True)
+        if key is None or key != previous:
+            result.append(call)
+        previous = key
+    return result

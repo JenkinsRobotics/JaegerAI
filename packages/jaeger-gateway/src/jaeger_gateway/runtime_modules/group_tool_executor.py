@@ -35,6 +35,8 @@ from ..client_controls import (
 from ..group_settings import GroupRoomSettings
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from ..stream import SessionEventHub
+from .group_progress import group_verdict, progress_for
+from .group_recovery import ReviewReader, review_slices, unattended_review
 from .subagent_loop_builder import guard_local_model_port
 from .tool_dispatcher import tools_for_workspace, workspace_for_session
 
@@ -93,14 +95,14 @@ def _resolve_group_workspace_and_tools(rt: Any, session_id: str, offline: str) -
 
 def _session_interactive_mode(rt: Any, session_id: str) -> str:
     try:
-        from .session_mode_service import get_effective_session_mode
+        from .execution_mode_service import get_effective_session_mode
 
         mode = get_effective_session_mode(rt, session_id)
         val = str(getattr(mode, "value", mode) or "agent").strip().lower()
         return val
     except Exception:
         logger.debug("session_mode lookup fallback for %s", session_id, exc_info=True)
-        return "agent"
+        return "chat"
 
 
 def can_use_group_tools(
@@ -150,9 +152,8 @@ def _member_tool_scope(
         name = str(row.get("name") or "").strip()
         if not name or name in _GROUP_FORBIDDEN_TOOLS or name in disabled_set:
             continue
-        if not is_primary:
-            if name in _PRIMARY_ONLY_GROUP_TOOLS or requires_owner_context(name):
-                continue
+        if not is_primary and (name in _PRIMARY_ONLY_GROUP_TOOLS or requires_owner_context(name)):
+            continue
         if explicit_scope and name not in explicit_scope:
             continue
         names.add(name)
@@ -350,6 +351,17 @@ def _extract_tool_counts(tool_calls: list[dict[str, Any]]) -> tuple[int, int, in
     return ok_calls, failed_calls, mutating_calls
 
 
+def group_turn_budget(rt: Any, controls: ClientControls, primary: bool) -> dict[str, int]:
+    """Honor owner effort and narrower per-client limits without multiplying the room budget."""
+    from .turn_execution_settlement import turn_budget_profile
+
+    profile = controls.budget(turn_budget_profile(rt))
+    return {
+        "max_steps": min(profile["max_steps"], 40 if primary else 16),
+        "max_tool_calls": min(profile["max_tool_calls"], 40),
+    }
+
+
 def run_group_member_with_tools(
     rt: Any,
     *,
@@ -366,6 +378,7 @@ def run_group_member_with_tools(
     client_controls: ClientControls,
     offline: str,
     stopped: Any,
+    user_request: str | None = None,
     peer_followup_from: str = "",
     settings: GroupRoomSettings | None = None,
     allow_collab_writes: bool = False,
@@ -386,7 +399,9 @@ def run_group_member_with_tools(
         or (prior_mutating_calls > 0 and not explicit_mention)
         or (bool(peer_followup_from) and not is_primary and not allow_collab_writes)
     )
-    if force_read_only and tool_perm != "full":
+    if sess_mode == "chat":
+        member_controls = replace(client_controls, tools_enabled=False)
+    elif force_read_only:
         member_controls = replace(client_controls, read_only_tools=True)
 
     scope = _member_tool_scope(
@@ -395,7 +410,11 @@ def run_group_member_with_tools(
         disabled=member_controls.disabled_tools,
     )
     channel_agent = member.member_id if _cross_room_recall_enabled(rt, offline, settings) else ""
-    tool_gate = ClientToolGate(
+    automatic = member_controls.read_only_tools and unattended_review(user_request or "") and not peer_followup_from
+    if automatic:
+        scope = frozenset(scope & {"read_file"})
+    gate = ReviewReader if automatic else ClientToolGate
+    tool_gate = gate(
         member_controls,
         base_tools,
         scope=scope,
@@ -455,25 +474,43 @@ def run_group_member_with_tools(
         prior_actions,
         peer_followup_from=peer_followup_from,
     )
+    if prior_mutating_calls and not explicit_mention:
+        # The second speaker must verify the change, never satisfy a second edit obligation.
+        user_request = "Independently verify the prior work using read-only tools. Report gaps."
+        loop_prompt += "\n\nYour assignment: " + user_request
     sup_tok = _TRUSTED_SUPERVISED_SESSION.set(session_id) if is_primary else None
     try:
+        budget = group_turn_budget(rt, member_controls, is_primary)
+        guard = stopped
+        if isinstance(tool_gate, ReviewReader):
+            budget = review_slices(rt, member_controls, budget, is_primary)
+
+            def guard():
+                if _session_interactive_mode(rt, session_id) == "chat":
+                    tool_gate.blocker = "Review paused because Chat mode is active."
+                    return True
+                return tool_gate.checkpoint(rt, member.member_id, stopped)
+
         raw = loop.run_turn(
-            loop_prompt,
-            max_steps=16,
-            max_tool_calls=40,
-            mailbox=_session_mailbox(rt, session_id),
-            pre_slice_guard=stopped,
+            loop_prompt, user_request=user_request,
+            max_steps=budget["max_steps"], extra_slices=budget.get("extra_slices", 0),
+            max_tool_calls=budget["max_tool_calls"], allow_continue_after_verify=automatic,
+            max_read_stall=32 if automatic else 8,
+            mailbox=_session_mailbox(rt, session_id), pre_slice_guard=guard,
         )
     finally:
         if sup_tok is not None:
             _TRUSTED_SUPERVISED_SESSION.reset(sup_tok)
+    blocker = tool_gate.blocker if isinstance(tool_gate, ReviewReader) else ""
     tool_calls = list(raw.get("tool_calls") or [])
     ok_calls, failed_calls, mutating_calls = _extract_tool_counts(tool_calls)
     return {
-        "content": str(raw.get("content") or "").strip(),
+        "content": blocker or str(raw.get("content") or "").strip(),
         "usage": dict(raw.get("usage") or {}),
-        "verdict": str(raw.get("verdict") or "complete"),
+        "verdict": "incomplete" if blocker else str(raw.get("verdict") or "complete"),
         "tool_calls": tool_calls,
+        "unattended_review": automatic,
+        "review_checkpoints": tool_gate.checkpoints if isinstance(tool_gate, ReviewReader) else 0,
         "ok_tool_calls": ok_calls,
         "failed_tool_calls": failed_calls,
         "mutating_tool_calls": mutating_calls,
@@ -499,6 +536,7 @@ def invoke_group_member(
     client_controls: ClientControls,
     offline: str,
     stopped: Any,
+    user_request: str | None = None,
     peer_followup_from: str = "",
     settings: GroupRoomSettings | None = None,
     allow_collab_writes: bool = False,
@@ -540,7 +578,7 @@ def invoke_group_member(
                 member=member,
                 turn_model=turn_model,
                 sys_prompt=sys_prompt,
-                turn_history=turn_history,
+                turn_history=turn_history, user_request=user_request,
                 prior_actions=prior_actions,
                 prior_mutating_calls=prior_mutating_calls,
                 explicit_mention=explicit_mention,
@@ -574,6 +612,8 @@ def format_member_action_summary(member: Any, res: Mapping[str, Any]) -> tuple[l
         f"- {member.display_name} (@{member.member_id}) ran: {used_names} "
         f"({int(res.get('ok_tool_calls') or 0)} ok, {int(res.get('failed_tool_calls') or 0)} failed)"
     )
+    if reads := progress_for(member_tools)["reads"]:
+        line += " Successful reads (basenames only): " + ", ".join(reads)
     return member_tools, mut_count, line
 
 
@@ -622,9 +662,10 @@ def build_group_turn_result(
             "content": "None of the group members were able to respond.",
             "error": "no_group_replies",
         }
+    verdict = group_verdict(replies)
     return {
-        "ok": True,
-        "verdict": "complete",
+        "ok": verdict == "complete",
+        "verdict": verdict,
         "content": "\n\n---\n\n".join(streamed_chunks),
         "group_id": group_id,
         "group_messages_persisted": persisted_any,
@@ -634,7 +675,7 @@ def build_group_turn_result(
         "usage": {
             "prompt_tokens": total_prompt_tokens,
             "completion_tokens": total_completion_tokens,
-            "model_calls": len(replies),
+            "model_calls": sum(int(reply.get("model_calls") or 1) for reply in replies),
         },
         **({"routing_diagnostics": dict(routing_diagnostics)} if routing_diagnostics else {}),
     }

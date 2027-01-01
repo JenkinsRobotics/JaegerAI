@@ -170,11 +170,18 @@ def _translate_tool_hub_event(
 def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], int] | None:
     """Map an internal SessionEventHub record onto a canonical `jaeger-gateway-v1` event."""
     raw_event = str(rec.get("event") or "")
-    payload = rec.get("payload") if isinstance(rec.get("payload"), Mapping) else {}
+    raw_payload = rec.get("payload")
+    payload = raw_payload if isinstance(raw_payload, Mapping) else {}
     sid = str(rec.get("session_id") or payload.get("session_id") or "")
     req_id = str(payload.get("request_id") or "")
     gen = _event_generation(rec, payload)
 
+    if raw_event == "browser.open":
+        url = payload.get("url")
+        action_id = payload.get("action_id")
+        if not sid or not isinstance(url, str) or not url.startswith(("https://", "http://")) or not action_id:
+            return None
+        return raw_event, {"session_id": sid, "url": url, "action_id": str(action_id), "request_id": req_id}, gen
     if raw_event == "scheduled.result":
         if not sid or payload.get("session_id", sid) != sid:
             return None
@@ -218,7 +225,9 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
                 "message_id": payload.get("message_id"),
                 "content": str(payload.get("content") or payload.get("answer") or ""),
                 "verdict": verdict,
+                **({"model_receipt": payload["model_receipt"]} if isinstance(payload.get("model_receipt"), Mapping) else {}),
                 "error": str(err) if err else None,
+                **({"retryable": payload["retryable"]} if isinstance(payload.get("retryable"), bool) else {}),
             },
             gen,
         )

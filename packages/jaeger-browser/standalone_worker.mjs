@@ -14,8 +14,11 @@ const pw = await import(pwModule.startsWith('/') ? pathToFileURL(pwModule).href 
 const chromium = pw.chromium || pw.default?.chromium;
 if (!chromium) throw new Error(`Could not load chromium from ${pwModule}`);
 
-const browser = await chromium.launch({ headless });
-const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+const executablePath = process.env.JAEGER_BROWSER_CHROMIUM;
+const browser = await chromium.launch({ headless, ...(executablePath ? {executablePath} : {}) });
+const references = new WeakMap();
+let nextIndex = 0;
+const sensitive = 'input[type=password], input[autocomplete="one-time-code"], input[autocomplete^="cc-"]';
 
 const pagesById = new Map(); // page_id -> Page
 const pinnedOrigin = new Map(); // page_id -> { origin, navigated }
@@ -74,13 +77,15 @@ async function pinPageOrigin(id, page, origin) {
     return existing;
   }
   const state = { origin, navigated: false };
-  await page.route('**/*', async (route) => {
+  const ctx = page.context();
+  await ctx.routeWebSocket('**/*', socket => socket.close());
+  await ctx.route('**/*', async (route) => {
     const reqUrl = route.request().url();
     if (reqUrl === 'about:blank' && !state.navigated) {
       await route.continue();
       return;
     }
-    if (originOf(reqUrl) === state.origin) {
+    if (originOf(reqUrl) === state.origin && !route.request().redirectedFrom()) {
       await route.continue();
       return;
     }
@@ -98,12 +103,11 @@ async function snapshotPage(page) {
       text: (e.innerText || '').trim().slice(0, 500),
     })),
   );
-  // browser-use style visible DOM element indexing: filter to visible interactive nodes,
-  // stamp `data-jaeger-idx` so click/type target the exact element shown in snapshot.
-  const elements = await page.evaluate(() => {
+  const prev = references.get(page);
+  if (prev) await prev.dispose().catch(() => {});
+  const handle = await page.evaluateHandle(({start, sensitive}) => {
     const sel = 'a, button, input, textarea, select, [role=button], [role=link], [role=tab], [role=menuitem], [contenteditable="true"]';
     const raw = Array.from(document.querySelectorAll(sel));
-    document.querySelectorAll('[data-jaeger-idx]').forEach((el) => el.removeAttribute('data-jaeger-idx'));
     const out = [];
     for (const e of raw) {
       if (out.length >= 80) break;
@@ -111,10 +115,10 @@ async function snapshotPage(page) {
       if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
       const r = e.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) continue;
-      const idx = out.length;
-      e.setAttribute('data-jaeger-idx', String(idx));
+      if (e.matches(sensitive) || e.matches(':disabled')) continue;
+      const idx = start + out.length;
       const tag = e.tagName.toLowerCase();
-      const label = (e.innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.getAttribute('title') || e.value || '')
+      const label = ((e.isContentEditable || /^(input|textarea)$/.test(tag) ? '' : e.innerText) || e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.getAttribute('title') || '')
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 120);
@@ -129,10 +133,13 @@ async function snapshotPage(page) {
       const inputType = e.getAttribute('type');
       if (inputType && tag === 'input') item.type = inputType;
       if (tag === 'a' && e.href) item.href = e.href;
-      out.push(item);
+      out.push({ node: e, item });
     }
     return out;
-  });
+  }, {start: nextIndex, sensitive});
+  nextIndex += 80;
+  references.set(page, handle);
+  const elements = await handle.evaluate(list => list.map(entry => entry.item));
   const indexed_dom = elements
     .map((el) => {
       const meta = el.type ? ` type=${el.type}` : (el.role ? ` role=${el.role}` : '');
@@ -156,10 +163,18 @@ async function snapshotPage(page) {
 async function handleAction(body) {
   const action = String(body?.action || '');
   if (action === 'supervised-capabilities') {
-    return { supervised_origin_guard: 1, engine: 'playwright-standalone' };
+    return { supervised_origin_guard: 1, engine: 'playwright-standalone', timed_tabs: true };
   }
   if (action === 'new-tab') {
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', acceptDownloads: false,
+    });
     const page = await context.newPage();
+    context.on('page', popup => { if (popup !== page) void popup.close().catch(() => {}); });
+    const expiry = setTimeout(() => { void context.close().catch(() => {}); },
+      Math.max(1, Math.min(Number(body.ttl_s) || 600, 3600)) * 1000);
+    expiry.unref();
+    page.once('close', () => { clearTimeout(expiry); void context.close().catch(() => {}); });
     const id = `tab_${++seq}`;
     pagesById.set(id, page);
     activeId = id;
@@ -168,7 +183,7 @@ async function handleAction(body) {
   if (action === 'close') {
     const pid = String(body?.page_id || activeId);
     const page = pagesById.get(pid);
-    if (page && !page.isClosed()) await page.close();
+    if (page && !page.isClosed()) await page.context().close();
     pagesById.delete(pid);
     pinnedOrigin.delete(pid);
     if (activeId === pid) activeId = '';
@@ -182,11 +197,13 @@ async function handleAction(body) {
   }
 
   const existingPin = pinnedOrigin.get(pid);
+  if (existingPin && (!body.page_id || !body.approved_origin))
+    throw new Error('Pinned tabs require a page id and approved origin');
   if (body?.approved_origin !== undefined || existingPin) {
     const origin = body?.approved_origin !== undefined
       ? validateOrigin(body.approved_origin)
       : existingPin.origin;
-    if (!['navigate', 'scroll', 'snapshot', 'content', 'screenshot', 'click', 'type'].includes(action)) {
+    if (!['navigate', 'scroll', 'snapshot', 'content', 'screenshot', 'click', 'type', 'back', 'forward', 'reload', 'resize'].includes(action)) {
       throw new Error('Supervised tabs only allow navigate, scroll, snapshot, screenshot, click, type, and close');
     }
     const state = await pinPageOrigin(pid, page, origin);
@@ -206,36 +223,42 @@ async function handleAction(body) {
       }
       return await listStatus();
     }
+    if (!state.navigated || originOf(page.url()) !== origin) throw new Error('Open the approved URL first');
+    if (action === 'resize') {
+      if (!['1440x900','1280x800','390x844','540x720','720x540'].includes(body.direction)) throw new Error('Unknown viewport');
+      const [width, height] = body.direction.split('x').map(Number);
+      await page.setViewportSize({ width, height });
+      return await listStatus();
+    }
+    if (['back', 'forward', 'reload'].includes(action)) {
+      const method = { back: 'goBack', forward: 'goForward', reload: 'reload' }[action];
+      await page[method]({ waitUntil: 'domcontentloaded', timeout: 15000 });
+      if (originOf(page.url()) !== origin) throw new Error('Navigation left the approved origin');
+      return await listStatus();
+    }
     if (action === 'scroll') {
-      await page.mouse.wheel(0, body.direction === 'up' ? -800 : 800);
+      await page.evaluate(delta => window.scrollBy({top:delta, behavior:'instant'}), body.direction === 'up' ? -700 : 700);
       return await listStatus();
     }
-    if (action === 'click') {
-      const idx = Number(body.element ?? body.index ?? 0);
+    if (action === 'click' || action === 'type') {
       let target;
       if (body.selector) {
-        target = page.locator(String(body.selector)).first();
+        target = await page.locator(String(body.selector)).first().elementHandle({timeout:3000});
       } else {
-        const indexed = page.locator(`[data-jaeger-idx="${idx}"]`).first();
-        target = (await indexed.count()) > 0
-          ? indexed
-          : page.locator('a, button, input, textarea, select, [role=button], [role=link]').nth(idx);
+        const refs = references.get(page);
+        const handle = await refs?.evaluateHandle((list, idx) =>
+          list.find(entry => entry.item.index === idx)?.node, body.element);
+        target = handle?.asElement();
       }
-      await target.click({ timeout: 10000 });
-      return await listStatus();
-    }
-    if (action === 'type') {
-      const idx = Number(body.element ?? body.index ?? 0);
-      let target;
-      if (body.selector) {
-        target = page.locator(String(body.selector)).first();
-      } else {
-        const indexed = page.locator(`[data-jaeger-idx="${idx}"]`).first();
-        target = (await indexed.count()) > 0
-          ? indexed
-          : page.locator('a, button, input, textarea, select, [role=button], [role=link]').nth(idx);
+      if (!target) throw new Error('Stale element. Observe the page again.');
+      try {
+        if (!await target.evaluate((e, selector) => e.isConnected && !e.matches(selector), sensitive))
+          throw new Error('Unavailable control. Observe the page again.');
+        if (action === 'click') await target.click({ timeout: 10000 });
+        else await target.fill(String(body.text || ''), { timeout: 10000 });
+      } finally {
+        await target.dispose();
       }
-      await target.fill(String(body.text || ''), { timeout: 10000 });
       return await listStatus();
     }
     if (action === 'screenshot') {
@@ -246,8 +269,9 @@ async function handleAction(body) {
         pinnedOrigin.delete(pid);
         throw new Error('Cross-origin screenshot refused');
       }
-      const buf = await page.screenshot({ type: 'png', fullPage: false });
-      return { url: now, mime: 'image/png', bytes: buf.length, png_base64: buf.toString('base64') };
+      const buf = await page.screenshot({ type: 'png', fullPage: false, mask: [page.locator(sensitive)] });
+      if (originOf(page.url()) !== origin) throw new Error('Origin changed during capture');
+      return { url: now, viewport: page.viewportSize(), mime: 'image/png', bytes: buf.length, png_base64: buf.toString('base64') };
     }
     const snap = await snapshotPage(page);
     if (snap.url !== 'about:blank' && originOf(snap.url) !== origin) {

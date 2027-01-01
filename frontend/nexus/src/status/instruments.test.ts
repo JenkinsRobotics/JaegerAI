@@ -22,3 +22,8 @@ test('legacy default shrinks once; custom height and independent density survive
   assert.deepEqual(saved.compact,['ares']);assert.equal(saved.height,275);
   assert.equal(restore(JSON.stringify({...saved,height:302})).height,302);
 });
+
+test('dragging across pin groups does not silently change the unpinned layout', () => {
+  assert.deepEqual(reorder(keys,'alpha','ares',['alpha']),keys);
+  assert.equal(reorder(keys,'alpha','ares',['alpha','ares'])[0],'alpha');
+});

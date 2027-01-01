@@ -28,10 +28,10 @@ export type OpenRequest = {
 export type MessageRow = { kind: 'message'; id: string; role: 'user' | 'assistant'; content: string; createdAt: number; error?: string; thinking?: string; tools?: ToolCall[]; images?: string[]; inputId?: string; metadata?: Record<string, unknown>; classification?: Exclude<MessageClassification, 'system'> };
 export type SystemEventItem = { id: string; source: string; content: string; createdAt: number; metadata?: Record<string, unknown> };
 export type ReplyStatus = 'complete' | 'stopped' | 'failed';
-/** A finished (or failed) assistant reply. A failed one is retryable when it has a prompt. */
-export type ReplyRow = { kind: 'reply'; id: string; requestId: string; answer: string; reasoning: string; tools: ToolCall[]; status: ReplyStatus; error?: string; prompt?: string };
+/** A finished (or failed) assistant reply. Honor an explicit provider veto on retries. */
+export type ReplyRow = { kind: 'reply'; retryable?: boolean; modelReceipt?: Record<string, unknown>; id: string; requestId: string; answer: string; reasoning: string; tools: ToolCall[]; status: ReplyStatus; error?: string; prompt?: string };
 /** A request that never reached the gateway. Retryable through its prompt, images, and stable inputId. */
-export type FailedRow = { kind: 'failed'; id: string; message: string; prompt?: string; images?: string[]; inputId?: string };
+export type FailedRow = { kind: 'failed'; retryable?: boolean; id: string; message: string; prompt?: string; images?: string[]; inputId?: string };
 export type ChatRow = MessageRow | ReplyRow | FailedRow;
 
 export type HealthInfo = { ok: boolean; version: string; model: string; workspaceCwd?: string };
@@ -44,6 +44,7 @@ export type ChatState = {
   rows: ChatRow[];
   loadingHistory?: boolean;
   pending: ReplyDraft | null; // the in-progress reply; null when nothing is streaming
+  browserRequest?: { url: string; actionId: string };
   openRequest: OpenRequest | null; // an approval or clarification awaiting an answer; null otherwise
   turnState: string | null; // the last turn.state text, e.g. "thinking"
   todoRequestId?: string | null;
@@ -65,7 +66,9 @@ export type ChatAction =
   | { type: 'sent'; sessionId?: string; id: string; text: string; images?: string[]; inputId?: string }
   | { type: 'send.failed'; sessionId?: string; id: string; message: string }
   | { type: 'resend.failed'; sessionId?: string; message: string; prompt: string; images?: string[]; inputId?: string }
+  | { type: 'control.failed'; sessionId: string; message: string }
   | { type: 'stopped'; sessionId?: string }
+  | { type: 'browser.handled'; sessionId: string; actionId: string }
   | { type: 'request.answered'; requestId: string }
   | { type: 'sessions.loaded'; sessions: SessionSummary[] }
   | { type: 'session.added'; session: SessionSummary }
@@ -87,7 +90,7 @@ export function emptyState(): ChatState {
 }
 
 const SCOPED = new Set<ChatAction['type']>([
-  'coordination.stream',
+  'coordination.stream', 'browser.open', 'browser.handled',
   'connection', 'history', 'message.delta', 'tool.delta', 'tool.start', 'tool.complete', 'run.steered', 'request.open', 'message.complete', 'turn.state',
   'todo.updated', 'session.mode_changed', 'session.mode.loaded', 'error',
   'group.typing', 'group.speaker_completed', 'group.reaction', 'group.settings_updated', 'group.settings.loaded',
@@ -110,7 +113,9 @@ function toMessageRow(m: HistoryMessage, classification: Exclude<MessageClassifi
 }
 
 function finishDraft(draft: ReplyDraft, status: ReplyStatus, error?: string): ReplyRow {
-  return { kind: 'reply', id: `reply:${draft.requestId}`, requestId: draft.requestId, answer: draft.answer, reasoning: draft.reasoning, tools: draft.tools, status, error, prompt: draft.prompt };
+  const tools = status === 'stopped' ? draft.tools.map((t): ToolCall =>
+    t.status === 'running' ? { ...t, status: 'error', error: 'Stopped by owner' } : t) : draft.tools;
+  return { kind: 'reply', id: `reply:${draft.requestId}`, requestId: draft.requestId, answer: draft.answer, reasoning: draft.reasoning, tools, status, error, prompt: draft.prompt };
 }
 
 function lastUserText(state: ChatState): string | undefined {
@@ -122,7 +127,7 @@ function lastUserText(state: ChatState): string | undefined {
 }
 
 /**
- * Apply a patch to the draft for `requestId`. Tool events carry no requestId, so they join the open draft if there is one;
+ * Apply a patch to the draft for `requestId`. Older tool events without a requestId join the open draft;
  * a draft opened by a tool before any request.open is keyed '' and re-keyed when the request's id arrives.
  */
 function setDraft(state: ChatState, requestId: string | undefined, patch: Partial<ReplyDraft>): ChatState {
@@ -155,7 +160,7 @@ function replaceReply(rows: ChatRow[], row: ReplyRow): ChatRow[] {
 /** A prompt to resend for a failed row, or undefined when the row cannot be retried. */
 export function retryPrompt(state: ChatState, rowId: string): string | undefined {
   const row = state.rows.find((r) => r.id === rowId);
-  if (!row || row.kind === 'message') return undefined;
+  if (!row || row.kind === 'message' || row.retryable === false) return undefined;
   if (row.kind === 'failed') return row.prompt ?? lastUserTextBefore(state, rowId);
   if (row.status !== 'failed') return undefined;
   return row.prompt ?? lastUserTextBefore(state, rowId);
@@ -204,6 +209,88 @@ export function isOffline(state: ChatState): boolean {
   return state.connection !== 'open' || state.healthFailed;
 }
 
+// Stop can settle the reply before the tool's final event arrives. Update
+// that call in place even when another request has since started streaming.
+function applyTool(state: ChatState, action: Extract<ChatEvent, { type: 'tool.start' | 'tool.complete' }>): ChatState {
+  const { callId, tool, requestId } = action;
+  const matches = (item: ToolCall) => item.callId === callId;
+  const update = (old?: ToolCall): ToolCall => action.type === 'tool.start'
+    ? { callId, tool, status: 'running', args: action.args }
+    : { ...old, callId, tool, status: action.error ? 'error' : 'complete',
+        output: action.output, error: action.error,
+        ...(action.durationMs !== undefined ? {durationMs: action.durationMs} : {}) };
+  const d = state.pending;
+  if (action.type === 'tool.complete' && callId && (!d || (requestId && requestId !== d.requestId))) {
+    const prior = state.rows.find((row): row is ReplyRow => row.kind === 'reply' &&
+      (!requestId || row.requestId === requestId) && row.tools.some(matches));
+    if (prior) {
+      const tools = prior.tools.map(t => matches(t) ? update(t) : t);
+      return { ...state, rows: replaceReply(state.rows, { ...prior, tools }) };
+    }
+    if (d?.requestId && requestId && d.requestId !== requestId) return state;
+  }
+  const current = d?.tools ?? [];
+  const base = action.type === 'tool.start' ? current.filter(t => !t.callId.startsWith('__streaming_step_')) : current;
+  const tools = base.some(matches) ? base.map(t => matches(t) ? update(t) : t) : [...base, update()];
+  return setDraft(state, requestId, { tools });
+}
+
+function applySteering(state: ChatState, action: Extract<ChatEvent, { type: 'run.steered' }>): ChatState {
+  const content = action.prompt.trim();
+  if (!content) return state;
+  const canonicalId = action.messageId || (action.receiptId ? 'steer:' + action.receiptId : 'steer:' + (action.requestId || 'live') + ':' + (action.createdAt ?? Date.now()));
+  const dupIndex = state.rows.findIndex((r) => {
+    if (r.kind !== 'message' || r.role !== 'user') return false;
+    if (action.messageId && r.id === action.messageId) return true;
+    if (r.id === canonicalId) return true;
+    const meta = r.metadata;
+    if (action.receiptId && typeof meta?.receipt_id === 'string' && meta.receipt_id === action.receiptId) return true;
+    if (meta?.steered === true && r.content.trim() === content && (!action.requestId || meta?.parent_request_id === action.requestId)) return true;
+    return false;
+  });
+  if (dupIndex >= 0) {
+    const existing = state.rows[dupIndex];
+    if (existing.kind === 'message' && action.messageId && existing.id !== action.messageId) {
+      const rows = state.rows.map((r, i) => (i === dupIndex ? { ...existing, id: action.messageId! } : r));
+      return { ...state, rows };
+    }
+    return state;
+  }
+  const steeredRow: MessageRow = {
+    kind: 'message',
+    id: canonicalId,
+    role: 'user',
+    content,
+    createdAt: action.createdAt ?? Date.now() / 1000,
+    metadata: {
+      steered: true,
+      ...(action.requestId ? { parent_request_id: action.requestId } : {}),
+      ...(action.receiptId ? { receipt_id: action.receiptId } : {}),
+    },
+  };
+  return { ...state, rows: [...state.rows, steeredRow] };
+}
+
+function applyHistory(state: ChatState, action: Extract<ChatEvent, { type: 'history' }>): ChatState {
+  const sorted = [...action.messages].sort((a, b) => a.createdAt - b.createdAt);
+  const rows: ChatRow[] = [];
+  const systemEvents: SystemEventItem[] = [];
+  for (const m of sorted) {
+    const kind = classifyMessage({ role: m.role, content: m.content, metadata: m.metadata, sessionId: state.sessionId });
+    if (kind === 'system') {
+      const src = typeof m.metadata?.source === 'string' ? m.metadata.source : 'system';
+      systemEvents.push({ id: m.id, source: src, content: m.content, createdAt: m.createdAt, metadata: m.metadata });
+      continue;
+    }
+    if (kind === 'alert' || kind === 'handoff') {
+      const src = typeof m.metadata?.source === 'string' ? m.metadata.source : kind;
+      systemEvents.push({ id: m.id, source: src, content: m.content, createdAt: m.createdAt, metadata: m.metadata });
+    }
+    rows.push(toMessageRow(m, kind));
+  }
+  return { ...state, rows, systemEvents, loadingHistory: false, pending: action.continuing ? state.pending : null, openRequest: null, turnState: null };
+}
+
 export function reduce(state: ChatState, action: ChatAction): ChatState {
   if (SCOPED.has(action.type)) {
     const scoped = action as ChatEvent | { sessionId?: string };
@@ -211,28 +298,16 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
   }
 
   switch (action.type) {
+    case 'browser.open':
+      if (!action.sessionId || !action.actionId || state.browserRequest?.actionId === action.actionId) return state;
+      return { ...state, browserRequest: { url: action.url, actionId: action.actionId } };
+    case 'browser.handled':
+      return state.browserRequest?.actionId === action.actionId ? { ...state, browserRequest: undefined } : state;
     case 'connection':
       return { ...state, connection: action.state };
 
-    case 'history': {
-      const sorted = [...action.messages].sort((a, b) => a.createdAt - b.createdAt);
-      const rows: ChatRow[] = [];
-      const systemEvents: SystemEventItem[] = [];
-      for (const m of sorted) {
-        const kind = classifyMessage({ role: m.role, content: m.content, metadata: m.metadata, sessionId: state.sessionId });
-        if (kind === 'system') {
-          const src = typeof m.metadata?.source === 'string' ? m.metadata.source : 'system';
-          systemEvents.push({ id: m.id, source: src, content: m.content, createdAt: m.createdAt, metadata: m.metadata });
-          continue;
-        }
-        if (kind === 'alert' || kind === 'handoff') {
-          const src = typeof m.metadata?.source === 'string' ? m.metadata.source : kind;
-          systemEvents.push({ id: m.id, source: src, content: m.content, createdAt: m.createdAt, metadata: m.metadata });
-        }
-        rows.push(toMessageRow(m, kind));
-      }
-      return { ...state, rows, systemEvents, loadingHistory: false, pending: action.continuing ? state.pending : null, openRequest: null, turnState: null };
-    }
+    case 'history':
+      return applyHistory(state, action);
 
     case 'coordination.stream': {
       const nextRow: MessageRow = {
@@ -290,69 +365,12 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       return setDraft(state, action.requestId || undefined, { tools });
     }
 
-    case 'tool.start': {
-      const call: ToolCall = { callId: action.callId, tool: action.tool, status: 'running', args: action.args };
-      const d = state.pending;
-      const baseTools = (d?.tools ?? []).filter((t) => !t.callId.startsWith('__streaming_step_'));
-      const tools = baseTools.some((t) => t.callId === action.callId)
-        ? baseTools.map((t) => (t.callId === action.callId ? call : t))
-        : [...baseTools, call];
-      return setDraft(state, undefined, { tools });
-    }
+    case 'tool.start':
+    case 'tool.complete':
+      return applyTool(state, action);
 
-    case 'tool.complete': {
-      const call: ToolCall = {
-        callId: action.callId,
-        tool: action.tool,
-        status: action.error ? 'error' : 'complete',
-        output: action.output,
-        error: action.error,
-        ...(action.durationMs !== undefined ? { durationMs: action.durationMs } : {}),
-      };
-      const d = state.pending;
-      const found = d?.tools.some((t) => t.callId === action.callId) ?? false;
-      // A complete pairs up with its start: the card keeps its position and arguments and gains the result.
-      const tools = found
-        ? d!.tools.map((t) => (t.callId === action.callId ? { ...t, status: call.status, output: call.output, error: call.error, ...(call.durationMs !== undefined ? { durationMs: call.durationMs } : {}) } : t))
-        : [...(d?.tools ?? []), call];
-      return setDraft(state, undefined, { tools });
-    }
-
-    case 'run.steered': {
-      const content = action.prompt.trim();
-      if (!content) return state;
-      const canonicalId = action.messageId || (action.receiptId ? 'steer:' + action.receiptId : 'steer:' + (action.requestId || 'live') + ':' + (action.createdAt ?? Date.now()));
-      const dupIndex = state.rows.findIndex((r) => {
-        if (r.kind !== 'message' || r.role !== 'user') return false;
-        if (action.messageId && r.id === action.messageId) return true;
-        if (r.id === canonicalId) return true;
-        const meta = r.metadata;
-        if (action.receiptId && typeof meta?.receipt_id === 'string' && meta.receipt_id === action.receiptId) return true;
-        if (meta?.steered === true && r.content.trim() === content && (!action.requestId || meta?.parent_request_id === action.requestId)) return true;
-        return false;
-      });
-      if (dupIndex >= 0) {
-        const existing = state.rows[dupIndex];
-        if (existing.kind === 'message' && action.messageId && existing.id !== action.messageId) {
-          const rows = state.rows.map((r, i) => (i === dupIndex ? { ...existing, id: action.messageId! } : r));
-          return { ...state, rows };
-        }
-        return state;
-      }
-      const steeredRow: MessageRow = {
-        kind: 'message',
-        id: canonicalId,
-        role: 'user',
-        content,
-        createdAt: action.createdAt ?? Date.now() / 1000,
-        metadata: {
-          steered: true,
-          ...(action.requestId ? { parent_request_id: action.requestId } : {}),
-          ...(action.receiptId ? { receipt_id: action.receiptId } : {}),
-        },
-      };
-      return { ...state, rows: [...state.rows, steeredRow] };
-    }
+    case 'run.steered':
+      return applySteering(state, action);
 
     case 'request.open': {
       if (isQuestion(action.kind)) {
@@ -381,11 +399,17 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       const d = state.pending;
       if (d && (d.requestId === action.requestId || d.requestId === '')) {
         const row = finishDraft(d.requestId === '' ? { ...d, requestId: action.requestId } : d, 'complete');
+        if (action.modelReceipt) row.modelReceipt = action.modelReceipt;
         if (action.content && action.content !== row.answer) row.answer = action.content;
         return { ...state, rows: replaceReply(state.rows, row), pending: null, turnState: null, groupTyping: [] };
       }
+      const stopped = state.rows.find((r): r is ReplyRow => r.kind === 'reply' && r.requestId === action.requestId && r.status === 'stopped');
+      if (stopped) {
+        const row = { ...stopped, answer: action.content || stopped.answer, modelReceipt: action.modelReceipt ?? stopped.modelReceipt };
+        return { ...state, rows: replaceReply(state.rows, row) };
+      }
       // No draft for this request: the final content still lands, as a reply row of its own.
-      const row: ReplyRow = { kind: 'reply', id: `reply:${action.requestId}`, requestId: action.requestId, answer: action.content, reasoning: '', tools: [], status: 'complete', prompt: lastUserText(state) };
+      const row: ReplyRow = { kind: 'reply', ...(action.modelReceipt ? {modelReceipt:action.modelReceipt} : {}), id: `reply:${action.requestId}`, requestId: action.requestId, answer: action.content, reasoning: '', tools: [], status: 'complete', prompt: lastUserText(state) };
       return { ...state, rows: replaceReply(state.rows, row), turnState: null, groupTyping: [] };
     }
 
@@ -418,27 +442,28 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       return { ...state, groupSettings: action.settings };
 
     case 'error': {
+      const policy = action.retryable === undefined ? {} : { retryable: action.retryable };
       if (state.loadingHistory) state = { ...state, loadingHistory: false };
       const d = state.pending;
       if (d && (action.requestId === undefined || action.requestId === d.requestId)) {
-        const row = finishDraft(d, 'failed', action.message);
+        const row = { ...finishDraft(d, 'failed', action.message), ...policy };
         return { ...state, rows: replaceReply(state.rows, row), pending: null };
       }
       if (action.requestId !== undefined) {
         // An error for a reply already in the transcript marks that row failed.
-        const rows = state.rows.map((r): ChatRow => (r.kind === 'reply' && r.requestId === action.requestId ? { ...r, status: 'failed', error: action.message } : r));
+        const rows = state.rows.map((r): ChatRow => (r.kind === 'reply' && r.requestId === action.requestId ? { ...r, ...policy, status: 'failed', error: action.message } : r));
         if (rows.some((r, i) => r !== state.rows[i])) return { ...state, rows };
         // Otherwise the request that failed is the message just sent: that row becomes retryable.
         for (let i = state.rows.length - 1; i >= 0; i--) {
           const r = state.rows[i];
           if (r.kind === 'message' && r.role === 'user') {
             const marked = [...state.rows];
-            marked[i] = { kind: 'failed', id: r.id, message: action.message, prompt: r.content, ...(r.images?.length ? { images: r.images } : {}), ...(r.inputId ? { inputId: r.inputId } : {}) };
+            marked[i] = { kind: 'failed', ...policy, id: r.id, message: action.message, prompt: r.content, ...(r.images?.length ? { images: r.images } : {}), ...(r.inputId ? { inputId: r.inputId } : {}) };
             return { ...state, rows: marked };
           }
         }
       }
-      const failed: FailedRow = { kind: 'failed', id: `error:${action.requestId ?? Date.now()}:${action.message}`, message: action.message };
+      const failed: FailedRow = { kind: 'failed', ...policy, id: `error:${action.requestId ?? Date.now()}:${action.message}`, message: action.message };
       return { ...state, rows: [...state.rows, failed] };
     }
 
@@ -455,10 +480,15 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
     case 'resend.failed':
       return { ...state, rows: [...state.rows, { kind: 'failed', id: `resend:${Date.now()}`, message: action.message, prompt: action.prompt, ...(action.images?.length ? { images: action.images } : {}), ...(action.inputId ? { inputId: action.inputId } : {}) }] };
 
+    case 'control.failed': {
+      if (action.sessionId !== state.sessionId) return state;
+      const row: FailedRow = { kind: 'failed', id: 'control:' + Date.now(), message: action.message };
+      return { ...state, rows: [...state.rows, row] };
+    }
     case 'stopped': {
-      const next = finishPending(state, 'stopped');
-      const cleared = { ...next, groupTyping: [] };
-      return cleared.turnState === 'running' || cleared.turnState === 'recovering' ? { ...cleared, turnState: null } : cleared;
+      if (action.sessionId && action.sessionId !== state.sessionId) return state;
+      const busy = ['running', 'recovering', 'waiting_approval', 'waiting_clarification'].includes(state.turnState ?? '');
+      return { ...finishPending(state, 'stopped'), groupTyping: [], openRequest: null, turnState: busy ? null : state.turnState };
     }
 
     case 'sessions.loaded': {
@@ -475,7 +505,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       return state.sessions.some((s) => s.sessionId === action.session.sessionId) ? state : { ...state, sessions: [action.session, ...state.sessions] };
 
     case 'session.selected':
-      return { ...state, sessionId: action.sessionId, rows: action.preview ?? [], systemEvents: [], loadingHistory: !!action.loading, pending: null, openRequest: null, turnState: null, todoSteps: [], sessionMode: 'agent', groupTyping: [], groupSettings: null };
+      return { ...state, sessionId: action.sessionId, routing: action.sessionId === state.sessionId ? state.routing : null, browserRequest: undefined, rows: action.preview ?? [], systemEvents: [], loadingHistory: !!action.loading, pending: null, openRequest: null, turnState: null, todoSteps: [], sessionMode: 'agent', groupTyping: [], groupSettings: null };
 
     case 'session.patch':
       return { ...state, sessions: state.sessions.map((s) => (s.sessionId === action.sessionId ? { ...s, ...action.patch } : s)) };

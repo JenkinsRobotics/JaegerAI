@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 from jaeger_contracts import Message
 
@@ -139,7 +140,7 @@ class ContextGuard:
     def observed_call(
         self,
         prompt_tokens: int,
-        messages: list[Message],
+        messages: Sequence[Mapping[str, Any]],
         *,
         system_prompt: str,
         tools: Sequence[Any],
@@ -348,7 +349,7 @@ class ContextGuard:
             raise ContextOverflow(estimated=estimate, budget=budget, system_prompt_tokens=system_tokens,
                                   tools_tokens=tools_tokens, latest_user_tokens=latest_user_tokens)
         if (dropped_msgs or prior_digest) and digest_affordable and digest_cap >= 80:
-            archived_messages = ([{"role": "user", "content": prior_digest}] if prior_digest else []) + dropped_msgs
+            archived_messages = ([Message(role="user", content=prior_digest)] if prior_digest else []) + dropped_msgs
             archive = self.archive_history(archived_messages)
             reference = f"\nArchived conversation: {archive} (search_offloaded_output)." if archive else ""
             if len(reference) + len(DIGEST_PREFIX) + 1 > digest_cap:
@@ -359,7 +360,7 @@ class ContextGuard:
             llm_digest = self._try_llm_digest(dropped_msgs, prior_digest, summary_cap)
             if llm_digest:
                 digest = llm_digest
-            kept = [{"role": "user", "content": digest + reference}, *kept]
+            kept = [Message(role="user", content=digest + reference), *kept]
             digested = True
             estimate = system_tokens + tools_tokens + sum(
                 self._estimate_message(m) for m in kept
@@ -400,7 +401,7 @@ class ContextGuard:
         prompt = STRUCTURED_COMPACTION_INSTRUCTIONS + serialized
         try:
             out = self.summarizer(prompt)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("_try_llm_digest: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
             return None
         text = str(out or "").strip()
@@ -463,7 +464,7 @@ class ContextGuard:
             if estimate <= target_tokens:
                 break
             original = out[i]
-            stub = {
+            stub: Message = {
                 **original,
                 "content": self._pruned_result(
                     original.get("name") or "tool",
@@ -522,7 +523,7 @@ class ContextGuard:
             if not schemas:
                 return 0
             schema_blob = json.dumps(schemas, ensure_ascii=False, default=str)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Failed to estimate tool schema tokens", exc_info=True)
             return 0
         return self.estimate_text_tokens(schema_blob)
@@ -602,7 +603,7 @@ class ContextGuard:
             path = d / f"{ts}_{stub}{suffix}"
             path.write_text(serialised, encoding="utf-8")
             return path
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("_persist_artifact: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
             return None
 
@@ -611,7 +612,7 @@ class ContextGuard:
             return result
         try:
             return json.dumps(result, ensure_ascii=False, default=str)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("_serialise_result: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             return str(result)
 
@@ -658,9 +659,8 @@ def _build_digest(dropped: list[Message], prior_digest: str) -> str:
             for tc in (msg.get("tool_calls") or []):
                 name = tc.get("name") or "?"
                 tool_counts[name] = tool_counts.get(name, 0) + 1
-        elif role == "tool":
-            if "FAILED:" in text or '"ok": false' in text.lower():
-                errors.append(" ".join(text.split())[:110])
+        elif role == "tool" and ("FAILED:" in text or '"ok": false' in text.lower()):
+            errors.append(" ".join(text.split())[:110])
 
     parts: list[str] = [
         DIGEST_PREFIX
@@ -699,10 +699,10 @@ def oldest_group_size(messages: list[Message]) -> int:
 
 
 __all__ = [
+    "DIGEST_PREFIX",
     "ContextBudget",
     "ContextGuard",
     "ContextOverflow",
-    "DIGEST_PREFIX",
     "TrimResult",
     "oldest_group_size",
 ]

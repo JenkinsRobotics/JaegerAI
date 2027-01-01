@@ -13,6 +13,7 @@ import secrets
 import tempfile
 import time
 from dataclasses import dataclass, field
+from http.cookies import SimpleCookie
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -24,7 +25,8 @@ from .web_login_page import login_page
 
 logger = logging.getLogger(__name__)
 
-_COOKIE = "jaeger_web_session"
+LEGACY_WEB_COOKIE = "jaeger_web_session"
+_REFRESH_COOKIE = web.RequestKey("refresh_web_cookie", bool) if hasattr(web, "RequestKey") else "refresh_web_cookie"
 _PASSWORD = "web-login.key"
 _SESSIONS_FILE = "web_sessions.json"
 _SESSION_TTL_S = 7 * 86400
@@ -340,8 +342,22 @@ class WebLogin:
         scheme = "https" if cls._is_https(request) else request.scheme
         return f"{scheme}://{request.host}"
 
+    @classmethod
+    def cookie_name(cls, request: web.Request) -> str:
+        # Browsers key cookies by host and path, ignoring ports. Keep concurrent
+        # previews distinct. The full stored origin still authorizes each request.
+        scheme = "https" if cls._is_https(request) else "http"
+        port = request.url.explicit_port or (443 if scheme == "https" else 80)
+        return f"{LEGACY_WEB_COOKIE}_{scheme}_{port}"
+
+    @classmethod
+    def browser_cookie(cls, request: web.Request) -> str:
+        name = cls.cookie_name(request)
+        return name if name in request.cookies else LEGACY_WEB_COOKIE
+
     def _session(self, request: web.Request) -> _Session | None:
-        token = request.cookies.get(_COOKIE, "")
+        name = self.browser_cookie(request)
+        token = request.cookies.get(name, "")
         if not token:
             return None
         self._prune()
@@ -349,12 +365,20 @@ class WebLogin:
         session = self.sessions.get(digest)
         if session and session.origin == self._origin(request):
             now = time.time()
-            if (session.expires - now) < (_SESSION_TTL_S - _SESSION_REFRESH_AFTER_S):
+            trusted = self._trusted_transport(request) and self._same_origin(request)
+            if trusted and session.expires - now < _SESSION_TTL_S - _SESSION_REFRESH_AFTER_S:
                 session.expires = now + _SESSION_TTL_S
                 if session.expiry:
                     session.expiry.cancel()
-                session.expiry = asyncio.get_running_loop().call_later(_SESSION_TTL_S, self._revoke_digest, digest)
+                    session.expiry = None
                 self._save_sessions()
+                request[_REFRESH_COOKIE] = True
+            if trusted and name == LEGACY_WEB_COOKIE:
+                request[_REFRESH_COOKIE] = True
+            if session.expiry is None:
+                session.expiry = asyncio.get_running_loop().call_later(
+                    max(0, session.expires - now), self._revoke_digest, digest
+                )
             return session
         return None
 
@@ -435,7 +459,10 @@ class WebLogin:
                         and hmac.compare_digest(username.encode(), credentials["username"].encode())
                         and revision == self._credentials()[1]):
                     self._prune()
-                    self._revoke(request.cookies.get(_COOKIE, ""), persist=False)
+                    previous = request.cookies.get(self.browser_cookie(request), "")
+                    if members:
+                        members.revoke(previous)
+                    self._revoke(previous, persist=False)
                     if len(self.sessions) >= 64:
                         self._revoke_digest(next(iter(self.sessions)), persist=False)
                     token = secrets.token_urlsafe(32)
@@ -445,7 +472,7 @@ class WebLogin:
                     await asyncio.to_thread(self._save_sessions)
                     response = web.HTTPSeeOther(target, headers=_NO_STORE)
                     response.set_cookie(
-                        _COOKIE,
+                        self.cookie_name(request),
                         token,
                         httponly=True,
                         samesite="Strict",
@@ -466,11 +493,12 @@ class WebLogin:
     async def logout(self, request: web.Request) -> web.Response:
         if not self._same_origin(request):
             raise web.HTTPForbidden(headers=_NO_STORE)
-        if self._session(request):
-            self._revoke(request.cookies[_COOKIE], persist=False)
-            await asyncio.to_thread(self._save_sessions)
+        name = self.browser_cookie(request)
         response = web.HTTPSeeOther("/web/login", headers=_NO_STORE)
-        response.del_cookie(_COOKIE, path="/")
+        if self._session(request):
+            self._revoke(request.cookies[name], persist=False)
+            await asyncio.to_thread(self._save_sessions)
+            response.del_cookie(name, path="/", secure=self._is_https(request))
         raise response
 
     def guard_api(self, request: web.Request) -> None:
@@ -478,7 +506,7 @@ class WebLogin:
         # An API-only embedder may discover static files in a developer checkout.
         # Only its existing non-browser clients retain its supplied access policy.
         if not self.serves_ui and not self.password_file.exists() and not (
-            request.cookies.get(_COOKIE) or "Sec-Fetch-Mode" in request.headers
+            request.cookies.get(self.browser_cookie(request)) or "Sec-Fetch-Mode" in request.headers
             or "text/html" in request.headers.get("Accept", "")
         ):
             return
@@ -496,7 +524,29 @@ class WebLogin:
             raise web.HTTPForbidden(headers=_NO_STORE)
         request[WEB_USER] = session.username
 
+    def _renew_cookie(self, request: web.Request, response: web.StreamResponse) -> None:
+        # aiohttp has already serialized response.cookies at on_response_prepare.
+        # Only renew a validated session, never a logout or failed response.
+        if not request.get(_REFRESH_COOKIE) or response.status >= 300:
+            return
+        old = self.browser_cookie(request)
+        token = request.cookies.get(old, "")
+        session = self.sessions.get(_token_digest(token))
+        if not session or session.origin != self._origin(request) or session.expires <= time.time():
+            return
+        name = self.cookie_name(request)
+        cookies = SimpleCookie()
+        cookies[name] = token
+        cookies[name].update({"httponly": True, "secure": self._is_https(request), "path": "/",
+                              "samesite": "Strict", "max-age": max(1, int(session.expires - time.time()))})
+        if old == LEGACY_WEB_COOKIE:
+            cookies[old] = ""
+            cookies[old].update({"path": "/", "max-age": 0, "secure": self._is_https(request)})
+        for cookie in cookies.values():
+            response.headers.add("Set-Cookie", cookie.OutputString())
+
     async def track_stream(self, request: web.Request, response: web.StreamResponse) -> None:
+        self._renew_cookie(request, response)
         if WEB_USER not in request or not (response.status == 101 or response.content_type == "text/event-stream"):
             return
         session = self._session(request)

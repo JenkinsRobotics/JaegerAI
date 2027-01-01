@@ -1,220 +1,15 @@
-// Genuine Recursive Split-Tree Workbench Model
-// Every layout (Default, Basic, Focus, Terminal deck, Quad, custom grids, and live drags)
-// is represented as a single recursive WorkbenchNode tree with zero hardcoded slot hacks.
-// Includes idempotent migration from legacy nexus.layout.v1 while preserving v1 for rollback.
+import type { PanelId } from '../registry/panels.ts';
+import {
+  BUILTIN_TEMPLATES, LEGACY_LAYOUT_STORAGE_KEY, WORKBENCH_STORAGE_KEY,
+  clampRatio, cloneTree, containsPanel, defaultWorkbenchState, findGroup, findGroupWithPanel, findPrimaryGroup,
+  listGroups, makeGroup, makePanel, makeSplit,
+  type DropZone, type PanelInstance, type SplitDirection, type StorageLike, type WorkbenchGroupNode,
+  type WorkbenchMode, type WorkbenchNode, type WorkbenchSplitNode, type WorkbenchState,
+  type WorkbenchTemplate, type WorkbenchTemplateId,
+} from './tree.ts';
 
-import { PANEL_BY_ID, isValidPanelId, type PanelId } from '../registry/panels.ts';
-
-export type WorkbenchMode = 'simple' | 'advanced';
-export type SplitDirection = 'horizontal' | 'vertical';
-export type DropZone = 'center' | 'left' | 'right' | 'top' | 'bottom';
-export type BuiltinTemplateId = 'default' | 'basic' | 'focus' | 'terminal-deck' | 'quad';
-export type WorkbenchTemplateId = BuiltinTemplateId | `custom:${string}`;
-
-export type PanelInstance = {
-  instanceId: string;
-  panelId: PanelId | string;
-  unavailable?: boolean;
-};
-
-export type WorkbenchGroupNode = {
-  kind: 'group';
-  id: string;
-  tabs: PanelInstance[];
-  activeTabId: string;
-  collapsed?: boolean;
-};
-
-export type WorkbenchSplitNode = {
-  kind: 'split';
-  id: string;
-  direction: SplitDirection;
-  ratio: number;
-  first: WorkbenchNode;
-  second: WorkbenchNode;
-};
-
-export type WorkbenchNode = WorkbenchSplitNode | WorkbenchGroupNode;
-
-export type WorkbenchTemplate = {
-  id: WorkbenchTemplateId;
-  name: string;
-  builtin: boolean;
-  root: WorkbenchNode;
-};
-
-export type WorkbenchState = {
-  version: 2;
-  mode: WorkbenchMode;
-  templateId: WorkbenchTemplateId;
-  root: WorkbenchNode;
-  customTemplates: WorkbenchTemplate[];
-};
-
-export type StorageLike = {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-};
-
-export const WORKBENCH_STORAGE_KEY = 'jaeger.workbench.v2';
-export const LEGACY_LAYOUT_STORAGE_KEY = 'nexus.layout.v1';
-
-const MIN_RATIO = 0.15;
-const MAX_RATIO = 0.85;
-
-function clampRatio(r: number): number {
-  if (!Number.isFinite(r)) return 0.5;
-  return Math.max(MIN_RATIO, Math.min(MAX_RATIO, Math.round(r * 1000) / 1000));
-}
-
-export function makePanel(panelId: PanelId | string, instanceId?: string): PanelInstance {
-  const valid = isValidPanelId(panelId);
-  return {
-    instanceId: instanceId ?? `p:${panelId}`,
-    panelId,
-    ...(valid ? {} : { unavailable: true }),
-  };
-}
-
-export function makeGroup(id: string, panelIds: (PanelId | string)[], activePanelId?: PanelId | string): WorkbenchGroupNode {
-  const tabs = panelIds.map((p) => makePanel(p, `${id}:${p}`));
-  const active = activePanelId ? tabs.find((t) => t.panelId === activePanelId) : tabs[0];
-  return {
-    kind: 'group',
-    id,
-    tabs,
-    activeTabId: (active ?? tabs[0])?.instanceId ?? '',
-  };
-}
-
-export function makeSplit(
-  id: string,
-  direction: SplitDirection,
-  ratio: number,
-  first: WorkbenchNode,
-  second: WorkbenchNode,
-): WorkbenchSplitNode {
-  return { kind: 'split', id, direction, ratio: clampRatio(ratio), first, second };
-}
-
-export function cloneTree(node: WorkbenchNode): WorkbenchNode {
-  if (node.kind === 'group') {
-    return {
-      ...node,
-      tabs: node.tabs.map((t) => ({ ...t })),
-    };
-  }
-  return {
-    ...node,
-    first: cloneTree(node.first),
-    second: cloneTree(node.second),
-  };
-}
-
-/** Built-in Hermes templates — pure configurations of the same recursive workbench engine. */
-export const BUILTIN_TEMPLATES: readonly WorkbenchTemplate[] = [
-  {
-    id: 'default',
-    name: 'Default',
-    builtin: true,
-    root: makeSplit(
-      'split-root',
-      'horizontal',
-      0.73,
-      makeGroup('group-main', ['chat']),
-      makeSplit(
-        'split-right',
-        'vertical',
-        0.62,
-        makeGroup('group-right', ['overview', 'review', 'files'], 'overview'),
-        makeGroup('group-bottom', ['terminal']),
-      ),
-    ),
-  },
-  {
-    id: 'basic',
-    name: 'Basic',
-    builtin: true,
-    root: makeGroup('group-main', ['chat']),
-  },
-  {
-    id: 'focus',
-    name: 'Focus',
-    builtin: true,
-    root: makeGroup('group-main', ['chat']),
-  },
-  {
-    id: 'terminal-deck',
-    name: 'Terminal deck',
-    builtin: true,
-    root: makeSplit(
-      'split-deck',
-      'vertical',
-      0.72,
-      makeGroup('group-main', ['chat']),
-      makeGroup('group-bottom', ['terminal']),
-    ),
-  },
-  {
-    id: 'quad',
-    name: 'Quad',
-    builtin: true,
-    root: makeSplit(
-      'split-quad-v',
-      'vertical',
-      0.7,
-      makeGroup('group-main', ['chat']),
-      makeSplit(
-        'split-quad-b',
-        'horizontal',
-        0.56,
-        makeGroup('group-bottom-left', ['terminal']),
-        makeGroup('group-bottom-right', ['review']),
-      ),
-    ),
-  },
-];
-
-export function defaultWorkbenchState(): WorkbenchState {
-  const def = BUILTIN_TEMPLATES[0];
-  return {
-    version: 2,
-    mode: 'simple',
-    templateId: 'default',
-    root: cloneTree(def.root),
-    customTemplates: [],
-  };
-}
-
-// --- Tree inspection helpers ---
-
-export function listGroups(node: WorkbenchNode, out: WorkbenchGroupNode[] = []): WorkbenchGroupNode[] {
-  if (node.kind === 'group') {
-    out.push(node);
-  } else {
-    listGroups(node.first, out);
-    listGroups(node.second, out);
-  }
-  return out;
-}
-
-export function findGroup(node: WorkbenchNode, groupId: string): WorkbenchGroupNode | null {
-  if (node.kind === 'group') return node.id === groupId ? node : null;
-  return findGroup(node.first, groupId) ?? findGroup(node.second, groupId);
-}
-
-export function findPrimaryGroup(node: WorkbenchNode): WorkbenchGroupNode | null {
-  const groups = listGroups(node);
-  return groups.find((g) => g.tabs.some((t) => t.panelId === 'chat')) ?? groups[0] ?? null;
-}
-
-export function containsPanel(node: WorkbenchNode, panelId: PanelId | string): boolean {
-  return listGroups(node).some((g) => g.tabs.some((t) => t.panelId === panelId));
-}
-
-export function findGroupWithPanel(node: WorkbenchNode, panelId: PanelId | string): WorkbenchGroupNode | null {
-  return listGroups(node).find((g) => g.tabs.some((t) => t.panelId === panelId)) ?? null;
-}
+export * from './tree.ts';
+export { resolveResponsiveTree } from './responsive.ts';
 
 function nextUniqueId(node: WorkbenchNode, prefix: string): string {
   const used = new Set<string>();
@@ -324,6 +119,7 @@ export function applyTemplate(state: WorkbenchState, id: WorkbenchTemplateId): W
     ...state,
     mode: 'advanced',
     templateId: tpl.id,
+    focusedTabId: undefined,
     root: normalizeTree(cloneTree(tpl.root)),
   };
 }
@@ -337,6 +133,7 @@ export function selectTab(state: WorkbenchState, groupId: string, instanceId: st
   if (!group || !group.tabs.some((t) => t.instanceId === instanceId)) return state;
   return {
     ...state,
+    focusedTabId: instanceId,
     root: mapGroup(state.root, group.id, (g) => ({ ...g, activeTabId: instanceId, collapsed: false })),
   };
 }
@@ -362,7 +159,7 @@ export function openPanelInGroup(
     activeTabId: instance.instanceId,
     collapsed: false,
   }));
-  return { ...state, mode: 'advanced', root: normalizeTree(root) };
+  return { ...state, mode: 'advanced', focusedTabId: instance.instanceId, root: normalizeTree(root) };
 }
 
 /** Opens a panel in the first non-primary group, or splits the primary group horizontally if none exists. */
@@ -381,7 +178,7 @@ export function openPanelInSideGroup(state: WorkbenchState, panelId: PanelId): W
   const splitId = nextUniqueId(state.root, 'split');
   const newGroup = makeGroup(newGroupId, [panelId]);
   const root = makeSplit(splitId, 'horizontal', 0.58, state.root, newGroup);
-  return { ...state, mode: 'advanced', root: normalizeTree(root) };
+  return { ...state, mode: 'advanced', focusedTabId: newGroup.activeTabId, root: normalizeTree(root) };
 }
 
 export function closeTab(state: WorkbenchState, groupId: string, instanceId: string): WorkbenchState {
@@ -397,7 +194,9 @@ export function closeTab(state: WorkbenchState, groupId: string, instanceId: str
     const nextActive = g.activeTabId === instanceId ? (remaining[remaining.length - 1]?.instanceId ?? '') : g.activeTabId;
     return { ...g, tabs: remaining, activeTabId: nextActive };
   });
-  return { ...state, root: normalizeTree(root) };
+  const focusedTabId = state.focusedTabId === instanceId
+    ? findGroup(root, group.id)?.activeTabId || undefined : state.focusedTabId;
+  return { ...state, focusedTabId, root: normalizeTree(root) };
 }
 
 export function reorderTabInGroup(
@@ -472,7 +271,7 @@ export function moveTabToGroup(
     );
   }
 
-  return { ...state, mode: 'advanced', root: normalizeTree(nextRoot) };
+  return { ...state, mode: 'advanced', focusedTabId: instanceId, root: normalizeTree(nextRoot) };
 }
 
 export function splitGroupWithPanel(
@@ -491,7 +290,7 @@ export function splitGroupWithPanel(
   const nextRoot = mapGroup(state.root, dst.id, (g) =>
     makeSplit(splitId, direction, direction === 'horizontal' ? 0.6 : 0.68, g, created),
   );
-  return { ...state, mode: 'advanced', root: normalizeTree(nextRoot) };
+  return { ...state, mode: 'advanced', focusedTabId: created.activeTabId, root: normalizeTree(nextRoot) };
 }
 
 export function resizeSplit(state: WorkbenchState, splitId: string, ratio: number): WorkbenchState {
@@ -614,121 +413,6 @@ export function resetWorkbench(state: WorkbenchState): WorkbenchState {
     templateId: 'default',
     root: cloneTree(def.root),
   };
-}
-
-// --- Responsive Constraint Resolution (non-destructive render projection) ---
-
-function minWidthForNode(node: WorkbenchNode): number {
-  if (node.kind === 'group') {
-    if (node.collapsed) return 44;
-    let maxMin = 280;
-    for (const t of node.tabs) {
-      const def = isValidPanelId(t.panelId) ? PANEL_BY_ID[t.panelId] : undefined;
-      if (def && def.minWidthPx > maxMin) maxMin = def.minWidthPx;
-    }
-    return maxMin;
-  }
-  if (node.direction === 'horizontal') {
-    return minWidthForNode(node.first) + minWidthForNode(node.second);
-  }
-  return Math.max(minWidthForNode(node.first), minWidthForNode(node.second));
-}
-
-function minHeightForNode(node: WorkbenchNode): number {
-  if (node.kind === 'group') {
-    let maxMin = 160;
-    for (const t of node.tabs) {
-      const def = isValidPanelId(t.panelId) ? PANEL_BY_ID[t.panelId] : undefined;
-      if (def && def.minHeightPx > maxMin) maxMin = def.minHeightPx;
-    }
-    return maxMin;
-  }
-  if (node.direction === 'vertical') {
-    return minHeightForNode(node.first) + minHeightForNode(node.second);
-  }
-  return Math.max(minHeightForNode(node.first), minHeightForNode(node.second));
-}
-
-/**
- * Computes a container-aware render tree WITHOUT mutating the user's persisted WorkbenchState.
- * - Simple mode always projects ONLY the primary chat group.
- * - Narrow containers consolidate secondary groups into a single tabbed group beside or over Chat
- *   so no panel is ever forced below its readable minimum width.
- */
-export function resolveResponsiveTree(
-  state: WorkbenchState,
-  containerWidth: number,
-  containerHeight: number,
-  responsiveActiveTabId?: string,
-  responsiveRatio?: number,
-): WorkbenchNode {
-  const primary = findPrimaryGroup(state.root) ?? makeGroup('group-main', ['chat']);
-  if (state.mode === 'simple') {
-    return {
-      ...primary,
-      tabs: primary.tabs.filter((t) => t.panelId === 'chat'),
-      activeTabId: primary.tabs.find((t) => t.panelId === 'chat')?.instanceId ?? primary.activeTabId,
-    };
-  }
-  if (containerWidth <= 0 || containerHeight <= 0) {
-    return state.root;
-  }
-  const root = state.root;
-  if (root.kind === 'group') return root;
-  // A saved inspector below Chat is a sidebar, not an intentional terminal/log split.
-  const stackedInspector = root.direction === 'vertical' && containsPanel(root.first, 'chat') &&
-    listGroups(root.second).some(g => g.tabs.some(t => t.panelId !== 'terminal' && t.panelId !== 'logs'));
-  const fits = root.direction === 'horizontal'
-    ? root.ratio * containerWidth >= minWidthForNode(root.first) &&
-      (1 - root.ratio) * containerWidth >= minWidthForNode(root.second) + 5
-    : minWidthForNode(root) <= containerWidth;
-  const tooCramped = listGroups(root).length > 2 && containerWidth < 900;
-  if (!stackedInspector && !tooCramped && fits && minHeightForNode(root) <= containerHeight) return root;
-
-  // Otherwise consolidate all secondary tabs cleanly into one secondary group without losing tabs.
-  const allGroups = listGroups(state.root);
-  const secondaryTabs: PanelInstance[] = [];
-  let activeSecondaryId = '';
-  for (const g of allGroups) {
-    for (const t of g.tabs) {
-      if (t.panelId === 'chat') continue;
-      if (!secondaryTabs.some((x) => x.panelId === t.panelId)) {
-        secondaryTabs.push(t);
-        if (!activeSecondaryId && g.activeTabId === t.instanceId) {
-          activeSecondaryId = t.instanceId;
-        }
-      }
-    }
-  }
-  if (secondaryTabs.length === 0) {
-    return primary;
-  }
-  const resolvedActive =
-    responsiveActiveTabId && secondaryTabs.some((t) => t.instanceId === responsiveActiveTabId)
-      ? responsiveActiveTabId
-      : activeSecondaryId || secondaryTabs[0].instanceId;
-
-  const consolidatedSecondary: WorkbenchGroupNode = {
-    kind: 'group',
-    id: 'group-responsive-secondary',
-    tabs: secondaryTabs,
-    activeTabId: resolvedActive,
-  };
-  const chatOnly: WorkbenchGroupNode = {
-    ...primary,
-    tabs: primary.tabs.filter((t) => t.panelId === 'chat'),
-    activeTabId: primary.tabs.find((t) => t.panelId === 'chat')?.instanceId ?? primary.activeTabId,
-  };
-
-  // Projection only: never write narrow-screen geometry to the saved tree.
-  const minChat = minWidthForNode(chatOnly);
-  const minSide = minWidthForNode(consolidatedSecondary) + 5; // splitter
-  if (containerWidth < minChat + minSide) {
-    return makeSplit('split-responsive-drawer', 'horizontal', 0.5, chatOnly, consolidatedSecondary);
-  }
-  const ratio = Math.max(minChat / containerWidth,
-    Math.min(1 - minSide / containerWidth, responsiveRatio ?? (state.templateId === 'default' ? 0.73 : 0.56)));
-  return makeSplit('split-responsive-h', 'horizontal', ratio, chatOnly, consolidatedSecondary);
 }
 
 // --- Mini Diagram Boxes for LayoutsDrawer ---
@@ -921,7 +605,9 @@ export function parseWorkbenchState(raw: string | null | undefined): WorkbenchSt
   const templateId: WorkbenchTemplateId =
     typeof d.templateId === 'string' && allIds.has(d.templateId) ? (d.templateId as WorkbenchTemplateId) : 'default';
   const mode: WorkbenchMode = d.mode === 'advanced' ? 'advanced' : 'simple';
+  const focus = d.focusedTabId;
   return {
+    ...(typeof focus === 'string' && findGroupWithInstance(root, focus) ? { focusedTabId: focus } : {}),
     version: 2,
     mode,
     templateId,

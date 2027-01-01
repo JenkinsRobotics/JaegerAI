@@ -1,3 +1,4 @@
+import { modelTitle, selectable } from '../gateway/modelCatalog.ts';
 // Control Plane: pure model/formatting/state helpers (no DOM, no network) so they can be tested with node --test.
 import type { GatewayRunRecord, ModelInfo, RoutingInfo, SubagentRun } from '../gateway/types.ts';
 
@@ -86,7 +87,7 @@ export function tierPatch(row: TierRow, model: string, fallback?: string): Rec {
 
 /** Model ids offered in a tier picker: the catalog plus whatever is currently configured. */
 export function modelChoices(models: ModelInfo[], current: string[]): { id: string; label: string }[] {
-  const out = models.map(m => ({ id: m.id, label: m.label || m.id }));
+  const out = models.filter(selectable).map(m => ({ id: m.id, label: modelTitle(m) }));
   for (const id of current) if (id && !out.some(o => o.id === id)) out.push({ id, label: id });
   return out;
 }

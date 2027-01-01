@@ -132,7 +132,6 @@ def execute_turn(
     hub: SessionEventHub,
     images: list[str] | None = None,
 ) -> Mapping[str, Any]:
-    # Local telemetry records IDs and verdict only; failures must not break the turn.
     try:
         from jaeger_events import agent_span, mark
         ctx = ACTIVE_RUN_CONTEXT.get() or {}
@@ -289,6 +288,7 @@ def _execute_turn_inner(
                     workflow_prompt = f"[Saved persistent goal `{goal_obj['goal_id']}`]\n" + workflow_prompt
     bot_override = str(getattr(direct_bot, "model_override", "") or "").strip()
     session_model_override = ""
+    sess_meta = {}
     session_local_only = False
     try:
         sess_row = rt.store.get_session(session_id) if hasattr(rt.store, "get_session") else None
@@ -326,6 +326,7 @@ def _execute_turn_inner(
             prompt,
             client_controls=client_controls,
             session_model_override=session_model_override,
+            session_effort=str(sess_meta.get("model_effort") or "") if session_model_override else "",
             bot_override=bot_override,
             direct_bot=direct_bot,
             sensitive_local_required=sensitive_local_required,
@@ -351,6 +352,7 @@ def _execute_turn_inner(
     base_mod = getattr(turn_model, "active_model", getattr(turn_model, "primary", turn_model))
     model_id = str(getattr(base_mod, "model_id", base_mod.name))
     routing_snapshot = rt.routing.load()
+    turn_effort = getattr(base_mod, "reasoning_effort", None) or getattr(routing_snapshot, "reasoning_effort", "medium")
     active_model_info: dict[str, Any] = {
         "session_id": session_id,
         "model_id": model_id,
@@ -360,7 +362,7 @@ def _execute_turn_inner(
         "route": str(task_route or "default"),
         "saved_primary": str(getattr(routing_snapshot, "primary", "") or "").strip(),
         "fallback_model": str(getattr(routing_snapshot, "fallback", "") or "").strip(),
-        "reasoning_effort": str(getattr(routing_snapshot, "reasoning_effort", "medium") or "medium").strip(),
+        "reasoning_effort": str(turn_effort or "medium").strip(),
     }
     if isinstance(run_ctx_initial, dict):
         run_ctx_initial["active_model_info"] = dict(active_model_info)
@@ -555,9 +557,10 @@ def _execute_turn_inner(
             active_tools=turn_tool_plan.active_tools,
         )
         include_visuals_guide = bool(_VISUAL_PROMPT_RE.search(effective_prompt or ""))
+        from .planner_pair import planner_note
         static_rules = (
             "\n"
-            + compose_core_prompt()
+            + compose_core_prompt() + planner_note(sess_meta, model_id, available_tool_names, offline or sensitive_local_required)
             + (("\n" + domain_guidance_block) if domain_guidance_block else "")
         )
         capability_tail = (
@@ -600,7 +603,7 @@ def _execute_turn_inner(
         )
         turn_read_only_override = bool(workflow_meta.get("read_only_turn"))
         turn_extra_allowed_tools = frozenset(workflow_meta.get("extra_allowed_tools") or ())
-        effective_effort = str(rt.routing.load().reasoning_effort or "medium").strip().lower()
+        effective_effort = str(turn_effort or "medium").strip().lower()
         if workflow_meta.get("elevate_effort") and effective_effort in ("none", "minimal", "low", "medium"):
             effective_effort = "high"
         if workflow_meta.get("workflows"):

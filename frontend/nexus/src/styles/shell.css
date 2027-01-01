@@ -1,4 +1,4 @@
-/* Jaeger AI Application Shell — Clean Hermes-style navigation, zero !important */
+/* Jaeger AI Application Shell */
 @layer shell {
   .jg-shell {
     display: grid;
@@ -578,7 +578,7 @@
   }
 
   /* Short Cover Landscape Modifier (height < 500px): Left Compact Circular Glass Rail + Full-Width Canvas */
-  @media (max-height: 499px) and (max-width: 960px) {
+  @media (min-width: 600px) and (max-height: 499px) and (max-width: 960px) {
     .jg-shell,
     .jg-shell[data-sidebar-collapsed="true"],
     :root[data-island-edge="left"] .jg-shell,
@@ -766,6 +766,21 @@
 @layer shell {
   .jg-shell[data-keyboard-open="true"] {
     box-sizing: border-box;
-    padding-bottom: var(--jg-keyboard-inset, 0px);
+    position: fixed;
+    top: var(--jg-typing-top, 0px);
+    left: 0;
+    height: var(--jg-typing-height, 100dvh);
+    --safe-bottom: 0px;
+  }
+  @media (max-width: 599px) {
+    /* A short keyboard viewport is still a portrait cover with a side camera. */
+    :root .jg-shell[data-keyboard-open="true"] .jg-cover-rail {
+      padding-top: max(12px, calc(var(--jaeger-status-island-bottom, 0px) + 12px - var(--jg-typing-top, 0px)));
+    }
+  }
+  .jg-shell[data-keyboard-open="true"] .jg-cover-rail {
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
   }
 }

@@ -7,6 +7,7 @@ import './styles/tokens.css';
 import './jaeger-tokens-bridge.css';
 import './styles/shell.css';
 import './layout/mobile-unified.css';
+import './layout/adaptive-shell.css';
 import './layout/responsive-regions.css';
 import './styles/workbench.css';
 import './styles/components-compat.css';
@@ -16,7 +17,7 @@ import './styles/destinations.css';
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, Bot, Building2, Briefcase, Laptop, ScrollText, Server, SlidersHorizontal, Cpu, Plug, Brain, Wrench, Sparkles, Workflow, Clock, Inbox as InboxIcon } from 'lucide-react';
+import { Activity, Bot, Building2, Briefcase, ScrollText, Server, Workflow, Clock, Inbox as InboxIcon } from 'lucide-react';
 
 import { createGateway } from './gateway/index.ts';
 import { JaegerAppRuntime } from './runtime/appRuntime.ts';
@@ -46,6 +47,7 @@ import {
   type WorkbenchState,
 } from './workbench/model.ts';
 import { EventLog } from './layout-editor/EventLog.tsx';
+import { rememberPrimarySession } from './chat/startup-session.ts';
 import { ChatModule } from './chat/index.tsx';
 import { AgentOverviewPane, Routines } from './chat/AgentPanel.tsx';
 import { BesideChat } from './BrowserPane.tsx';
@@ -54,13 +56,16 @@ import { StatusBar } from './status/StatusBar.tsx';
 import { StatusSheet, type StatusSheetSection } from './status/StatusSheet.tsx';
 import { onOpenStatusSheet } from './status/statusEvents.ts';
 import { openStatusSheetView } from './status/status-sheet-state.ts';
-import { WorkView, type WorkTabId } from './work/WorkView.tsx';
+import { usePrimaryName } from './chat/usePrimaryName.ts';
+import { useWindowChoice } from './ui/windowChoice.ts';
+import { WorkView, WORK_TABS } from './work/WorkView.tsx';
 import { PageHeader } from './ui/PageHeader.tsx';
 import { TabBar } from './ui/TabBar.tsx';
 import { ShortcutHelpModal } from './ui/ShortcutHelpModal.tsx';
 import { matchNavigationShortcut } from './ui/keyboardShortcuts.ts';
 import type { Target } from './status/FooterMenu.tsx';
 import { useMarketTabs } from './app-shell/useMarketTabs.ts';
+import { useDesktopAlerts } from './settings/desktop-alerts.ts';
 import { useSettingsAppearance } from './settings/preferences.ts';
 
 import { getSharedSpeaker } from './voice.ts';
@@ -92,15 +97,6 @@ import {NavIcon} from './registry/NavIcon.tsx';
 const Home = lazy(()=>import('./overview/Home.tsx'));
 const MARKET_ITEMS = ADDON_DESTINATIONS.map(d=>({id:d.id,label:d.label,icon:<NavIcon id={d.icon}/>}));
 
-const SETTINGS_TABS = [
-  { id: 'workspace', label: 'General', icon: <SlidersHorizontal size={14} strokeWidth={1.8} /> },
-  { id: 'mac', label: 'Mac App', icon: <Laptop size={14} strokeWidth={1.8} /> },
-  { id: 'models', label: 'Models', icon: <Cpu size={14} strokeWidth={1.8} /> },
-  { id: 'integrations', label: 'Integrations', icon: <Plug size={14} strokeWidth={1.8} /> },
-  { id: 'memory', label: 'Memory', icon: <Brain size={14} strokeWidth={1.8} /> },
-  { id: 'tools', label: 'Tools', icon: <Wrench size={14} strokeWidth={1.8} /> },
-  { id: 'skills', label: 'Skills', icon: <Sparkles size={14} strokeWidth={1.8} /> },
-];
 
 const MAC_TABS = [
   { id: 'monitor', label: 'Monitor & Controls', icon: <Activity size={14} strokeWidth={1.8} /> },
@@ -152,6 +148,7 @@ function applyDocumentTheme(): void {
 function App() {
   const snap = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot);
   const bar = useStatusBar(gateway);
+  const primaryName = usePrimaryName(gateway);
   const marketTabs = useMarketTabs(gateway.sidebarTabs ?? { list: async () => [], set: async () => {} });
 
   const [workbench, setWorkbenchState] = useState<WorkbenchState>(() => loadWorkbenchState(window.localStorage));
@@ -165,7 +162,7 @@ function App() {
   const [chatRequest, setChatRequest] = useState<{ sid?: string } | undefined>(undefined);
   const [settingsRequest, setSettingsRequest] = useState<{ tab: string }>({ tab: '' });
   const [footerTarget, setFooterTarget] = useState<Target | null>(null);
-    const [workTab, setWorkTab] = useState<WorkTabId>('artifacts');
+  const [workTab, setWorkTab] = useWindowChoice('artifacts', WORK_TABS, 'artifacts');
   const [statusSheetOpen, setStatusSheetOpen] = useState(false);
   const [statusSheetSection, setStatusSheetSection] = useState<StatusSheetSection>('overview');
   const [macTab, setMacTab] = useState<'monitor' | 'droid' | 'stack'>('monitor');
@@ -181,18 +178,21 @@ function App() {
   const openBrowserUrl = useCallback((url: string) => {
     runtime.openBrowserUrl(url);
     runtime.navigate('chat');
-    setWorkbenchState((prev) => {
+  }, []);
+
+  useEffect(() => {
+    if (!snap.browserRequestSeq || !snap.browserUrl) return;
+    setWorkbenchState(prev => {
       const next = openPanelInSideGroup(prev, 'browser');
       saveWorkbenchState(next, window.localStorage);
       return next;
     });
-  }, []);
+  }, [snap.browserRequestSeq, snap.browserUrl]);
 
-  const applyTheme = useCallback(() => {
-    applyDocumentTheme();
-  }, []);
+  const applyTheme = useCallback(() => applyDocumentTheme(), []);
 
   useSettingsAppearance(gateway, applyTheme);
+  useDesktopAlerts(gateway);
 
   // Boot runtime, apply initial theme & hash route, and react to live OS theme changes + browser postMessage.
   useEffect(() => {
@@ -216,7 +216,7 @@ function App() {
     };
     window.addEventListener('message', onMessage);
     const disposeIOSBridge = installIOSBridgeListeners({
-      onIntent: ({ action, prompt }) => {
+      onIntent: ({ action, prompt, sessionId, requestId }) => {
         if (action === 'search') {
           setSearchOpen(true);
         } else if (action === 'work') {
@@ -233,8 +233,10 @@ function App() {
           triggerIOSHaptic('warning');
           void gateway.setEstop?.(true, 'iOS Action / Siri E-Stop').catch(() => undefined);
         } else if (action === 'approve') {
-          triggerIOSHaptic('success');
-          window.dispatchEvent(new CustomEvent('jaeger:ios-approve-pending'));
+          runtime.navigate('chat');
+          if (sessionId && requestId) {
+            window.dispatchEvent(new CustomEvent('jaeger:ios-approve-pending', { detail: { sessionId, requestId } }));
+          }
         } else if (action === 'ask' || action === 'routine') {
           runtime.navigate('chat');
           if (prompt) {
@@ -341,9 +343,9 @@ function App() {
     });
   }, []);
 
-  // Global keyboard shortcuts driven by src/registry/commands.ts + discoverable navigation/help shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const cmd = matchCommand(e);
       if (!cmd) {
         const nav = matchNavigationShortcut(e, { helpOpen: shortcutsOpen });
@@ -449,6 +451,7 @@ function App() {
   }, []);
 
   const handleSessionChange = useCallback((sid: string | null) => {
+    if (sid) rememberPrimarySession(sid);
     runtime.setSession(sid);
     setFooterTarget(null);
   }, []);
@@ -469,7 +472,6 @@ function App() {
         <SettingsHome
           request={settingsRequest}
           gateway={gateway}
-          legacy={SETTINGS_TABS}
           mac={
             <Suspense fallback={<p className="nx-zone-empty">Loading Mac settings…</p>}>
               <LazyShellSettings />
@@ -537,7 +539,7 @@ function App() {
           onTabChange={setWorkTab}
           gateway={gateway}
           sessionId={snap.activeSessionId ?? undefined}
-          onOpenChat={() => navigate('chat')}
+          onOpenChat={(sid) => navigate('chat', sid)}
           onNavigate={navigate}
         />
       );
@@ -674,7 +676,8 @@ function App() {
               onRevealConsumed={handleRevealConsumed}
               gateway={gateway}
               sid={snap.activeSessionId}
-              browserUrl={snap.browserUrl}
+              browserUrl={snap.browserUrl} browserRequestSeq={snap.browserRequestSeq}
+              onBrowserHandled={seq => runtime.finishBrowserRequest(seq)}
               onExtensionError={(id, msg) => runtime.markExtensionFailed(id, msg)}
               chat={
                 <ChatModule
@@ -683,7 +686,7 @@ function App() {
                   onSessionChange={handleSessionChange}
                   gateway={gateway}
                   shortcuts="root"
-                  name="Jaeger"
+                  name={primaryName}
                   simple={workbench.mode === 'simple'}
                   estopActive={snap.estop.active}
                   startBlank={new URLSearchParams(location.search).has('welcome')}
@@ -696,7 +699,7 @@ function App() {
               overview={
                 <AgentOverviewPane
                   gateway={gateway}
-                  name="Jaeger"
+                  name={primaryName}
                   online={bar.connection === 'connected'}
                   status={bar.connection === 'connected' ? 'Ready' : 'Offline'}
                   avatarSrc="jaeger-mark.svg"

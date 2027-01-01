@@ -12,7 +12,7 @@ from typing import Any, Callable
 from aiohttp import web
 
 from .model_failure import provider_failure
-from .routes_helpers import has_owner_access, is_owner_actor, owner_local_only, strict_json_object
+from .routes_helpers import BOT_ROSTER_KEY, has_owner_access, is_owner_actor, owner_local_only, strict_json_object
 from .runtime_modules.model_catalog_service import load_model_visibility, save_model_visibility
 
 logger = logging.getLogger(__name__)
@@ -160,11 +160,37 @@ def _make_models_cache_loader(
     return models_cache, _load
 
 
+CATALOG_KEY = web.AppKey("chat_model_catalog", object)
+
+
+async def validate_chat_selection(request: web.Request, body: dict[str, Any]) -> web.Response | None:
+    """Validate the exact provider, model and optional effort before a scoped write."""
+    if body.get("scope") != "chat" and "effort" not in body:
+        return None  # Legacy global and manually configured clients.
+    sid = body.get("session_id")
+    if not isinstance(sid, str) or not sid.strip():
+        return web.json_response({"ok": False, "error": "A chat is required."}, status=400)
+    load = request.app.get(CATALOG_KEY)
+    if load is None:
+        return web.json_response({"ok": False, "error": "Catalog unavailable."}, status=503)
+    catalog = await load()
+    for item in catalog.get("models", []):
+        if item.get("id") != body.get("model") or item.get("provider") != body.get("provider"):
+            continue
+        if not item.get("chat_capable") or not item.get("available", True):
+            continue
+        if "effort" in body and body["effort"] not in (item.get("capabilities") or {}).get("reasoning_efforts", []):
+            return web.json_response({"ok": False, "error": "Unsupported reasoning effort."}, status=422)
+        return None
+    return web.json_response({"ok": False, "error": "Refresh and choose an available chat model."}, status=422)
+
+
 async def _decorate_session_routing(
     payload: dict[str, Any],
     *,
     store: Any,
     session_id: str,
+    roster: Any = None,
 ) -> dict[str, Any]:
     """Attach per-session model override & `session_selection: True` without mutating global defaults."""
     routing = dict(payload.get("routing") or {})
@@ -176,7 +202,17 @@ async def _decorate_session_routing(
         sess_model = ""
         if session_id:
             sess = await asyncio.to_thread(store.get_session, session_id)
-            sess_model = str(((sess or {}).get("metadata") or {}).get("model") or "").strip()
+            meta = (sess or {}).get("metadata") or {}
+            sess_model = str(meta.get("model") or "").strip()
+            if sess_model and meta.get("worker_pair"):
+                routing["worker_pair"] = meta["worker_pair"]
+            if sess_model and meta.get("model_effort"):
+                routing["session_effort"] = meta["model_effort"]
+            if roster and meta.get("kind") == "bot_dm" and meta.get("bot_id"):
+                bot = await asyncio.to_thread(roster.get, meta["bot_id"])
+                if bot and bot.enabled and bot.model_override:
+                    routing["agent_model"] = bot.model_override
+                    payload["active"] = bot.model_override
         routing["session_model"] = sess_model
         if sess_model:
             payload["active"] = sess_model
@@ -210,6 +246,8 @@ def register_models_routes(
 ) -> None:
     """Register `/v1/models*` routes cleanly on the Gateway app."""
     models_cache, _models_info = _make_models_cache_loader(app, models_provider, prewarm_catalog=prewarm_catalog)
+
+    app[CATALOG_KEY] = _models_info
 
     async def list_models(request: web.Request) -> web.Response:
         force_refresh = request.query.get("refresh") in ("1", "true", "yes")
@@ -351,7 +389,7 @@ def register_models_routes(
             return web.json_response({"ok": True, "active": "", "routing": {}})
         payload = dict(await asyncio.to_thread(routing_provider))
         sid = (request.query.get("session_id") or "").strip()
-        payload = await _decorate_session_routing(payload, store=store, session_id=sid)
+        payload = await _decorate_session_routing(payload, store=store, session_id=sid, roster=request.app.get(BOT_ROSTER_KEY))
         return web.json_response({"ok": True, **payload})
 
     async def put_model_routing(request: web.Request) -> web.Response:

@@ -167,3 +167,34 @@
     .mp .nb-search > :is(button, div) { height: 30px; }
   }
 }
+
+.mp .mp-scope { display:flex; gap:10px; align-items:center; padding:4px 8px 6px; font-size:12px; }
+.mp .mp-scope strong { flex:none; color:var(--ink-secondary); }
+.mp .mp-scope span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mp .mp-detail small { white-space:normal; overflow-wrap:anywhere; }
+.mp .mp-title-btn[aria-expanded=true] { background:transparent; color:var(--ink-secondary); }
+.mp .mp-title-btn[aria-expanded=true]:hover { background:var(--control-hover); }
+.mp .mp-pick em { text-transform:none; }
+
+.nx-chat-model-pill-name .model-short { display:none; }
+@container message-box (max-width:640px) {
+  .nx-chat-model-pill-name .model-long { display:none; }
+  .nx-chat-model-pill-name .model-short { display:inline; }
+}
+
+@layer legacy {
+  .mp .mp-pair-trigger { display:flex; align-items:center; justify-content:space-between; width:100%; padding:8px; color:var(--accent-text); }
+  .mp .mp-pair-actions, .mp .mp-pair-heading { display:flex; align-items:center; gap:10px; }
+  .mp .mp-pair-actions { position:sticky; bottom:0; background:var(--elevated-background); border-radius:8px; }
+  .mp .mp-pair-heading button { width:auto; flex:none; }
+  .mp .mp-pair-actions button { flex:1; justify-content:center; }
+  .mp .mp-pair-actions button:first-child { background:var(--accent-soft); border-radius:8px; }
+  .mp .mp-pair { display:grid; gap:7px; min-width:0; padding:6px; font-size:13px; }
+  .mp .mp-pair small { white-space:normal; line-height:1.45; color:var(--ink-secondary); }
+  .mp .mp-pair-role,.mp .mp-pair-budget { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; }
+  .mp .mp-pair-budget { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .mp .mp-pair label { display:grid; min-width:0; gap:4px; font-size:12px; }
+  .mp .mp-pair :is(input,select) { box-sizing:border-box; width:100%; min-width:0; padding:6px; font:inherit; color:inherit; background:transparent; border:1px solid var(--border-subtle); border-radius:8px; }
+  .mp .mp-pair button { padding:7px; color:var(--accent-text); }
+  .mp .mp-pair button:disabled { opacity:.6; }
+}

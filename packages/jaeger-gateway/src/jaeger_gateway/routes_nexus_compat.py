@@ -55,6 +55,7 @@ def register_nexus_compat_routes(
     execution_mode_setter: Callable[..., dict[str, Any]] | None = None,
     identity_store: Any = None,
     character_activator: Callable[[str | None], dict[str, Any]] | None = None,
+    character_asset: Callable[[str], tuple[Path, str] | None] | None = None,
     avatar_packs_provider: Callable[[], dict[str, Any]] | None = None,
     avatar_store: Any = None,
     session_resetter: Callable[..., dict[str, Any]] | None = None,
@@ -560,12 +561,19 @@ def register_nexus_compat_routes(
         return web.json_response({"destination": pending_deep_link["destination"]})
 
     async def avatars_compat_route(request: web.Request) -> web.StreamResponse:
-        rel = request.match_info.get("tail", "").lstrip("/")
+        if (err := _auth_compat(request)) is not None:
+            return err
+        rel = request.match_info.get("tail", "")
         if avatar_store is not None and rel:
             sha = rel.split("/")[0]
             hit = avatar_store.get_asset_file(sha)
             if hit is not None:
                 return web.FileResponse(hit[0], headers={"Content-Type": hit[1]})
+        if character_asset and rel and is_owner_actor(request):
+            hit = await asyncio.to_thread(character_asset, rel)
+            if hit:
+                return web.FileResponse(hit[0], headers={"Content-Type": hit[1], "Cache-Control": "private, no-store",
+                                                         "X-Content-Type-Options": "nosniff"})
         return web.json_response({"error": "No such file"}, status=404)
 
     for p in ("/v1/deck", "/deck"):

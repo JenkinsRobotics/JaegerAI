@@ -1,7 +1,7 @@
 // Activity & executable plan approval dock above the composer.
 import { useEffect, useState } from 'react';
 import { Check, ChevronDown, Loader2, AlertCircle, Pause, Play, X } from 'lucide-react';
-import type { LivePlanSummary } from './live-plan.ts';
+import { planStatus, type LivePlanSummary } from './live-plan.ts';
 import type { WorkPlanProposal } from '../gateway/types.ts';
 
 export type LivePlanBarProps = {
@@ -40,10 +40,7 @@ export function LivePlanBar({
   }
   if (!plan && !proposedPlan) return null;
   const running = !estopActive && plan?.steps.some(step => step.state === 'active');
-  const status = estopActive ? 'E-Stop latched' : running ? 'Progress'
-    : plan?.steps.some(step => step.state === 'failed') ? 'Failed'
-    : plan?.steps.some(step => step.state === 'paused') ? 'Paused'
-    : plan?.completed === plan?.total ? 'Complete' : 'Pending';
+  const status = planStatus(plan, estopActive);
 
   return (
     <>

@@ -57,7 +57,7 @@ async def test_web_session_lifecycle(tmp_path, monkeypatch):
         assert (await login(source="http://elsewhere.invalid")).status == 403
         response = await login()
         assert response.status == 303 and response.headers["Location"] == "/"
-        cookie = response.cookies["jaeger_web_session"]
+        cookie = response.cookies[f"jaeger_web_session_http_{client.port}"]
         assert cookie["httponly"] and cookie["samesite"] == "Strict"
         assert cookie.value not in await response.text()
         headers = {"Cookie": f"{cookie.key}={cookie.value}", "Sec-Fetch-Site": "same-origin"}
@@ -113,7 +113,7 @@ async def test_web_login_accepts_existing_portal_scrypt_credentials(tmp_path, mo
             allow_redirects=False,
         )
         assert ok.status == 303 and ok.headers["Location"] == "/"
-        cookie = ok.cookies["jaeger_web_session"]
+        cookie = ok.cookies[f"jaeger_web_session_http_{client.port}"]
         headers = {"Cookie": f"{cookie.key}={cookie.value}", "Sec-Fetch-Site": "same-origin"}
         assert (await client.get("/v1/sessions", headers=headers)).status == 200
         assert (await (await client.get("/health", headers=headers)).json())["account_name"] == "portal_owner"
@@ -144,7 +144,7 @@ async def test_web_login_supports_tailscale_serve_https_proxy_and_blocks_http_or
             allow_redirects=False,
         )
         assert r_post.status == 303 and r_post.headers["Location"] == "/"
-        cookie = r_post.cookies["jaeger_web_session"]
+        cookie = r_post.cookies["jaeger_web_session_https_8445"]
         assert cookie["secure"]
         auth_hdrs = {**ts_https, "Cookie": f"{cookie.key}={cookie.value}", "Sec-Fetch-Site": "same-origin"}
         assert (await client.get("/v1/sessions", headers=auth_hdrs)).status == 200

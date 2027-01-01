@@ -20,6 +20,7 @@ from .bot_dm_service import post_proactive_chat_briefing
 from .memory_wiki_service import sync_memory_md
 from .predictive_synthesis import predictive_synthesis_context
 from .turn_model_router import record_turn_telemetry
+from .worker_lifecycle import spawn_worker
 
 logger = logging.getLogger(__name__)
 
@@ -402,7 +403,17 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
             except Exception:
                 logger.debug("Suppressed exception", exc_info=True)
 
-    agent_id = rt.subagents.spawn(
+    def register_worker(agent_id: str) -> None:
+        rt._subagent_meta[agent_id] = {
+            "agent_id": agent_id,
+            "role": "autonomous_worker",
+            "goal_id": goal_id,
+            "read_only": not allow_writes,
+            "task": f"[{domain}] {title[:180]}",
+            "started_at": time.time(),
+        }
+
+    agent_id = spawn_worker(rt,
         prompt,
         role="autonomous_worker",
         parent_profile=child_profile,
@@ -413,16 +424,9 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
         goal_id=goal_id,
         title=title,
         is_autonomous=True,
+        on_start=register_worker,
         on_complete=_finalize_autonomous_worker,
     )
-    rt._subagent_meta[agent_id] = {
-        "agent_id": agent_id,
-        "role": "autonomous_worker",
-        "goal_id": goal_id,
-        "read_only": not allow_writes,
-        "task": f"[{domain}] {title[:180]}",
-        "started_at": time.time(),
-    }
     return {
         "acted": True,
         "spawned": True,

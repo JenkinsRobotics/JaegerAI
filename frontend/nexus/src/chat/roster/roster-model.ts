@@ -304,13 +304,14 @@ export function buildChatRoster(input: RosterInput): ChatRosterModel {
     if (list) list.push(t); else threads.set(t.agentId, [t]);
   }
 
-  for (const s of direct) {
+  for (const s of allSessions) {
     const agentId = sessionAgentId(s);
     if (isInactiveLifecycle(s)) {
       const t = toThread(s, agentId);
       if (t.lifecycle === 'archived') archived.push(t); else ended.push(t);
       continue;
     }
+    if (isGroupSession(s)) continue;
     const thread = toThread(s, agentId);
     const home = agentId === PRIMARY_AGENT_ID ? isLeadHome(s) : isTeammateHome(s, agentId);
     const current = homes.get(agentId);
@@ -470,6 +471,8 @@ export function buildChatRoster(input: RosterInput): ChatRosterModel {
     groupMap.set(s.sessionId, { sessionId: s.sessionId, groupId: s.groupId, title: s.title, updatedAt: s.updatedAt, memberIds: s.agentIds, memberCount: s.agentIds?.length });
   }
   for (const g of input.groups ?? []) {
+    const session = sessionById.get(g.sessionId);
+    if (session && isInactiveLifecycle(session)) continue;
     const prev = groupMap.get(g.sessionId);
     groupMap.set(g.sessionId, { ...prev, ...g, title: g.title || prev?.title || 'Group chat', memberIds: g.memberIds ?? prev?.memberIds });
   }

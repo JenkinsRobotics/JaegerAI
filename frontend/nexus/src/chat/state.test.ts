@@ -247,3 +247,49 @@ test('Composer queue re-arms queuedAfterRowId when setting __pending__ for item 
     /else if \(streaming && !paused && !awaiting\.current\) \{\s*awaiting\.current = '__pending__';\s*queuedAfterRowId\.current = last\?\.id \?\? null;\s*\}/,
   );
 });
+
+test('a late denied tool after Stop updates one card and does not reopen the stopped turn', () => {
+  const s = replay(open(),
+    { type:'tool.start', requestId:'r', callId:'a', tool:'write_file', args:{path:'demo'} },
+    { type:'request.open', requestId:'p', kind:'approval' },
+    { type:'stopped', sessionId:'s1' },
+    { type:'tool.complete', requestId:'r', callId:'a', tool:'write_file', error:'denied' },
+    { type:'message.complete', requestId:'r', content:'Aborted: Stopped by owner' });
+  assert.equal(s.rows.length, 1);
+  assert.equal(s.pending, null);
+  assert.equal(s.openRequest, null);
+  const row = s.rows[0];
+  assert.ok(row.kind === 'reply');
+  assert.equal(row.status, 'stopped');
+  assert.equal(row.tools.length, 1);
+  assert.equal(row.tools[0].status, 'error');
+  assert.equal(row.tools[0].error, 'denied');
+  assert.deepEqual(row.tools[0].args, {path:'demo'});
+});
+
+test('split browser requests stay in their session and stale decisions cannot consume newer URLs', () => {
+  const event = { type: 'browser.open', sessionId: 's1', actionId: 'one', requestId: 'r', url: 'https://example.org/' } as const;
+  assert.equal(reduce(open('s2'), event).browserRequest, undefined);
+  const current = replay(open(), event, { ...event, url: 'https://example.com/', actionId: 'two' });
+  assert.equal(current.browserRequest?.url, 'https://example.com/');
+  const handled = { type: 'browser.handled', sessionId: 's1', actionId: 'two' } as const;
+  assert.equal(reduce(current, { ...handled, sessionId: 's2' }), current);
+  assert.equal(reduce(current, { ...handled, actionId: 'one' }), current);
+  assert.equal(reduce(current, handled).browserRequest, undefined);
+  assert.equal(reduce(current, { type: 'session.selected', sessionId: 's2' }).browserRequest, undefined);
+});
+
+test('a monthly limit cannot resend through the reply, draft, or user fallback', () => {
+  const sent = reduce(open(), { type: 'sent', id: 'u', text: 'Hello', sessionId: 's1' });
+  const draft = reduce(sent, { type: 'request.open', requestId: 'q', kind: 'chat', prompt: 'Hello' });
+  const complete = reduce(draft, { type: 'message.complete', requestId: 'q', content: 'Allowance exhausted' });
+  for (const before of [sent, draft, complete]) {
+    for (const retryable of [false, true]) {
+      const after = reduce(before, { type: 'error', requestId: 'q', message: 'Allowance exhausted', retryable });
+      const row = after.rows.at(-1)!;
+      assert.ok(row.kind === 'reply' || row.kind === 'failed');
+      assert.equal(row.retryable, retryable);
+      assert.equal(retryPrompt(after, row.id), retryable ? 'Hello' : undefined);
+    }
+  }
+});

@@ -1,3 +1,4 @@
+import { unarchiveSession } from '../gateway/rosterClient.ts'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { TabProps } from './shared'
 
@@ -20,28 +21,15 @@ const idleHideOptions: ReadonlyArray<{ value: number; label: string }> = [
 ]
 const idlePeriods = idleHideOptions.map(option => option.value)
 type Data = Record<string, unknown>
-type Chat = { id: string; title?: string; profile?: string; connection_id?: string; preview?: string; message_count?: number }
-
-function isChat(value: unknown): value is Chat {
-  if (!value || typeof value !== 'object') return false
-  const row = value as Data
-  return typeof row.id === 'string' && !!row.id.trim() &&
-    ['title', 'profile', 'connection_id', 'preview'].every(k => row[k] == null || typeof row[k] === 'string') &&
-    (row.message_count == null || Number.isInteger(row.message_count))
-}
+type Chat = { id: string; title: string }
 
 function checked(data: Data) {
   if (!data || data.ok === false || data.available === false || data.error) throw new Error('Unavailable')
   return data
 }
 
-export default function Page({ gateway, open: _open }: TabProps) {
-  const client: TabProps['gateway'] & { settings?: {
-    read(tab: string): Promise<Data>
-    save(tab: string, patch: Data): Promise<Data>
-    action(tab: string, action: string, input?: Data): Promise<Data>
-  } } = gateway
-  const api = client?.settings
+export default function Page({ gateway, open }: TabProps) {
+  const api = gateway.settings
   const [prefs, setPrefs] = useState<Data>({})
   const [busy, setBusy] = useState('Loading settings…')
   const [error, setError] = useState('')
@@ -104,8 +92,9 @@ export default function Page({ gateway, open: _open }: TabProps) {
     setExpanded(!expanded)
     if (expanded || rows || !api) return
     void run('Loading archived chats…', async () => {
-      const { sessions } = checked(await api.action('sessions', 'list_archived'))
-      if (!Array.isArray(sessions) || !sessions.every(isChat)) throw new Error('Missing archive')
+      const sessions = (await gateway.listSessions({archived:'only',limit:500}))
+        .filter(s => s.archived && !s.isDispatch)
+        .map(s => ({id: s.sessionId, title:s.title}))
       return () => setRows(sessions)
     })
   }
@@ -113,22 +102,13 @@ export default function Page({ gateway, open: _open }: TabProps) {
   function updateChat(chat: Chat, remove: boolean) {
     if (!api || (remove && !window.confirm(`Permanently delete “${chat.title || chat.id}”? This cannot be undone.`))) return
     void run(remove ? 'Deleting chat…' : 'Restoring chat…', async () => {
-      // The generic deleteSession method cannot target a particular archive owner.
-      const { id, connection_id, profile } = chat
-      const result = checked(await api.action('sessions', remove ? 'delete_archived' : 'restore_archived', { id, connection_id, profile }))
-      if (result.ok !== true) throw new Error('Not confirmed')
+      // Recheck the archive before acting on a row from a stale tab.
+      const current = await gateway.listSessions({archived:'only',limit:500})
+      if (!current.some(s=>s.sessionId===chat.id && s.archived && !s.isDispatch)) throw new Error()
+      if (remove) await gateway.deleteSession(chat.id)
+      else if (!(await unarchiveSession(chat.id)).ok) throw new Error()
+      if ((await gateway.listSessions({archived:'only',limit:500})).some(s=>s.sessionId===chat.id)) throw new Error()
       return () => setRows(previous => previous?.filter(row => row !== chat) ?? null)
-    })
-  }
-
-  function directory(clear: boolean) {
-    if (!api) return
-    void run(clear ? 'Clearing folder…' : 'Choosing folder…', async () => {
-      const result = checked(await api.action('sessions', clear ? 'clear_default_directory' : 'choose_default_directory'))
-      if (result.cancelled === true) return () => {}
-      const dir = result.default_directory
-      if (clear ? dir !== null : typeof dir !== 'string' || !dir) throw new Error('Not confirmed')
-      return () => setPrefs(previous => ({ ...previous, default_directory: dir }))
     })
   }
 
@@ -138,7 +118,6 @@ export default function Page({ gateway, open: _open }: TabProps) {
     ? prefs.idle_hide_hours
     : Object.keys(prefs).length > 0 ? 24 : ''
   const start = prefs.start_view === 'new' || prefs.start_view === 'last' ? prefs.start_view : ''
-  const dir = prefs.default_directory
   return <>
     <section>
       <h2>Archive</h2>
@@ -164,8 +143,8 @@ export default function Page({ gateway, open: _open }: TabProps) {
       </div>
       <div id={archiveId} hidden={!expanded} className="ns-card">
         {rows?.length === 0 && <p>No archived chats.</p>}
-        {rows?.map(chat => <div className="ns-line" key={JSON.stringify([chat.connection_id, chat.profile, chat.id])}>
-          <div><strong>{chat.title || chat.id}</strong><p>{[chat.profile, chat.preview, chat.message_count != null && `${chat.message_count} messages`].filter(Boolean).join(' · ')}</p></div>
+        {rows?.map(chat => <div className="ns-line" key={chat.id}>
+          <div><strong>{chat.title || chat.id}</strong></div>
           <button type="button" disabled={disabled} onClick={() => updateChat(chat, false)}>Restore</button>
           <button type="button" disabled={disabled} onClick={() => updateChat(chat, true)}>Delete permanently</button>
         </div>)}
@@ -183,9 +162,8 @@ export default function Page({ gateway, open: _open }: TabProps) {
           </select>
         </div>
         <div className="ns-line">
-          <div><strong>Default project folder</strong><p>{typeof dir === 'string' ? dir : dir === null ? 'Not set' : 'Not available'}</p></div>
-          <button type="button" disabled={disabled} onClick={() => directory(false)}>{dir ? 'Change' : 'Choose'}</button>
-          {typeof dir === 'string' && dir && <button type="button" disabled={disabled} onClick={() => directory(true)}>Clear</button>}
+          <div><strong>Project folder</strong><p>The Gateway supplies the default. Change an individual chat’s folder in the workspace bar.</p></div>
+          <button type="button" onClick={()=>open('general')}>Workspace settings</button>
         </div>
       </div>
     </section>

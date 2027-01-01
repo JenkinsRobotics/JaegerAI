@@ -22,9 +22,13 @@ def test_home_and_work_share_sources():
     assert 'AvatarSlate' in home_src
 
     work_src = (UI / 'Work.tsx').read_text()
-    assert 'fetch(' not in work_src
+    assert "from './work/useWork.tsx'" in work_src and 'useWork(props)' in work_src
+    hook_src = (UI / 'work/useWork.tsx').read_text()
+    for module in ('work/boardRecords.tsx', 'work/boardSections.tsx'):
+        assert 'fetch(' not in (UI / module).read_text()
+    assert 'fetch(' not in work_src and 'fetch(' not in hook_src
     for source in ('goals', 'board', 'agents', 'digest'):
-        assert f'workSources.{source}' in work_src
+        assert f'workSources.{source}' in hook_src
 
     attention_src = (UI / 'chat/roster/RosterAttention.tsx').read_text()
     assert 'fetch(' not in attention_src

@@ -8,13 +8,14 @@ import uuid
 from collections import deque
 from concurrent.futures import Future
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 if TYPE_CHECKING:
     from .idle_restart import IdleRestartController
 from jaeger_authority import redact_text
 from jaeger_loop.primitives import MailPriority, TurnMailbox
 from .event_journal_repo import unknown_tool_outcome
+from .queued_run import QueuedRun as _QueuedRun
 from .store import GatewayStore
 from .stream import SessionEventHub, StaleWriterError
 from .visuals import extract_reply_visuals, merge_reply_media
@@ -29,27 +30,6 @@ class SubmissionMaterializationError(RuntimeError):
         super().__init__(message)
         self.replayed = bool(replayed)
 
-@dataclass
-class _QueuedRun:
-    session_id: str
-    request_id: str
-    prompt: str
-    future: Future[Mapping[str, Any]]
-    enqueued_at: float = field(default_factory=time.time)
-    start_guard: Callable[[], bool] | None = None
-    owner_schedule_proposal_allowed: bool = False
-    owner_authenticated: bool = False
-    images: list[str] = field(default_factory=list)   # base64 JPEG/PNG for the vision model
-    image_attachments: list[dict[str, Any]] = field(default_factory=list)  # persisted upload metadata
-    character_id: str | None = None
-    agent_id: str | None = None
-    embodiment: str | None = None
-    client_controls: dict[str, Any] = field(default_factory=dict)
-    voice_mode: bool = False
-    system_wake: bool = False
-    mailbox: TurnMailbox | None = None
-
-
 class RunCoordinator:
     """Single-fiber per-session run scheduler with doorbell wake and generation-fenced publishing."""
 
@@ -58,6 +38,7 @@ class RunCoordinator:
         executor: RunExecutor,
         worker_count: Callable[[], int] | None = None,
         idle_restart: IdleRestartController | None = None,
+        on_stop: Callable[[str, str], None] | None = None,
     ) -> None:
         self._store = store
         self._hub = hub
@@ -65,6 +46,7 @@ class RunCoordinator:
             store.bind_generation_hub(hub)
         self._executor = executor
         self._worker_count = worker_count
+        self._on_stop = on_stop
         self._idle_restart = idle_restart
         # Image-aware executors accept the run's images as a 5th positional arg; older ones take 4.
         try:
@@ -299,6 +281,8 @@ class RunCoordinator:
             if has_active:
                 self._stop_requests.add(active_rid)
                 mailbox.abort(reason)
+        if has_active and active_rid and self._on_stop:
+            self._on_stop(session_id, active_rid)
         for item in dropped:
             outcome = {"ok": False, "verdict": "interrupted", "content": ""}
             self._store.settle_request(item.request_id, "interrupted", outcome)
@@ -340,13 +324,7 @@ class RunCoordinator:
         fingerprint_extra: Mapping[str, Any] | None = None,
         materialize_submission: Callable[[str], tuple[str, list[str] | None, list[dict[str, Any]] | None]] | None = None,
     ) -> tuple[str, Future[Mapping[str, Any]], bool]:
-        """Commit before queueing, returning `(request_id, future, is_replay)`.
-
-        When `materialize_submission` is provided, it runs strictly once inside the
-        admission lock AFTER `admit_request` confirms a brand-new `request_id`
-        (`is_replay is False`), so duplicate retries and conflicts never write
-        upload files to disk.
-        """
+        """Admit before queueing. Only new IDs materialize files inside the admission lock."""
         strat = (multitask_strategy or "enqueue").strip().lower()
         dropped_items: list[_QueuedRun] = []
         active_mb_to_abort: TurnMailbox | None = None
@@ -638,9 +616,9 @@ class RunCoordinator:
                 stopped, result = False, review
             elif stopped:
                 saved = (self._store.get_request(item.request_id) or {}).get("result") or {}
-                kept = ("usage", "tool_calls", "worktree", "agent_id", "model_id", "group_messages_persisted", "group_replies", "group_id")
+                kept = ("usage", "tool_calls", "worktree", "agent_id", "model_id", "model_receipt", "group_messages_persisted", "group_replies", "group_id")
                 result = {k: result[k] for k in kept if k in result}
-                result.update(ok=False, verdict="interrupted", content="Aborted: Stopped by owner",
+                result.update(ok=False, verdict="interrupted", content="Aborted: Gateway shutdown" if self._closed else "Aborted: Stopped by owner",
                               tool_receipts=saved.get("tool_receipts", []))
                 run_ctx_data["outbound_media"] = []
             outbound_media = merge_reply_media(run_ctx_data.get("outbound_media"), result.get("media"))
@@ -689,6 +667,8 @@ class RunCoordinator:
                 asst_metadata["visuals"] = reply_visuals
             if isinstance(result.get("worktree"), Mapping) and result["worktree"]:
                 asst_metadata["worktree"] = dict(result["worktree"])
+            if isinstance(result.get("model_receipt"), Mapping):
+                asst_metadata["model_receipt"] = dict(result["model_receipt"])
             if result.get("agent_id"):
                 asst_metadata["agent_id"] = str(result["agent_id"])
             if result.get("error"):
@@ -708,11 +688,14 @@ class RunCoordinator:
                 "request_id": item.request_id, "verdict": result.get("verdict", "complete"),
                 "usage": result.get("usage") or {}, "content": content,
                 "queue_remaining": len(next_q), "queue": next_q,
+                **({"model_receipt": asst_metadata["model_receipt"]} if "model_receipt" in asst_metadata else {}),
                 **({"message_id": asst_msg_id} if asst_msg_id > 0 else {}),
                 **({"context_receipt": asst_metadata["context_receipt"]} if "context_receipt" in asst_metadata else {}),
             }
             if incomplete:
                 completed_payload["error"] = result.get("error") or content
+                if isinstance(result.get("retryable"), bool):
+                    completed_payload["retryable"] = result["retryable"]
             if result.get("verification"):
                 completed_payload["verification"] = result["verification"]
             if outbound_media:
@@ -784,10 +767,20 @@ class RunCoordinator:
             threading.Thread(target=self._run_item, args=(item,), daemon=True).start()
 
     def close(self) -> None:
+        """Stop admission and drain active turns within the existing shutdown budget."""
+        deadline = time.monotonic() + 2.0
         with self._doorbell:
             self._closed = True
+            for sid, mailbox in self._mailboxes.items():
+                if request := self._active_requests.get(sid):
+                    self._stop_requests.add(request)
+                    mailbox.abort("Gateway shutdown")
             self._doorbell.notify_all()
-        self._fiber.join(timeout=2.0)
+        self._fiber.join(timeout=max(0.0, deadline - time.monotonic()))
+        with self._doorbell:
+            if not self._doorbell.wait_for(lambda: not self._active_sessions,
+                                          timeout=max(0.0, deadline - time.monotonic())):
+                logger.warning("Gateway shutdown timed out waiting for %s active turns", len(self._active_sessions))
 
 
 __all__ = ["OWNER_SCHEDULE_PROPOSAL_ALLOWED", "RunCoordinator", "RunExecutor", "SubmissionMaterializationError"]

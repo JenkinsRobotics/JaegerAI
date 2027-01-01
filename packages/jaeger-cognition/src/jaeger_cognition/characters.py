@@ -375,6 +375,27 @@ class CharacterStore:
                     continue
         return found
 
+    def resolve_avatar_file(self, relative: str) -> tuple[Path, str] | None:
+        """Resolve only assets explicitly advertised by a local character card."""
+        parts = relative.split("/")
+        if len(parts) < 2 or any(not part or part in {".", ".."} or "\\" in part for part in parts):
+            return None
+        types = {".vrm": "model/gltf-binary", ".glb": "model/gltf-binary", ".png": "image/png",
+                 ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+        mime = types.get(Path(relative).suffix.lower())
+        if not mime or not any("/avatars/" + relative in (card.model_url, card.portrait)
+                               for card in self.list_cards()):
+            return None
+        for root in [*self._pack_dirs, self._state_dir / "avatars"]:
+            try:
+                candidate = root.joinpath(*parts)
+                resolved = candidate.resolve(strict=True)
+                if resolved == candidate and resolved.is_file() and resolved.is_relative_to(root):
+                    return resolved, mime
+            except (OSError, RuntimeError, ValueError):
+                logger.debug("Avatar candidate unavailable", exc_info=True)
+        return None
+
     def list_cards(self) -> list[CharacterCard]:
         with self._lock:
             merged: dict[str, CharacterCard] = self._discover_vrm_packs()

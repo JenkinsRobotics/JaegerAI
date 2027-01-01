@@ -73,7 +73,6 @@
 .nx-collapsed .nx-wordmark, .nx-collapsed .nx-label, .nx-collapsed .nx-badge, .nx-collapsed .nx-caption, .nx-collapsed .nx-profile-text { display: none; }
 .nx-collapsed .nx-brand, .nx-collapsed .nx-row { justify-content: center; }
 .nx-collapsed .nx-row { padding: 0; }
-.nx-collapsed .nx-section-items[hidden] { display: flex !important; }   /* every destination stays reachable in the rail (important: apps often hide [hidden] with !important) */
 .nx-collapsed .nx-section + .nx-section { padding-top: 12px; border-top: 1px solid var(--aether-color-border); }
 .nx-collapsed .nx-sections { gap: 12px; }
 .nx-collapsed .nx-profile { justify-content: center; padding: 0; }

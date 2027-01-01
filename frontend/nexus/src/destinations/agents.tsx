@@ -1,9 +1,11 @@
+import { useWindowChoice } from '../ui/windowChoice.ts';
 import { useEffect, useState } from 'react';
 import type { PageProps } from './shared';
 import { TabBar, type TabItem } from '../ui/TabBar.tsx';
 import { TeammateManager } from './agents-manage/TeammateManager.tsx';
 import { WorkerHistory } from './agents-manage/WorkerHistory.tsx';
 import { PromotionProposals } from './agents-manage/PromotionProposals.tsx';
+import { AgentConversations } from './AgentConversations.tsx';
 import './agents.css';
 import './agents-manage/agents-manage.css';
 
@@ -16,7 +18,7 @@ export const AGENTS_TABS: readonly TabItem<AgentsTabId>[] = [
 ];
 
 export default function Page({ gateway, go, back }: PageProps) {
-  const [tab, setTab] = useState<AgentsTabId>('teammates');
+  const [tab, setTab] = useWindowChoice<AgentsTabId>('agents', AGENTS_TABS.map(t => t.id), 'teammates');
   const [machineName, setMachineName] = useState('Local machine');
   const [refreshSignal, setRefreshSignal] = useState(0);
 
@@ -66,7 +68,10 @@ export default function Page({ gateway, go, back }: PageProps) {
 
       <div className="jg-agents-body">
         {tab === 'teammates' ? (
-          <TeammateManager gateway={gateway} go={go} refreshSignal={refreshSignal} />
+          <>
+            <AgentConversations gateway={gateway} go={go} refresh={refreshSignal} />
+            <TeammateManager gateway={gateway} go={go} refreshSignal={refreshSignal} />
+          </>
         ) : tab === 'worker-history' ? (
           <WorkerHistory />
         ) : (

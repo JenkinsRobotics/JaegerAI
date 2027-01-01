@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AvatarPerformanceDriver, type AvatarAction, type AvatarAffectEvent } from './avatarDriver.ts';
 import { VrmChar } from './vrm/render-vrm.js';
-import type { Face } from './agent.ts';
+import type { Face } from './gateway/agent.ts';
 import type { LiveVowels, Playing } from './voice.ts';
 
 export type { AvatarAction };
@@ -34,6 +34,7 @@ export function Vrm({
   const actionNow = useRef<AvatarAction | null>(action ?? null);
   const affectNow = useRef<AvatarAffectEvent | null>(affect ?? null);
   const fpsNow = useRef(maxFps);
+  const [attempt, retry] = useState(0);
   const [note, setNote] = useState('Loading…');
   moodNow.current = mood;
   actionNow.current = action ?? null;
@@ -52,8 +53,12 @@ export function Vrm({
       stopClip?: (fadeOut?: number) => void;
     };
     const driver = new AvatarPerformanceDriver(face.id);
-    ch.onProgress = (p: number) => setNote(`Loading ${Math.round(p * 100)}%`);
-    ch.loaded.then(() => setNote(''), (e: Error) => setNote(`Could not load ${face.name}: ${e.message}`));
+    let disposed = false;
+    setNote('Loading…');
+    ch.onProgress = (p: number) => !disposed && setNote(`Loading ${Math.round(p * 100)}%`);
+    ch.loaded.then(() => { if (!disposed) setNote(''); }, () => {
+      if (!disposed) setNote('Could not load ' + face.name + '. Check the installed avatar pack.');
+    });
 
     const onMove = (ev: PointerEvent) => {
       const r = el.getBoundingClientRect();
@@ -103,18 +108,21 @@ export function Vrm({
     };
     raf = requestAnimationFrame(frame);
     return () => {
+      disposed = true;
       cancelAnimationFrame(raf);
       host.removeEventListener('pointermove', onMove);
       host.removeEventListener('pointerleave', onLeave);
       try { ch.gbuf?.dispose(); ch.shadow?.dispose(); ch.r.dispose(); } catch { /* ignore */ }
       el.replaceChildren();
     };
-  }, [face.model, face.name, level, vowels, playing]);
+  }, [face.model, face.name, level, vowels, playing, attempt]);
 
   return (
     <div className="face vrm" ref={wrap}>
       <div className="vrm-box" ref={box} />
-      {note ? <span className="vrm-note">{note}</span> : null}
+      {note ? <span role="status" className="vrm-note">{note}
+        {note.startsWith('Could not') && <button type="button" onClick={() => retry(n => n+1)}>Retry</button>}
+      </span> : null}
       <span className="face-name">{face.name}</span>
     </div>
   );

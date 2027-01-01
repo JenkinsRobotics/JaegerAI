@@ -75,7 +75,8 @@ export function approvalsLabel(source: string | { approvalMode?: string; autonom
   // Autonomy is not confirmation of the profile's approval policy.
   const mode = typeof source === 'string' ? source : source?.approvalMode ?? '';
   const known: Record<string, string> = {
-    manual: 'Manual', smart: 'Smart', off: 'Off',
+    manual: 'Manual', ask: 'Manual', strict: 'Manual', safe: 'Manual', plan: 'Manual',
+    smart: 'Smart', auto: 'Smart', off: 'Off', yolo: 'Off', unattended: 'Off', balanced: 'Auto edits',
     ask_on_write: 'unknown',
     auto_accept_edits: 'Auto edits',
     read_only: 'Read only',

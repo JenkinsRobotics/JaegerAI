@@ -411,7 +411,7 @@ def compute_plugin_sha256(plugin_dir: Path) -> str:
 
 def default_catalog_dir() -> Path:
     """Return the bundled curated plugin catalog directory inside jaeger-skills."""
-    return Path(__file__).resolve().parents[2] / "catalog"
+    return Path(__file__).resolve().parent / "catalog"
 
 
 class PluginCatalog:

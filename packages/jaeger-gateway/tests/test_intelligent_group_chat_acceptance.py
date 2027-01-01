@@ -16,20 +16,24 @@ Verifies all 10 behavioral & architectural acceptance gates:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
 import random
 import threading
+from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from aiohttp.test_utils import TestClient, TestServer
 import pytest
-
+from aiohttp.test_utils import TestClient, TestServer
 from jaeger_authority import PolicyEngine, UnconfinedSandbox
 from jaeger_cognition import IdentityProfile
 from jaeger_contracts import ToolResult
-from jaeger_gateway import GatewayAuthPolicy, GatewayStore, RunCoordinator, create_gateway_app
+from jaeger_gateway import (
+    GatewayAuthPolicy,
+    GatewayStore,
+    RunCoordinator,
+    create_gateway_app,
+)
 from jaeger_gateway.coordinator import ACTIVE_RUN_CONTEXT
 from jaeger_gateway.core_groups_store import CoreGroupStore
 from jaeger_gateway.group_settings import (
@@ -39,7 +43,9 @@ from jaeger_gateway.group_settings import (
 )
 from jaeger_gateway.routes_groups_core import register_core_groups_routes
 from jaeger_gateway.runtime_modules.group_agent_context import GroupMemberProfile
-from jaeger_gateway.runtime_modules.group_conversation_manager import ConversationManager
+from jaeger_gateway.runtime_modules.group_conversation_manager import (
+    ConversationManager,
+)
 from jaeger_gateway.runtime_modules.group_turn_runner import execute_group_turn
 from jaeger_gateway.store import GatewayStore as StoreCls
 from jaeger_gateway.stream import SessionEventHub
@@ -126,8 +132,12 @@ def _build_env(tmp_path: Path, model_fn: Any) -> tuple[Any, StoreCls, CoreGroupS
         _FakeBot("alpha", "Alpha", "Architecture & Operations Peer", "You are Alpha.", aliases=("alpha",)),
         _FakeBot("reliability_auditor", "Vale", "Reliability Auditor", "You are Vale.", aliases=("vale",), approval_level="read_only"),
     ])
+    from jaeger_loop import AgentMode
+
     rt = SimpleNamespace(
         store=store,
+        _agent_mode=AgentMode.AGENT,
+        _session_modes={},
         state_dir=tmp_path,
         workspace=tmp_path,
         governor=_FakeGovernor(),
@@ -138,7 +148,7 @@ def _build_env(tmp_path: Path, model_fn: Any) -> tuple[Any, StoreCls, CoreGroupS
         model=model,
         global_bus=SimpleNamespace(publish=lambda *_a, **_kw: None),
         routing=SimpleNamespace(load=lambda: SimpleNamespace(primary="codex:gpt-6.3-astra", vision="", fallback="", reasoning_effort="medium")),
-        tools=SimpleNamespace(list_tools=lambda: []),
+        tools=SimpleNamespace(list_tools=list),
         _build_active_model=lambda **_kw: model,
     )
     gid = "grp_ares_alpha"
@@ -539,7 +549,7 @@ async def test_acceptance_10_restart_and_reconnect_persistence_and_http_settings
         identity=SimpleNamespace(get=lambda: IdentityProfile(ai_name="Ares", owner_name="Matthew")),
         bot_roster=_FakeRoster([_FakeBot("alpha", "Alpha", "Peer", "")]),
         routing=SimpleNamespace(load=lambda: SimpleNamespace(primary="codex:test")),
-        tools=SimpleNamespace(list_tools=lambda: []),
+        tools=SimpleNamespace(list_tools=list),
         _build_active_model=lambda **_kw: fake_model,
     )
     hub1 = SessionEventHub()

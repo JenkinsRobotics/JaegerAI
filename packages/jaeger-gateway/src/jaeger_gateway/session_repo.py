@@ -6,7 +6,8 @@ import json
 import sqlite3
 import time
 import uuid
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from .dispatch import current
 from .session_visibility import FULL_JOURNAL, SessionVisibility
@@ -17,7 +18,6 @@ from .store_db import (
     StoreDatabase,
 )
 from .stream import restore_saved_presentation
-
 
 VALID_LIFECYCLES: frozenset[str] = frozenset({"active", "ended", "retired", "archived"})
 _UNSET = object()
@@ -146,6 +146,16 @@ class SessionRepository:
             )
         return self.get_session(session_id)
 
+    def inactive_session_ids(self, ids: list[str]) -> set[str]:
+        """Check linked rooms in one query. A legacy room may have no session yet."""
+        with self._db._lock, self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT session_id, status, metadata_json FROM sessions WHERE session_id IN (SELECT value FROM json_each(?))",
+                (json.dumps(ids),),
+            )
+            return {r["session_id"] for r in rows
+                    if _normalize_lifecycle(r["status"], json.loads(r["metadata_json"] or "{}")) != "active"}
+
     def list_sessions(self, *, limit: int = 50, visibility: SessionVisibility = FULL_JOURNAL) -> list[dict[str, Any]]:
         with self._db._lock, self._db.connect() as conn:
             dispatch_sid = current(conn)
@@ -255,9 +265,8 @@ class SessionRepository:
             title_low = str(r.get("title") or "").strip().lower()
             is_abandoned_empty = cnt == 0 and title_low in generic_titles and age >= max_empty_age_s
             is_old_oneshot_job = sid.startswith("sess_job_job_") and age >= max_oneshot_job_age_s
-            if is_abandoned_empty or is_old_oneshot_job:
-                if self.delete_session(sid):
-                    pruned.append(sid)
+            if (is_abandoned_empty or is_old_oneshot_job) and self.delete_session(sid):
+                pruned.append(sid)
         return pruned
 
     def set_session_status(self, session_id: str, status: str) -> None:

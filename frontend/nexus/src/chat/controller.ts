@@ -1,3 +1,5 @@
+import { persistentSession, refreshIdentities, chooseStartupSession, reloadSessionId } from './startup-session.ts';
+import { updatePreview, type TabPreview } from './tabPreview.ts';
 import {openChatTabs} from './openChatTabs.ts';
 // The chat controller: the one place the chat module talks to the gateway client. It subscribes to events, feeds them to
 // the pure reducer, and exposes the actions the screen needs (send, stop, retry, sessions, models, routing, health).
@@ -8,7 +10,7 @@ import { composerDraftStore } from './composer-store.ts';
 import { emptyState, isStreaming, reduce, retryImages, retryInputId, retryPrompt, type ChatAction, type ChatState } from './state.ts';
 
 export type ChatListener = (state: ChatState) => void;
-export type ChatControllerOptions = { startBlank?: boolean; initialSessionId?: string; healthIntervalMs?: number; now?: () => number };
+export type ChatControllerOptions = { secondary?: boolean; resumeSessionId?: string; startBlank?: boolean; initialSessionId?: string; healthIntervalMs?: number; now?: () => number };
 
 const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : typeof e === 'string' ? e : e ? String(e) : 'Unknown error');
 
@@ -24,9 +26,9 @@ export class ChatController {
   private pendingNotify = false;
   private sessionSeq = 0; // only the latest openSession result may become the transcript
   private historySeq = 0;
-  // Only passive display state crosses tab switches. Prompts and routing come from the gateway.
-  private previews = new Map<string, Pick<ChatState, 'rows'|'pending'|'turnState'|'todoSteps'|'todoRequestId'> & {unread: boolean}>();
+  private previews = new Map<string, TabPreview>();
   private unsubscribeBackground?: () => void;
+  private unsubscribeModels?: () => void;
 
   tabStatus(sid: string) {
     const view = this.previews.get(sid);
@@ -38,10 +40,7 @@ export class ChatController {
     const view = this.previews.get(sid);
     if (!view || sid === this.state.sessionId) return;
     const before = this.tabStatus(sid);
-    const next = reduce({...emptyState(), ...view, sessionId: sid}, {...event, sessionId: sid} as ChatAction);
-    const {pending, turnState, todoSteps, todoRequestId} = next;
-    this.previews.set(sid, {rows: next.rows.slice(-100), pending, turnState, todoSteps, todoRequestId,
-      unread: event.type !== 'history' && (view.unread || event.type === 'message.complete' || event.type === 'error')});
+    this.previews.set(sid, updatePreview(sid, view, event));
     if (before !== this.tabStatus(sid)) {
       this.state = {...this.state};
       this.pendingNotify = true;
@@ -61,7 +60,6 @@ export class ChatController {
     this.state = { ...this.state, sessionId: options.initialSessionId ?? null };
   }
 
-  /** Explicit shared-default action, separate from the chat-bar picker. */
   async setGlobalDefault(modelId: string): Promise<RoutingInfo> {
     return this.gateway.setRouting({primary:modelId});
   }
@@ -86,6 +84,10 @@ export class ChatController {
     this.pendingNotify = false;
     const current = this.state;
     for (const listener of this.listeners) listener(current);
+  }
+
+  browserHandled(sessionId: string, actionId: string): void {
+    this.dispatch({ type: 'browser.handled', sessionId, actionId });
   }
 
   /**
@@ -143,6 +145,7 @@ export class ChatController {
 
   private async open(): Promise<void> {
     this.started = true;
+    this.unsubscribeModels = this.gateway.onModelsRefreshed?.(models => this.dispatch({ type: 'models.loaded', models }));
     this.unsubscribeBackground = this.gateway.onBackgroundEvent?.((sid, event) => this.backgroundEvent(sid, event));
     this.unsubscribe = this.gateway.onEvent((event) => this.onGatewayEvent(event));
     this.dispatch({ type: 'connection', state: 'connecting' });
@@ -151,10 +154,9 @@ export class ChatController {
       () => this.dispatch({ type: 'connection', state: 'closed' }),
     );
     // Do not block initial chat selection on slow model-provider enumeration.
-    const bgHealth = this.refreshHealth();
-    const bgModels = this.refreshModels();
-    const bgRouting = this.refreshRouting();
-    await this.refreshSessions();
+    void Promise.allSettled([this.refreshHealth(), this.refreshModels(), this.refreshRouting()]);
+    this.syncingSessions = true;
+    try { await this.refreshSessions(); } finally { this.syncingSessions = false; }
     const interval = this.options.healthIntervalMs ?? 15_000;
     if (!this.started) return;
     if (interval > 0) this.healthTimer = setInterval(() => {
@@ -163,58 +165,15 @@ export class ChatController {
     }, interval);
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.syncVisibleSessions);
     if (typeof window !== 'undefined') window.addEventListener('focus', this.syncVisibleSessions);
+  }
 
-    if (this.options.startBlank && !this.state.sessionId) {
-      void Promise.allSettled([bgHealth, bgModels, bgRouting]);
-      return;
-    }
-    if (this.userNavigated || this.state.sessionId) {
-      const current = this.state.sessionId;
-      if (current) await this.selectSession(current);
-      void Promise.allSettled([bgHealth, bgModels, bgRouting]);
-      return;
-    }
-    let startView: 'new' | 'last' | null = null;
-    try {
-      const sessCfg = await (this.gateway as unknown as { getSettingsSection?: (id: string) => Promise<Record<string, unknown>> }).getSettingsSection?.('sessions');
-      if (sessCfg?.start_view === 'new' || sessCfg?.start_view === 'last') startView = sessCfg.start_view;
-    } catch {
-      // ignore if settings API unavailable
-    }
-    if (this.userNavigated || this.state.sessionId) {
-      void Promise.allSettled([bgHealth, bgModels, bgRouting]);
-      return;
-    }
-    if (startView === 'new') {
-      // Respect user preference: stay on a clean, working blank New Chat ready to send immediately.
-      void Promise.allSettled([bgHealth, bgModels, bgRouting]);
-      return;
-    }
-    if (startView === 'last' && typeof window !== 'undefined') {
-      try {
-        const lastId = window.localStorage.getItem('jaeger.nexus.lastSessionId') || '';
-        const match = lastId ? this.state.sessions.find((s) => s.sessionId === lastId && !s.archived) : undefined;
-        if (match) {
-          await this.selectSession(match.sessionId);
-          void Promise.allSettled([bgHealth, bgModels, bgRouting]);
-          return;
-        }
-      } catch {
-        // ignore storage errors
-      }
-    }
-    // Deterministic fallback: primary Jaeger/Ares dispatch home -> primary non-agent chat -> fresh chat.
-    // Never silently jump into an unrelated specialist agent's thread.
-    const primary = this.state.sessions.find((s) => s.isDispatch && !s.archived)
-      ?? [...this.state.sessions]
-        .filter((s) => !s.archived && !s.isGroup && (!s.agentId || s.agentId === 'jaeger' || s.agentId === 'default'))
-        .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    if (primary) {
-      await this.selectSession(primary.sessionId);
-    } else if (this.state.sessionsLoaded) {
-      await this.newSession(undefined, true);
-    }
-    void Promise.allSettled([bgHealth, bgModels, bgRouting]);
+  private async restoreInitialSession() {
+    if ((this.options.startBlank && !this.state.sessionId) || this.userNavigated) return;
+    if (this.state.sessionId) return this.selectSession(this.state.sessionId);
+    const sid = await chooseStartupSession(this.gateway, this.state.sessions, this.options.resumeSessionId ?? reloadSessionId());
+    if (!this.started || this.userNavigated || this.state.sessionId) return;
+    if (sid) await this.selectSession(sid);
+    else if (sid === undefined && this.state.sessionsLoaded) await this.newSession(undefined, true);
   }
 
   /** Gateway events carry the session when the client knows it; otherwise they belong to the open session. */
@@ -273,6 +232,7 @@ export class ChatController {
 
   async dispose(): Promise<void> {
     this.started = false;
+    this.unsubscribeModels?.();
     this.unsubscribeBackground?.();
     this.previews.clear();
     this.sessionSeq++;
@@ -328,44 +288,40 @@ export class ChatController {
   async refreshSessions(): Promise<void> {
     const seq = ++this.sessionListSeq;
     try {
-      const sessions = await this.gateway.listSessions();
+      const sessions = await openChatTabs.loadSessions(this.gateway, !this.state.sessionsLoaded && !this.options.secondary);
       if (seq !== this.sessionListSeq) return;
+      const first = this.started && !this.state.sessionsLoaded;
       this.dispatch({ type: 'sessions.loaded', sessions });
+      if (first) await this.restoreInitialSession();
     } catch {
       // the list keeps its last value; the offline banner covers an unreachable gateway
     }
   }
 
-  async listArchivedSessions(): Promise<SessionSummary[]> {
-    try {
-      return await this.gateway.listSessions({ archived: 'only' });
-    } catch {
-      return [];
-    }
+  listArchivedSessions(): Promise<SessionSummary[]> {
+    return this.gateway.listSessions({ archived: 'only', limit: 500 });
   }
 
   async refreshModels(strict=false): Promise<void> {
     try {
-      this.dispatch({ type: 'models.loaded', models: await this.gateway.listModels(strict) });
+      const models = await this.gateway.listModels(strict);
+      if (models !== this.state.models) this.dispatch({ type: 'models.loaded', models });
     } catch {
       if(strict)throw new Error('Could not refresh models.');
-      // the picker shows the routing's model until the list loads
     }
   }
 
+  private routeRevision = 0;
   async followDefault():Promise<boolean>{
-    const sid=this.state.sessionId;
-    const routing=await this.gateway.composer?.followDefault?.(sid);
-    if(!routing||this.state.sessionId!==sid)return false;
-    this.dispatch({type:'routing.set',routing});
-    return true;
+    return !!await this.setPrimary('auto');
   }
 
   async refreshRouting(sessionId?: string | null): Promise<void> {
     const sid = sessionId !== undefined ? sessionId : this.state.sessionId;
     try {
+      const revision = ++this.routeRevision;
       const routing = await this.gateway.getRouting(sid);
-      if (this.state.sessionId !== sid) return;
+      if (revision !== this.routeRevision || this.state.sessionId !== sid) return;
       this.dispatch({ type: 'routing.set', routing });
     } catch {
       // keep the last known routing
@@ -373,19 +329,28 @@ export class ChatController {
   }
 
   /** Change only this conversation's model; never silently change the shared default. */
-  async setPrimary(modelId: string): Promise<RoutingInfo | null> {
+  async setPrimary(modelId: string, effort?: Effort, pair?: RoutingInfo['worker_pair']|null): Promise<RoutingInfo | null> {
     try {
-      const sid=this.state.sessionId;
-      const provider=this.state.models.find(m=>m.id===modelId)?.provider??'Custom';
+      const model=this.state.models.find(m=>m.id===modelId);
+      if(modelId!=='auto' && (!model || model.available===false || model.chatCapable===false))return null;
+      if(effort && !model?.capabilities?.reasoning_efforts?.includes(effort))return null;
+      const sid=this.state.sessionId || (this.state.sessionsLoaded && model ? await this.ensureSession() : null);
+      if(!sid || sid!==this.state.sessionId)return null;
+      const provider=model?.provider??'Custom';
       let routing:RoutingInfo;
       if(modelId==='auto'){
         if(!this.gateway.composer?.followDefault)throw Error('Chat default selection unavailable');
         routing=await this.gateway.composer.followDefault(sid);
       }else{
         if(!this.gateway.composer?.selectModel)throw Error('Chat selection unavailable');
-        routing=await this.gateway.composer.selectModel(sid,provider,modelId);
+        const selectedPair = pair === undefined && modelId === this.state.routing?.session_model ? this.state.routing?.worker_pair : pair;
+        routing=selectedPair!==undefined ? await this.gateway.composer.selectModel(sid,provider,modelId,effort,selectedPair)
+          : effort ? await this.gateway.composer.selectModel(sid,provider,modelId,effort)
+          : await this.gateway.composer.selectModel(sid,provider,modelId);
+        if(routing.primary!==modelId || (effort && routing.session_effort!==effort))return null;
       }
       if(sid!==this.state.sessionId)return null;
+      this.routeRevision++;
       this.dispatch({ type: 'routing.set', routing });
       return routing;
     } catch (e) {
@@ -416,7 +381,7 @@ export class ChatController {
     this.userNavigated = true;
     if (!this.state.sessionId) composerDraftStore.adopt(sessionId);
     try {
-      if (typeof window !== 'undefined') window.localStorage.setItem('jaeger.nexus.lastSessionId', sessionId);
+      if (!this.options.secondary && typeof window !== 'undefined') window.localStorage.setItem('jaeger.nexus.lastSessionId', sessionId);
     } catch {
       // ignore storage errors
     }
@@ -460,7 +425,7 @@ export class ChatController {
         this.sessionSeq++;
         if (adoptEarly) composerDraftStore.adopt(session.sessionId);
         try {
-          if (typeof window !== 'undefined') window.localStorage.setItem('jaeger.nexus.lastSessionId', session.sessionId);
+          if (!this.options.secondary && typeof window !== 'undefined') window.localStorage.setItem('jaeger.nexus.lastSessionId', session.sessionId);
         } catch {
           // ignore storage errors
         }
@@ -502,17 +467,16 @@ export class ChatController {
     await this.selectSession(session.sessionId);
   }
 
-  async loadGroupSettings(groupId: string): Promise<void> {
-    if (!groupId || !this.gateway.groups) return;
-    const targetSid = this.state.sessionId;
+  private roomRevision = 0;
+  async loadGroupSettings(groupId: string, targetSid = this.state.sessionId) {
+    if (!groupId || !targetSid || targetSid !== this.state.sessionId || !this.gateway.groups) return;
+    const revision = ++this.roomRevision;
     try {
       const res = await this.gateway.groups.getSettings(groupId);
-      if (this.state.sessionId === targetSid) {
-        this.dispatch({ type: 'group.settings.loaded', sessionId: targetSid ?? undefined, settings: res.settings });
-      }
-    } catch {
-      // Group settings endpoint optional on legacy mock gateways
-    }
+      if (revision !== this.roomRevision || this.state.sessionId !== targetSid) return;
+      this.dispatch({ type: 'group.settings.loaded', sessionId: targetSid, settings: res.settings });
+      return res.group;
+    } catch { /* Optional on legacy gateways. */ }
   }
 
   async patchGroupSettings(groupId: string, patch: Record<string, unknown>): Promise<void> {
@@ -520,6 +484,7 @@ export class ChatController {
     const targetSid = this.state.sessionId;
     const res = await this.gateway.groups.updateSettings(groupId, patch);
     if (this.state.sessionId === targetSid) {
+      ++this.roomRevision;
       this.dispatch({ type: 'group.settings.loaded', sessionId: targetSid ?? undefined, settings: res.settings });
     }
   }
@@ -537,6 +502,7 @@ export class ChatController {
     if (nav?.openPersistent) {
       try {
         const session = await nav.openPersistent(agentId);
+        openChatTabs.rememberDirect(session);
         if (!this.state.sessions.some((s) => s.sessionId === session.sessionId)) {
           this.dispatch({ type: 'session.added', session });
         }
@@ -547,20 +513,7 @@ export class ChatController {
         return;
       }
     }
-    const canonicalPrefix = `sess_bot_${normalized}`;
-    const existing = isPrimary
-      ? this.state.sessions.find((s) => !s.archived && (s.isDispatcher || s.isDispatch || s.isHome || s.sessionId === 'sess_jaeger_chat'))
-      : this.state.sessions.find(
-          (s) =>
-            !s.archived &&
-            (s.sessionId === canonicalPrefix ||
-              (s.sessionId.startsWith(`${canonicalPrefix}_`) && /^\d+$/.test(s.sessionId.slice(canonicalPrefix.length + 1)))),
-        ) ??
-        this.state.sessions.find(
-          (s) =>
-            !s.archived &&
-            (s.sessionId === `sess_phone_home_${normalized}` || (s.isHome && (s.agentId || '').trim().toLowerCase() === normalized)),
-        );
+    const existing = persistentSession(this.state.sessions, normalized, isPrimary);
     if (existing) {
       await this.selectSession(existing.canonicalSessionId || existing.sessionId);
       return;
@@ -687,28 +640,12 @@ export class ChatController {
     return await this.gateway.updateSessionContext(sessionId, patch);
   }
 
-  /** The canonical persistent Jaeger chat, never a side conversation. */
-  private primaryPersistentSessionId(): string | null {
-    const home = this.state.sessions.find((session) => !session.archived && (session.isDispatcher || session.isDispatch || session.isHome || session.sessionId === 'sess_jaeger_chat'));
-    return home?.sessionId ?? null;
-  }
-
-  /** Re-read agent directory and persona after the primary chat is replaced. Failures do not create a chat. */
-  private async refreshIdentities(): Promise<void> {
-    const tasks: Promise<unknown>[] = [];
-    if (this.gateway.getIdentity) tasks.push(this.gateway.getIdentity().catch(() => undefined));
-    const listAgents = this.gateway.navigation?.agents;
-    if (listAgents) tasks.push(listAgents().catch(() => undefined));
-    await Promise.all(tasks);
-    if (typeof window !== 'undefined') window.dispatchEvent(new Event('nexus-identities-refresh'));
-  }
-
   /**
    * Archive the primary persistent chat and select the replacement the gateway returns.
    * A failure leaves the current chat selected and does not create another one.
    */
   async archivePrimaryHome(sessionId?: string): Promise<SessionSummary | null> {
-    const id = (sessionId ?? this.primaryPersistentSessionId() ?? '').trim();
+    const id = (sessionId ?? persistentSession(this.state.sessions, 'jaeger', true)?.sessionId ?? '').trim();
     if (!id || !this.gateway.archiveHomeSession) {
       this.dispatch({ type: 'error', message: 'Could not archive this chat. No new chat was created.' });
       return null;
@@ -742,19 +679,24 @@ export class ChatController {
     }
     await this.selectSession(fresh.sessionId);
     await this.refreshSessions();
-    await this.refreshIdentities();
+    await refreshIdentities(this.gateway);
     return fresh;
   }
 
   /** Delete a conversation. If it was the open one, the most recent remaining conversation opens, or a new one starts. */
   async deleteSession(sessionId: string): Promise<void> {
-    const wasOpen = this.state.sessionId === sessionId;
     try {
       await this.gateway.deleteSession(sessionId);
     } catch (e) {
       this.dispatch({ type: 'error', message: `Could not delete: ${errorMessage(e)}` });
       return;
     }
+    await this.removeFromActiveList(sessionId);
+  }
+
+  async removeFromActiveList(sessionId: string): Promise<void> {
+    this.sessionListSeq++;
+    const wasOpen = this.state.sessionId === sessionId;
     openChatTabs.close(sessionId);
     this.dispatch({ type: 'session.removed', sessionId });
     if (!wasOpen) return;
@@ -825,41 +767,32 @@ export class ChatController {
   /** Stop the reply in progress. The draft is closed at once; a late final message still lands in its row. */
   async stop(): Promise<void> {
     const sessionId = this.state.sessionId;
-    if (!sessionId || !isStreaming(this.state)) return;
+    if (!sessionId || (!isStreaming(this.state) && !this.state.openRequest && this.state.turnState !== 'waiting_approval')) return;
     try {
       await this.gateway.stop(sessionId);
     } catch (e) {
-      this.dispatch({ type: 'error', message: `Could not stop: ${errorMessage(e)}` });
+      return this.dispatch({ type: 'control.failed', sessionId, message: `Could not stop: ${errorMessage(e)}` });
     }
     this.dispatch({ type: 'stopped', sessionId });
   }
 
-  /** Answer an approval or question the agent raised. */
   async respond(requestId: string, decision: RequestDecision, value?: string, selectedIds?: string[]): Promise<void> {
+    if (!this.state.sessionId || this.state.openRequest?.requestId !== requestId) return;
+    const sessionId = this.state.sessionId;
     try {
       await this.gateway.respond(requestId, decision, value, selectedIds);
       this.dispatch({ type: 'request.answered', requestId });
     } catch (e) {
-      this.dispatch({ type: 'error', message: `Could not send the decision: ${errorMessage(e)}` });
+      this.dispatch({ type: 'control.failed', sessionId, message: `Could not send the decision: ${errorMessage(e)}` });
     }
   }
 
-  /** The models for the picker, loading them once on demand. */
   async models(): Promise<ModelInfo[]> {
     if (!this.state.models.length) await this.refreshModels();
     return this.state.models;
   }
-  /** Change the thinking effort through the gateway and report whether it saved. */
   async setEffort(effort: Effort): Promise<boolean> {
-    try {
-      const routing = await this.gateway.setRouting({ reasoning_effort: effort });
-      // Count it as saved only when the gateway echoes the chosen value back.
-      const saved = (routing as { reasoning_effort?: unknown } | null)?.reasoning_effort === effort;
-      if (saved) this.dispatch({ type: 'routing.set', routing });
-      return saved;
-    } catch {
-      return false;
-    }
+    const id = this.state.routing?.primary;
+    return !!id && !!await this.setPrimary(id, effort);
   }
-
 }

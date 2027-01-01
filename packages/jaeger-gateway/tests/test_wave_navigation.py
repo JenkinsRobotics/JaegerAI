@@ -50,3 +50,24 @@ async def test_delivery_receipts(tmp_path):
             assert (await api.post(ROOT+'action', json=dict(action, input=invalid))).status == 400
         assert (await api.post(ROOT+'action', json=action)).status == 200
         assert inbox.unread_count() == 1
+
+
+async def test_diagram_access_uses_owner_session_and_message(tmp_path):
+    from jaeger_gateway.store import GatewayStore
+    from jaeger_gateway.visuals import extract_reply_visuals
+
+    store = GatewayStore(tmp_path / "store.db")
+    store.create_session(session_id="mine", title="Private")
+    answer = "```mermaid\nflowchart LR\nA --> B\n```"
+    store.append_message("mine", "assistant", answer, metadata={"visuals": extract_reply_visuals(answer)})
+    body = dict(id="library", params={})
+    async with client(store) as api:
+        row, = (await (await api.post(ROOT + "read", json=body)).json())["items"]
+        body["params"] = dict(id=row["id"], sessionId="mine", preview="diagram")
+        result = await api.post(ROOT + "read", json=body)
+        assert (await result.json())["text"] == "flowchart LR\nA --> B"
+        wrong = dict(body, params={**body["params"], "sessionId": "another"})
+        assert (await api.post(ROOT + "read", json=wrong)).status == 404
+    for identity in (dict(scope="read"), dict(actor="channel:other")):
+        async with client(store, **identity) as api:
+            assert (await api.post(ROOT + "read", json=body)).status == 403

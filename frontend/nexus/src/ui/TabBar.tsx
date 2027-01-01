@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import type { HTMLAttributes, MouseEvent, ReactNode } from 'react';
 import { X } from 'lucide-react';
 import './tab-bar.css';
@@ -35,8 +36,25 @@ export function TabBar<T extends string = string>({
   className,
   trailing,
 }: TabBarProps<T>) {
+  const strip = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const root = strip.current;
+    if (!root) return;
+    const reveal = () => {
+      const tab = root.querySelector<HTMLElement>('[aria-selected=true]');
+      if (!tab || root.scrollWidth <= root.clientWidth) return;
+      const parent = root.getBoundingClientRect();
+      const item = (tab.closest('.jg-tab-item-wrap') ?? tab).getBoundingClientRect();
+      if (item.right > parent.right) root.scrollLeft += item.right - parent.right;
+      if (item.left < parent.left) root.scrollLeft -= parent.left - item.left;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [active, tabs.length]);
   return (
-    <nav className={className ? 'jg-tab-bar ' + className : 'jg-tab-bar'} role="tablist" aria-label={ariaLabel}>
+    <nav ref={strip} className={className ? 'jg-tab-bar ' + className : 'jg-tab-bar'} role="tablist" aria-label={ariaLabel}>
       {tabs.map((tab, index) => {
         const selected = tab.id === active;
         const showClose = Boolean(onClose && tab.canClose);

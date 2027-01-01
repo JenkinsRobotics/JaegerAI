@@ -52,12 +52,14 @@ if [ "$step" = "run build" ]; then mkdir dist; echo verified > dist/index.html; 
     )
     npm.chmod(0o700)
 
-    def run(fail="", *, verify=True):
+    def run(fail="", *, verify=True, cache_only=False):
         command = (
             ["bash", str(root / "scripts/verify.sh"), "frontend"]
             if verify
             else [sys.executable, "-B", str(root / "scripts/build-webui.py")]
         )
+        if cache_only:
+            command.extend(["--verify", "--cache-only"])
         result = subprocess.run(
             command,
             check=False,
@@ -77,7 +79,8 @@ if [ "$step" = "run build" ]; then mkdir dist; echo verified > dist/index.html; 
         assert (result.returncode != 0) == bool(fail), result.stderr
         if not fail:
             assert result.stdout.startswith("installed: "), result.stderr
-            assert f"webui_dir: {source / 'dist'}" in result.stdout
+            target = cache / pointer.read_text().strip() if cache_only else source
+            assert f"webui_dir: {target / 'dist'}" in result.stdout
         assert (source / "node_modules").is_symlink(), "the development symlink was replaced"
         assert not list(shared.iterdir()), "the shared development install was written"
         assert not list(cache.glob(".build-*"))
@@ -97,6 +100,16 @@ def test_external_build_verifies_only_when_requested(nexus, verify):
     assert pointer.read_text().strip() != "previous"
     assert (source / "dist/index.html").read_text() == "verified\n"
     assert not (source / "dist/node_modules").exists()
+
+
+def test_ci_checks_external_dist_without_overwriting_checkout(nexus):
+    run, cache, pointer, source = nexus
+    (source / "dist").mkdir()
+    index = source / "dist/index.html"
+    index.write_text("existing")
+    assert run(verify=False, cache_only=True) == STEPS
+    assert index.read_text() == "existing"
+    assert (cache / pointer.read_text().strip() / "dist/index.html").read_text() == "verified\n"
 
 
 @pytest.mark.parametrize("step", STEPS)

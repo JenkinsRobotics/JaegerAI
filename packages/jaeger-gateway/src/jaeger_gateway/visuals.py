@@ -17,10 +17,30 @@ AUTHORIZED_MEDIA_PREFIXES = (
     "/agent/upload/",
 )
 
-_MERMAID_FENCE_RE = re.compile(
-    r"```mermaid[ \t]*\r?\n(.*?)\r?\n```",
-    re.DOTALL | re.IGNORECASE,
-)
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*([^`]*)$")
+_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*$")
+
+
+def _mermaid_sources(text: str):
+    """Mirror Nexus fence boundaries. Ignore examples nested in code and incomplete replies."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    marker = ""
+    start = 0
+    mermaid = False
+    for index, line in enumerate(lines):
+        if not marker:
+            match = _FENCE.match(line)
+            if match:
+                marker, lang = match.groups()
+                start = index + 1
+                mermaid = lang.strip().lower() == "mermaid"
+            continue
+        close = _CLOSE.match(line)
+        if close and close[1].startswith(marker):
+            if mermaid:
+                yield "\n".join(lines[start:index]).strip()
+            marker = ""
+
 
 _MARKDOWN_IMAGE_RE = re.compile(
     r"!\[([^\]]*)\]\(([^)\s]+)\)",
@@ -51,7 +71,7 @@ def is_authorized_artifact_url(raw: str) -> bool:
     return any(s.startswith(prefix) for prefix in AUTHORIZED_MEDIA_PREFIXES)
 
 
-def _infer_mermaid_title(source: str) -> str:
+def infer_mermaid_title(source: str) -> str:
     first = ""
     for line in source.splitlines():
         s = line.strip()
@@ -114,11 +134,10 @@ def extract_reply_visuals(
             _add(dict(raw))
 
     text = str(content or "")
-    for idx, match in enumerate(_MERMAID_FENCE_RE.finditer(text), start=1):
-        source = match.group(1).strip()
+    for idx, source in enumerate(_mermaid_sources(text), start=1):
         if not source:
             continue
-        title = _infer_mermaid_title(source)
+        title = infer_mermaid_title(source)
         if idx > 1:
             title = f"{title} {idx}"
         _add({

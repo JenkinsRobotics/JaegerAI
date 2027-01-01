@@ -198,6 +198,8 @@ def close_runtime(rt: Any, *, hook_timeout_s: float = 3.0) -> None:
         _run_bounded_close("session_pty", manager.close_all, timeout_s=hook_timeout_s)
     if getattr(rt, "mcp_oauth", None) is not None:
         _run_bounded_close("mcp_oauth", rt.mcp_oauth.close, timeout_s=hook_timeout_s)
+    if getattr(rt, "youtube_browser_manager", None) is not None:
+        _run_bounded_close("youtube_browser_manager", rt.youtube_browser_manager.close, timeout_s=hook_timeout_s)
     if getattr(rt, "browser_manager", None) is not None:
         _run_bounded_close("browser_manager", rt.browser_manager.close, timeout_s=hook_timeout_s)
     if getattr(rt, "sysmon", None) is not None:

@@ -24,6 +24,8 @@ import sys
 import time
 import urllib.error
 import uuid
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 
 import aiohttp
 
@@ -36,8 +38,30 @@ STOP_GRACE = 3.0
 _DEADLINE_ERRORS = (TimeoutError, asyncio.TimeoutError)  # CLI may use pre-3.11 Python.
 
 
-def _auth():
-    """Use the modular Gateway credential contract; loopback needs no legacy token."""
+_LOCAL_AUTH: ContextVar[tuple[str, dict[str, str]] | None] = ContextVar("gateway_local_auth", default=None)
+
+
+@contextmanager
+def local_gateway(state, port: int):
+    """Keep the isolated client credential out of subprocess environments and other origins."""
+    from jaeger_gateway.web_login import local_client_headers
+
+    headers = local_client_headers(state, port)
+    if not headers:
+        raise RuntimeError("The temporary Gateway did not issue a matching local client credential.")
+    token = _LOCAL_AUTH.set((f"http://127.0.0.1:{port}", headers))
+    try:
+        yield
+    finally:
+        _LOCAL_AUTH.reset(token)
+
+
+def _auth(base):
+    bound = _LOCAL_AUTH.get()
+    if bound is not None:
+        if base != bound[0]:
+            raise ValueError("Unexpected Gateway origin")
+        return dict(bound[1])
     token = (os.environ.get("JAEGER_GATEWAY_TOKEN") or os.environ.get("JAEGER_CALLER_TOKEN") or "").strip()
     return {"Authorization": f"Bearer {token}"} if token else {}
 
@@ -45,7 +69,7 @@ def _auth():
 def call(base, method, path, body=None, timeout=30):
     """Apply one elapsed timeout across connection, headers and the entire JSON body."""
     async def request():
-        headers = {"Content-Type": "application/json", "Accept": "application/json", **_auth()}
+        headers = {"Content-Type": "application/json", "Accept": "application/json", **_auth(base)}
         async with aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=None)) as client, client.request(
             method, base + path, json=body, allow_redirects=False,
         ) as response:
@@ -63,7 +87,7 @@ def call(base, method, path, body=None, timeout=30):
 
 async def _events(base, session_id):
     url = f"{base}/v1/sessions/{session_id}/stream?last_event_id=0"
-    headers = {"Accept": "text/event-stream", **_auth()}
+    headers = {"Accept": "text/event-stream", **_auth(base)}
     options = {"headers": headers, "timeout": aiohttp.ClientTimeout(total=None), "read_bufsize": 1024 * 1024}
     async with aiohttp.ClientSession(**options) as client, client.get(url, allow_redirects=False) as resp:
         resp.raise_for_status()
@@ -85,11 +109,10 @@ def stream(base, session_id, deadline):
     events = _events(base, session_id)
     loop = asyncio.new_event_loop()
     try:
-        while True:
-            remaining = deadline - time.monotonic()
-            yield loop.run_until_complete(asyncio.wait_for(events.__anext__(), remaining))
-    except StopAsyncIteration:
-        return
+        with suppress(StopAsyncIteration):
+            while True:
+                remaining = deadline - time.monotonic()
+                yield loop.run_until_complete(asyncio.wait_for(events.__anext__(), remaining))
     finally:
         loop.run_until_complete(events.aclose())
         loop.close()
@@ -169,7 +192,7 @@ def run_turn(gateway, prompt, workspace, *, session="", model="", provider="", t
                 answer = ""
     except _DEADLINE_ERRORS:
         # Once a terminal event arrived, only the saved reply is unconfirmed.
-        confirmed = terminal is None and stop_timed_out(gateway, sid, rid, _auth(), STOP_GRACE)
+        confirmed = terminal is None and stop_timed_out(gateway, sid, rid, _auth(gateway), STOP_GRACE)
         status = "timeout_cancelled" if confirmed else "timeout_unconfirmed"
         answer = ""
     return {"session": sid, "request": rid, "terminal": terminal, "status": status,

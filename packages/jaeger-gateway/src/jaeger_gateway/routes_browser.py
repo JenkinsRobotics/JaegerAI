@@ -11,6 +11,7 @@ from aiohttp import web
 from .routes_helpers import owner_local_only, strict_json_object
 from .supervised_browser import (
     ACTIONS,
+    OWNER_ACTIONS,
     BrowserSessionStopped,
     CrossOriginBlocked,
     EStopActive,
@@ -106,7 +107,9 @@ def register_browser_routes(
         url = body.get("url")
         if not isinstance(url, str) or not url.strip():
             return web.json_response({"ok": False, "error": "url is required and must be a string"}, status=400)
-        interactive = bool(body.get("interactive", False))
+        interactive = body.get("interactive", False)
+        if type(interactive) is not bool:
+            return web.json_response({"ok": False, "error": "interactive must be boolean"}, status=400)
         try:
             result = await (
                 asyncio.to_thread(browser_grant, sid, url.strip(), True)
@@ -137,7 +140,7 @@ def register_browser_routes(
         if isinstance(body, web.Response):
             return body
         action = body.get("action")
-        if not isinstance(action, str) or action.strip().lower() not in ACTIONS:
+        if not isinstance(action, str) or action.strip().lower() not in ACTIONS | OWNER_ACTIONS:
             return web.json_response(
                 {"ok": False, "error": f"action must be one of {sorted(ACTIONS)}"},
                 status=400,
@@ -161,6 +164,7 @@ def register_browser_routes(
                 selector=selector,
                 element=element,
                 text=text,
+                **({"page_id": str(body["page_id"])} if "page_id" in body else {}),
             )
         except Exception as exc:  # noqa: BLE001
             logger.debug("Handled exception", exc_info=True)

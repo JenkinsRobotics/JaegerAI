@@ -38,25 +38,25 @@ import Skills from './skills';
 import { SqliteBackupsSection } from './sqlite-backups';
 import { openStatusSheet } from '../status/statusEvents.ts';
 
-const pages:Record<string,ComponentType<TabProps>>={billing:Billing,usage:Usage,sessions:Sessions,backup:Backup,models:Models,providers:Providers,appearance:Appearance,notifications:Notifications,keybinds:Keybinds,gateway:Gateway,system:System,about:About,plugins:Plugins,advanced:Advanced,approvals:Approvals,permissions:Permissions,pairing:Pairing,connectors:Connectors,'control-plane':ControlPlane,vault:Vault,browser:Browser,reliability:Reliability,worktrees:Worktrees,'subagent-resume':SubagentResume,'mail-steward':MailSteward,memory:Memory,general:General,workspace:General,integrations:Integrations,tools:Tools,skills:Skills,'sqlite-backups':SqliteBackupsSection};
+const pages:Record<string,ComponentType<TabProps>>={billing:Billing,usage:Usage,sessions:Sessions,backup:Backup,models:Models,providers:Providers,appearance:Appearance,notifications:Notifications,keybinds:Keybinds,gateway:Gateway,system:System,about:About,plugins:Plugins,advanced:Advanced,approvals:Approvals,permissions:Permissions,pairing:Pairing,connectors:Connectors,'control-plane':ControlPlane,vault:Vault,browser:Browser,reliability:Reliability,worktrees:Worktrees,'subagent-resume':SubagentResume,'mail-steward':MailSteward,memory:Memory,general:General,integrations:Integrations,tools:Tools,skills:Skills,'sqlite-backups':SqliteBackupsSection};
 const docs='https://github.com/JenkinsRobotics/JaegerAI#readme';
-type Props=Pick<TabProps,'gateway'> & {request:{tab:string};close:()=>void; layouts:()=>void; legacy:{id:string;label:string;path?:string}[]; mac:ReactNode};
-export function SettingsHome({request,gateway,close,layouts,legacy,mac}:Props){
+type Props=Pick<TabProps,'gateway'> & {request:{tab:string};close:()=>void; layouts:()=>void; mac:ReactNode};
+export function SettingsHome({request,gateway,close,layouts,mac}:Props){
+  const destination = (id:string) => id==='workspace' ? 'general' : id==='keys' ? 'providers' : id;
   const [trail,setTrail]=useState<string[]>([]),[query,search]=useState(''),[selected,pick]=useState(0);
   const dialog=useRef<HTMLDialogElement>(null),scroll=useRef<HTMLDivElement>(null),heading=useRef<HTMLHeadingElement>(null);
   const offsets=useRef<number[]>([]);
   useEffect(()=>{
     offsets.current=[];
-    setTrail(request.tab&&(Object.hasOwn(pages,request.tab)||request.tab==='agents')?[request.tab]:[]);
+    const id = destination(request.tab);
+    setTrail(Object.hasOwn(pages,id)||id==='agents'||id==='mac' ? [id] : []);
   },[request]);
-  const [plugins,setPlugins]=useState(false);
-  useEffect(()=>{let live=true;gateway.settings?.read('plugins').then(d=>{const entries=d.plugins??d.entries;if(live)setPlugins(Array.isArray(entries)&&(entries.length>0||(typeof d.catalog_count==='number'&&d.catalog_count>0)))}).catch(()=>{});return()=>{live=false}},[gateway]);
-  const rows=groups.flatMap(g=>g.rows).filter(r=>plugins||r.id!=='plugins');
-  const options=[...rows,...legacy.filter(l=>!rows.some(r=>r.id===l.id)),{id:'layouts',label:'Layouts'},{id:'agents',label:'Agent settings'},{id:'approvals',label:'Approvals & Auto-review'},{id:'permissions',label:'Permission rules'},{id:'pairing',label:'Channel pairing'},{id:'connectors',label:'MCP connectors'},{id:'control-plane',label:'Control plane'},{id:'vault',label:'Credential vault'},{id:'browser',label:'Supervised browser'},{id:'reliability',label:'Gateway reliability'},{id:'worktrees',label:'Worktree pool'},{id:'subagent-resume',label:'Resumable subagents'},{id:'mail-steward',label:'Automated Email Management',description:'Apple Mail accounts, organization rules, cadence, caps, and run state'},{id:'memory',label:'Memory & transparency',description:'Inspect, explain, edit, or forget what Jaeger remembers, and set project memory scope'}];
-  const results=options.filter(r=>(r.label+' '+('description' in r?r.description:'')).toLowerCase().includes(query.trim().toLowerCase()));
-  const current=trail.at(-1)||'',Page=pages[current],old=legacy.find(r=>r.id===current);
+  const rows=groups.flatMap(g=>g.rows);
+  const options=[...rows,{id:'mac',label:'Mac App'},{id:'layouts',label:'Layouts'}];
+  const results=options.filter(r=>(r.label+' '+r.id+' '+('description' in r?r.description:'')).toLowerCase().includes(query.trim().toLowerCase()));
+  const current=trail.at(-1)||'',Page=pages[current];
   function open(id:string){
-    if(id==='keys')id='providers';
+    id = destination(id);
     if(!Object.hasOwn(pages,id)&&!options.some(o=>o.id===id)&&id!=='home')return;
     dialog.current?.close();
     if(id==='documentation'){window.open(docs,'_blank','noopener,noreferrer');return}
@@ -90,9 +90,9 @@ export function SettingsHome({request,gateway,close,layouts,legacy,mac}:Props){
     </header>
     <div className="ns-scroll" ref={scroll}><div className="ns-content" key={current}>
     {!current?groups.map(group=><section key={group.title}><h2>{group.title}</h2><p>{group.description}</p>
-      <div className="ns-card">{group.rows.filter(r=>rows.includes(r)).map(row=><button type="button" className="ns-row" key={row.id} data-tab={row.id} onClick={()=>open(row.id)}>
+      <div className="ns-card">{group.rows.map(row=><button type="button" className="ns-row" key={row.id} data-tab={row.id} onClick={()=>open(row.id)}>
         <Glyph name={row.icon}/><span><strong>{row.label}</strong><small>{row.description}</small></span><Glyph name={row.id==='documentation'?'external-link':'chevron-right'}/>
-      </button>)}</div></section>):Page?<Page gateway={gateway} open={open}/>:current==='agents'?<AgentSettings gateway={gateway} open={open}/>:current==='mac'?mac:old?<LocalSection gateway={gateway} open={open} id={current}/>:<p>This setting is unavailable.</p>}
+      </button>)}</div></section>):Page?<Page gateway={gateway} open={open}/>:current==='agents'?<AgentSettings gateway={gateway} open={open}/>:current==='mac'?mac:<p>This setting is unavailable.</p>}
     </div></div>
     <dialog ref={dialog} aria-label="Search settings" onClick={e=>{if(e.target===dialog.current)dialog.current.close()}}><div>
       <input type="search" autoFocus placeholder="Search settings…" aria-label="Search settings" value={query} onChange={e=>{search(e.target.value);pick(0)}} onKeyDown={e=>{
@@ -106,7 +106,7 @@ function AgentSettings({gateway,open}:TabProps){
   const [agents,set]=useState<{id:string;name:string}[]>();
   useEffect(()=>{gateway.navigation?.agents().then(set).catch(()=>set([]))},[gateway]);
   const controls=[
-    {id:'models',label:'Models & Fallbacks',icon:'cpu'},
+    {id:'models',label:'Agent models',icon:'cpu'},
     {id:'providers',label:'Providers & Keys',icon:'zap'},
     {id:'skills',label:'Skills & Importers',icon:'book-open'},
     {id:'tools',label:'Tools & Execution Mode',icon:'settings-cog'},
@@ -118,21 +118,4 @@ function AgentSettings({gateway,open}:TabProps){
   return <section><AgentPersonaEditor gateway={gateway}/><h2>Agent Capabilities &amp; Governance</h2><div className="ns-card">
     {controls.map(r=><button key={r.id} type="button" className="ns-row" onClick={()=>open(r.id)}><Glyph name={r.icon}/><span><strong>{r.label}</strong></span><Glyph name="chevron-right"/></button>)}
   </div><h2>Registered Agents</h2><div className="ns-card">{agents?.length?agents.map(a=><div className="ns-line" key={a.id}>{a.name}</div>):<div className="ns-line">No agents loaded.</div>}</div></section>
-}
-function LocalSection({id,gateway,open}:TabProps & {id:string}){
-  const [summary,setSummary]=useState('Loading…');
-  useEffect(()=>{
-    let active=true;
-    async function load(){
-      if(id==='workspace'&&gateway.workspace?.defaultCwd)return await gateway.workspace.defaultCwd();
-      const info=await gateway.settings?.read(id);
-      return typeof info?.summary==='string'?info.summary:'';
-    }
-    load().catch(()=>'').then(text=>{if(active)setSummary(text||'This gateway does not provide these settings yet.')});
-    return ()=>{active=false};
-  },[gateway,id]);
-  return <section><h2>{id==='workspace'?'Workspace':'Configuration'}</h2><div className="ns-card"><div className="ns-line" role="status">{summary}</div>
-    {id==='workspace'&&<button className="ns-row" onClick={()=>open('layouts')}>Layouts<Glyph name="chevron-right"/></button>}
-    {id==='integrations'&&<button className="ns-row" onClick={()=>open('providers')}>Providers &amp; Keys<Glyph name="chevron-right"/></button>}
-  </div></section>
 }

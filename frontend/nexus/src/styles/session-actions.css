@@ -1,0 +1,416 @@
+@layer components {
+  /* PanelActions popup menu & Command Palette (Layer 1 Liquid Glass) */
+  .nx-panel-menu {
+    position: fixed;
+    z-index: 95;
+    min-width: 210px;
+    padding: 6px;
+    border-radius: var(--radius-pop-outer);
+    border: 0;
+    background: var(--glass-fill-strong);
+    background-image: var(--glass-sheen);
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    color: var(--ink-primary);
+    box-shadow: var(--glass-rim-top), var(--glass-rim-bottom), var(--glass-rim-outer), var(--shadow-popover);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-family: var(--font-sans);
+    animation: pop-in var(--motion-base) var(--motion-ease);
+  }
+
+  /* Antigravity-style Running / Idle session group captions + 4-dot activity glyph */
+  .nx-rail-group-caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 8px 2px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--ink-muted);
+  }
+
+  .nx-rail-group-filter {
+    display: inline-grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink-muted);
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .nx-rail-group-filter:hover,
+  .nx-rail-group-filter[aria-pressed="true"] {
+    background: var(--control-hover);
+    color: var(--accent-text);
+  }
+
+  .nx-run-dots {
+    display: inline-grid;
+    grid-template-columns: repeat(2, 4px);
+    gap: 2px;
+    flex: none;
+    width: 10px;
+    height: 10px;
+    align-items: center;
+    justify-items: center;
+    margin-left: auto;
+  }
+
+  .nx-run-dots i {
+    display: block;
+    width: 3.5px;
+    height: 3.5px;
+    border-radius: 50%;
+    background: var(--accent-text);
+    animation: glyph-spinner-advance 1.2s ease-in-out infinite;
+  }
+
+  .nx-run-dots i:nth-child(2) { animation-delay: 0.2s; }
+  .nx-run-dots i:nth-child(4) { animation-delay: 0.4s; }
+  .nx-run-dots i:nth-child(3) { animation-delay: 0.6s; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .nx-run-dots i { animation: none; }
+  }
+
+  :root[data-nexus-reduce] .nx-run-dots i {
+    animation: none;
+  }
+
+  .nx-session-tab-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    border-radius: var(--radius-sm);
+  }
+
+  .nx-session-tab-wrap > [role="tab"] {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink-secondary);
+    font: 500 12.5px/1.2 var(--font-sans);
+    cursor: pointer;
+  }
+
+  .nx-session-tab-wrap[data-active="true"] > [role="tab"] {
+    color: var(--ink-primary);
+    background: var(--control-background);
+  }
+
+  .nx-session-tab-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--ink-muted);
+    cursor: pointer;
+  }
+
+  .nx-session-tab-close:hover {
+    background: var(--control-hover);
+    color: var(--ink-primary);
+  }
+
+  .nx-chat .nx-rail .nx-rail-agent-head-primary {
+    background: var(--agent-card-sheen);
+  }
+
+  /* Full 15-item Hermes Agent Context Menu (Layer 1 Liquid Glass) */
+  .nx-agent-ctx-menu {
+    position: fixed;
+    z-index: 120;
+    width: 248px;
+    max-height: min(560px, calc(100dvh - 20px));
+    overflow-y: auto;
+    padding: 6px;
+    border-radius: var(--radius-pop-outer);
+    border: 0;
+    background: var(--glass-fill-strong);
+    background-image: var(--glass-sheen);
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    box-shadow: var(--glass-rim-top), var(--glass-rim-bottom), var(--glass-rim-outer), var(--shadow-popover);
+    color: var(--ink-primary);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    animation: pop-in var(--motion-base) var(--motion-ease);
+  }
+
+  .nx-agent-ctx-sep {
+    height: 1px;
+    background: var(--border-hairline);
+    margin: 4px 6px;
+    flex: none;
+  }
+
+  .nx-agent-ctx-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    min-height: 30px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: var(--radius-pop-inner);
+    background: transparent;
+    color: var(--ink-primary);
+    font: 500 12.5px/1.2 var(--font-sans);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .nx-agent-ctx-item:hover:not(:disabled),
+  .nx-agent-ctx-item:focus-visible {
+    background: var(--control-hover);
+    outline: none;
+  }
+
+  .nx-agent-ctx-item:disabled {
+    opacity: 0.44;
+    cursor: not-allowed;
+  }
+
+  .nx-agent-ctx-right {
+    margin-left: auto;
+    color: var(--ink-muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11.5px;
+  }
+
+  .nx-agent-ctx-check {
+    width: 15px;
+    height: 15px;
+    border-radius: 4px;
+    border: 1.5px solid var(--border-strong);
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    color: var(--jg-on-accent);
+  }
+
+  .nx-agent-ctx-item[aria-checked="true"] .nx-agent-ctx-check {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+  }
+
+  .nx-agent-ctx-sub {
+    margin: 2px 4px 4px 24px;
+    padding: 4px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-hairline);
+    background: var(--control-background);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .nx-agent-ctx-sub button {
+    height: 26px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink-secondary);
+    font: 500 12px var(--font-sans);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .nx-agent-ctx-sub button:hover {
+    background: var(--control-hover);
+    color: var(--ink-primary);
+  }
+
+  .nx-archive-home-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 140;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: var(--scrim, rgba(0, 0, 0, 0.52));
+  }
+
+  .nx-archive-home-dialog {
+    width: min(420px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+    border: 0;
+    border-radius: var(--radius-frame, 16px);
+    background: var(--glass-fill-strong);
+    background-image: var(--glass-sheen);
+    box-shadow: var(--glass-rim-top), var(--glass-rim-bottom), var(--glass-rim-outer), var(--shadow-popover);
+    color: var(--ink-primary);
+  }
+
+  .nx-archive-home-dialog h2 {
+    margin: 0;
+    font: 600 16px/1.3 var(--font-sans);
+  }
+
+  .nx-archive-home-dialog p {
+    margin: 0;
+    color: var(--ink-secondary);
+    font: 400 14px/1.45 var(--font-sans);
+  }
+
+  .nx-archive-home-error {
+    color: var(--status-danger, var(--ink-primary));
+  }
+
+  .nx-archive-home-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .nx-archive-home-actions button {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 14px;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md, 8px);
+    background: var(--control-background);
+    color: var(--ink-primary);
+    font: 600 14px/1 var(--font-sans);
+    cursor: pointer;
+  }
+
+  .nx-archive-home-actions button:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+
+  .nx-archive-home-actions button[data-archive-home="confirm"] {
+    background: var(--accent-primary);
+    color: var(--jg-on-accent, var(--ink-primary));
+    border-color: transparent;
+  }
+
+  .nx-archive-home-actions button:disabled {
+    opacity: 0.55;
+    cursor: progress;
+  }
+
+  @media (max-width: 480px) {
+    .nx-archive-home-actions {
+      flex-direction: column-reverse;
+    }
+
+    .nx-archive-home-actions button {
+      width: 100%;
+    }
+  }
+
+  .nx-panel-menu > span {
+    padding: 4px 10px 6px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    color: var(--ink-muted);
+  }
+
+  .nx-panel-menu button {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink-primary);
+    font: 500 13px var(--font-sans);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .nx-panel-menu button:hover,
+  .nx-panel-menu button:focus-visible {
+    background: var(--control-hover);
+    outline: none;
+  }
+
+  .nx-panel-menu hr {
+    border: 0;
+    border-top: 1px solid var(--border-hairline);
+    margin: 4px 6px;
+  }
+
+  .nx-command {
+    width: min(540px, 94vw);
+    margin: 10vh auto auto;
+    box-sizing: border-box;
+    max-height: 78dvh;
+    background: var(--glass-fill-strong);
+    background-image: var(--glass-sheen);
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    border: 0;
+    border-radius: var(--radius-frame);
+    color: var(--ink-primary);
+    padding: 8px;
+    box-shadow: var(--glass-rim-top), var(--glass-rim-bottom), var(--glass-rim-outer), var(--shadow-popover);
+    font: 500 14px var(--font-sans);
+    animation: pop-in var(--motion-fast) var(--motion-ease);
+  }
+
+  .nx-command::backdrop {
+    background: var(--backdrop-scrim);
+  }
+
+  .nx-command > div {
+    max-height: 58dvh;
+    overflow: auto;
+    padding-top: 6px;
+  }
+
+  .nx-command :is(input, button) {
+    background: none;
+    color: inherit;
+    font: inherit;
+    border: none;
+    border-radius: var(--radius-sm);
+    width: 100%;
+    padding: 10px 12px;
+    box-sizing: border-box;
+  }
+
+  .nx-command input {
+    background: var(--workspace-background);
+  }
+
+  .nx-command button {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    cursor: pointer;
+  }
+
+  .nx-command button:is(:hover, [data-active="true"]) {
+    background: var(--control-hover);
+  }
+}

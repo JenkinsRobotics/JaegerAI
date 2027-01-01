@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import time
+import threading
 import uuid
 from pathlib import Path
 from typing import Any, Mapping
@@ -37,16 +38,20 @@ CHAT_MEDIA_TYPES: dict[str, tuple[str, str]] = {
 MAX_CHAT_MEDIA_BYTES = 250 * 1024 * 1024
 
 
+_BROWSER_INIT = threading.Lock()
+
+
 def supervised_browser(rt: Any) -> SupervisedBrowser:
     """Lazily create the supervised browser policy over the auto-managed or env-configured worker."""
-    if rt._supervised_browser_instance is not None:
+    with _BROWSER_INIT:
+        if rt._supervised_browser_instance is not None:
+            return rt._supervised_browser_instance
+        client = rt.browser_manager.ensure_client()
+        rt._supervised_browser_instance = SupervisedBrowser(
+            client,
+            estop_active=lambda: bool(rt.governor.snapshot().get("estop_active")),
+        )
         return rt._supervised_browser_instance
-    client = rt.browser_manager.ensure_client()
-    rt._supervised_browser_instance = SupervisedBrowser(
-        client,
-        estop_active=lambda: bool(rt.governor.snapshot().get("estop_active")),
-    )
-    return rt._supervised_browser_instance
 
 
 def grant_supervised_browser(rt: Any, session_id: str, url: str, interactive: bool = False) -> dict[str, Any]:
@@ -71,8 +76,8 @@ def supervised_browser_status(rt: Any, session_id: str | None = None) -> dict[st
                 "stopped": False,
                 "in_flight": 0,
                 "total_grants_used": 0,
-                "max_total_grants": 20,
-                "max_active_grants": 4,
+                "max_total_grants": 12,
+                "max_active_grants": 3,
                 "grant_ttl_s": 600.0,
                 "active_grants": [],
             },
@@ -89,9 +94,12 @@ def execute_supervised_browser_action(
     selector: str = "",
     element: int | None = None,
     text: str = "",
+    page_id: str = "",
 ) -> dict[str, Any]:
     return supervised_browser(rt).execute(
         session_id,
+        owner=True,
+        page_id=page_id,
         action=action,
         direction=direction,
         selector=selector,
@@ -134,7 +142,7 @@ def youtube_browse_session(rt: Any) -> Any:
 
     if studio.browser_session is not None:
         return studio.browser_session
-    client = rt.browser_manager.ensure_client()
+    client = getattr(rt, "youtube_browser_manager", rt.browser_manager).ensure_client()
     studio.browser_session = YouTubeBrowserSession(
         client,
         estop_active=lambda: bool(rt.governor.snapshot().get("estop_active")),
@@ -143,29 +151,20 @@ def youtube_browse_session(rt: Any) -> Any:
 
 
 def emit_sidebar_browser_open(rt: Any, url: str, *, title: str = "", autoplay: bool = True) -> dict[str, Any]:
-    payload = {
-        "url": url,
-        "title": title,
-        "autoplay": bool(autoplay),
-        "ts": time.time(),
-    }
     run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
     sid = str(run_ctx.get("session_id") or "")
+    hub = run_ctx.get("hub") or getattr(rt, "hub", None)
+    if not sid or hub is None:
+        return {"queued": False, "error": "No active chat session."}
+    payload = {"url": url, "title": title, "autoplay": bool(autoplay), "ts": time.time(),
+               "action_id": uuid.uuid4().hex, "request_id": str(run_ctx.get("request_id") or "")}
     gen = int(run_ctx.get("generation") or 0)
-    hub = run_ctx.get("hub") or rt.hub
-    if sid and hub is not None:
-        try:
-            if gen > 0:
-                hub.publish(sid, "browser.open", payload, generation=gen)
-            else:
-                hub.publish(sid, "browser.open", payload)
-        except Exception:
-            logger.debug("Suppressed exception", exc_info=True)
     try:
-        rt.global_bus.publish("browser.open", {**payload, "session_id": sid})
+        hub.publish(sid, "browser.open", payload, **({"generation": gen} if gen else {}))
     except Exception:
-        logger.debug("Suppressed exception", exc_info=True)
-    return payload
+        logger.warning("Could not request a session browser view", exc_info=True)
+        return {"queued": False, "error": "Browser view request failed."}
+    return {"queued": True, **payload}
 
 
 def youtube_browse(rt: Any, action: str, *, url: str, direction: str, approval: str | None) -> Any:
@@ -309,15 +308,15 @@ def open_in_browser_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
             logger.debug("Handled exception", exc_info=True)
             return {"ok": False, "opened_in": target, "url": raw, "error": str(exc)}
 
-    emit_sidebar_browser_open(rt, raw, title=title, autoplay=autoplay)
+    request = emit_sidebar_browser_open(rt, raw, title=title, autoplay=autoplay)
     return {
-        "ok": True,
-        "opened_in": "sidebar",
-        "opened_in_sidebar": True,
-        "url": raw,
-        "title": title,
-        "autoplay": autoplay,
-        "message": "Opened directly in the user's right-sidebar browser beside chat.",
+        "ok": False, "opened_in_sidebar": False, "url": raw,
+        "action_id": request.get("action_id"),
+        "status": "awaiting_owner" if request["queued"] else "failed",
+        "message": request.get("error") or (
+            "Browser view requested. Navigation is unconfirmed. Wait for the owner's grant. "
+            "Use supervised_browser observe to verify the page. Do not retry or report that it opened."
+        ),
     }
 
 

@@ -89,13 +89,14 @@ def parse_sse_tool_telemetry(raw_sse: str) -> dict[str, Any]:
     """Parse `/v1/sessions/{sid}/events?once=1` SSE text for exact tool & skill telemetry."""
     tool_counts: dict[str, int] = {}
     loaded_skills: list[str] = []
+    pending: dict[str, str] = {}
     skill_search_calls = 0
     sse_tool_calls = 0
     cur_event = ""
     for line in (raw_sse or "").splitlines():
         if line.startswith("event:"):
             cur_event = line.split(":", 1)[1].strip()
-        elif line.startswith("data:") and cur_event == "tool.started":
+        elif line.startswith("data:") and cur_event in {"tool.started", "tool.completed", "tool.failed"}:
             try:
                 payload = json.loads(line.split(":", 1)[1].strip())
             except ValueError:
@@ -106,13 +107,20 @@ def parse_sse_tool_telemetry(raw_sse: str) -> dict[str, Any]:
             tool = str(payload.get("tool") or "").strip()
             if not tool:
                 continue
+            call_id = str(payload.get("call_id") or "").strip()
+            if cur_event != "tool.started":
+                name = pending.pop(call_id, None) if tool == "load_workspace_skill" else None
+                if (name and cur_event == "tool.completed" and payload.get("ok") is True
+                        and not payload.get("unconfirmed") and name not in loaded_skills):
+                    loaded_skills.append(name)
+                continue
             sse_tool_calls += 1
             tool_counts[tool] = tool_counts.get(tool, 0) + 1
             args = payload.get("arguments") if isinstance(payload.get("arguments"), dict) else {}
             if tool == "load_workspace_skill":
                 sname = str(args.get("name") or "").strip()
-                if sname and sname not in loaded_skills:
-                    loaded_skills.append(sname)
+                if sname and call_id:
+                    pending[call_id] = sname
             elif tool == "search_workspace_skills":
                 skill_search_calls += 1
     return {

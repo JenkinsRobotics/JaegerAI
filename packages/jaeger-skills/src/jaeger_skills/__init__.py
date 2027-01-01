@@ -5,6 +5,7 @@ from .dedupe import (
     canonicalize_learned_slug,
     canonicalize_learned_tokens,
     find_near_duplicate_learned_skill,
+    is_low_signal_learned_slug,
     merge_learned_skill_markdown,
     retitle_skill_markdown,
 )
@@ -26,6 +27,7 @@ from .merge import MergedText, merge_skill_markdown, merge_text
 from .retrieval import (
     SkillMatch,
     SkillRetrievalResult,
+    classify_query_intent,
     discover_skill_references,
     format_relevant_skills_hint,
     is_skill_disabled,
@@ -127,8 +129,10 @@ __all__ = [
     "build_skills_index_prompt",
     "canonicalize_learned_slug",
     "canonicalize_learned_tokens",
+    "classify_query_intent",
     "clean_skill_name",
     "find_near_duplicate_learned_skill",
+    "is_low_signal_learned_slug",
     "merge_learned_skill_markdown",
     "retitle_skill_markdown",
     "discover_external_agents",

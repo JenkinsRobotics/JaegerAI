@@ -138,12 +138,13 @@ def sync_subscription_connections(
     """Mirror live CLI/OAuth subscription buckets + real quota into IntelligenceUsageManager."""
     plan_access = getattr(rt, "plan_access", None)
     manager = getattr(plan_access, "manager", None)
-    if manager is None or not sub_entries:
+    if manager is None:
         return
     bucket_map = {
         "codex": "chatgpt",
         "xai-oauth": "grok",
         "agy-gemini": "gemini",
+        "google-ai-ultra": "google-ai-ultra",
         "gemini-cli": "gemini",
         "agy-claude": "claude",
         "claude": "claude",
@@ -157,8 +158,14 @@ def sync_subscription_connections(
         target = bucket_map.get(prov)
         if target == "omlx" and not is_chat_capable(str(entry.get("id") or "")):
             continue
+        if target == "google-ai-ultra" and entry.get("available") is False:
+            continue
         if target and target not in first_by_target:
             first_by_target[target] = entry
+    if "google-ai-ultra" not in first_by_target and hasattr(manager, "get_connection"):
+        old = manager.get_connection("google-ai-ultra")
+        if old and old.get("qualified"):
+            manager.disconnect("google-ai-ultra")
     for target, entry in first_by_target.items():
         usage = entry.get("provider_usage") if isinstance(entry.get("provider_usage"), Mapping) else {}
         is_local = target == "omlx"
@@ -186,33 +193,18 @@ def sync_subscription_connections(
 
 
 def discover_google_ultra_models(state_dir: Path | None) -> list[dict[str, Any]]:
-    """Return `google-ai-ultra:*` catalog models only when Google AI Ultra OAuth is connected."""
-    if state_dir is None:
-        return []
-    try:
-        from jaeger_models.google_ai_ultra import (
-            GOOGLE_AI_ULTRA_MODELS as GOOGLE_ULTRA_MODELS,
-        )
-        from jaeger_models.google_ai_ultra import google_ultra_auth_status
+    from jaeger_models.ultra_interactions import PLAN_MODELS
+    from jaeger_models.ultra_oauth import balance, plan_status
 
-        cred_path = Path(state_dir) / "credentials" / "google_ai_ultra.json"
-        st = google_ultra_auth_status(cred_path=cred_path)
-    except Exception:
-        logger.debug("Google AI Ultra auth check skipped", exc_info=True)
+    status = plan_status(state_dir)
+    if status == "signed_out":
         return []
-    if not st.get("configured"):
-        return []
+    usage = balance(state_dir)
+    available = status not in {"chat_missing", "unverified_missing"}
     return [
-        {
-            "id": str(m["id"]),
-            "provider": "google-ai-ultra",
-            "label": str(m.get("label") or m["id"]),
-            "available": True,
-            "billing_mode": "included",
-            "auth_method": "oauth_pkce",
-            "supported_efforts": list(m.get("thinking_levels") or ()),
-        }
-        for m in GOOGLE_ULTRA_MODELS
+        {"provider_usage": usage, "provider": "google-ai-ultra", "auth_method": "google_ai_plan", "id": mid, "label": spec["label"],
+         "supported_efforts": list(spec["thinking_levels"]), "available": available, "chat_capable": True}
+        for mid, spec in PLAN_MODELS.items()
     ]
 
 
@@ -223,10 +215,13 @@ def subscription_provider_rows(
 ) -> list[dict[str, Any]]:
     """Build honest provider-status rows for subscription & OAuth pools."""
     from jaeger_models import discover_cli_subscription_models
-    from jaeger_models.google_ai_ultra import google_ultra_auth_status
+    from jaeger_models.google_ai_ultra import ULTRA_UNAVAILABLE
     from jaeger_models.intelligence_manager import evaluate_subscription_pools
+    from jaeger_models.ultra_oauth import plan_status, registration
 
-    sub_models = discover_cli_subscription_models()
+    root = getattr(rt, "state_dir", None)
+    plan_ready = bool(registration(root))
+    sub_models = [*discover_cli_subscription_models(), *discover_google_ultra_models(root)]
     by_prov: dict[str, list[dict[str, Any]]] = {}
     for entry in sub_models:
         p = str(entry.get("provider") or "").strip().lower()
@@ -236,10 +231,6 @@ def subscription_provider_rows(
     xai_connected = bool(getattr(rt, "xai_access", None) and rt.xai_access.connected())
     if xai_connected:
         by_prov["xai-oauth"] = rt.xai_access.list_models()
-    state_dir = getattr(rt, "state_dir", None)
-    ultra_cred = (Path(state_dir) / "credentials" / "google_ai_ultra.json") if state_dir is not None else None
-    ultra_status = google_ultra_auth_status(cred_path=ultra_cred)
-
     plan_access = getattr(rt, "plan_access", None)
     manager = getattr(plan_access, "manager", None)
     advisories_by_bucket: dict[str, dict[str, Any]] = {}
@@ -262,13 +253,13 @@ def subscription_provider_rows(
         ),
         ("agy-gemini", "gemini", PROVIDER_LABELS["agy-gemini"], True, False),
         ("agy-claude", "claude", PROVIDER_LABELS["agy-claude"], True, False),
-        ("google-ai-ultra", "gemini", PROVIDER_LABELS["google-ai-ultra"], False, True),
+        ("google-ai-ultra", "google-ai-ultra", PROVIDER_LABELS["google-ai-ultra"], False, False),
     ]
     rows: list[dict[str, Any]] = []
     for pid, bucket, label, inherited, split_sign_out in specs:
         models_for_pid = by_prov.get(pid, [])
         if pid == "google-ai-ultra":
-            raw_connected = bool(ultra_status.get("configured"))
+            raw_connected = plan_ready and bool(models_for_pid)
         elif pid == "xai-oauth":
             raw_connected = xai_connected
         else:
@@ -304,7 +295,8 @@ def subscription_provider_rows(
             "disconnected": is_disc,
             "has_api_key": False,
             "api_key_masked": "",
-            "detail": detail,
+            "detail": ULTRA_UNAVAILABLE if pid == "google-ai-ultra" and not plan_ready else detail,
+            **({"plan_ready": plan_ready} if pid == "google-ai-ultra" else {}),
             "running_models": [],
         }
         if isinstance(pct, (int, float)):
@@ -313,5 +305,15 @@ def subscription_provider_rows(
             row["quota_reset_at"] = float(reset_ep)
         if adv.get("recommendation"):
             row["plan_advisory"] = str(adv["recommendation"])
+        if pid == "google-ai-ultra" and connected:
+            status = plan_status(root)
+            if status != "verified":
+                row["available"] = any(m.get("available") for m in models_for_pid)
+                row["detail"] = {
+                    "chat_missing": "Google sign-in succeeded, but Ultra chat returned 404. Confirm Jaeger’s access with Google, then select Check allowance.",
+                    "unverified_missing": "Google sign-in succeeded, but the Ultra allowance check returned 404. Chat is unverified. Confirm Jaeger’s access with Google, then select Check allowance.",
+                    "quota_missing": "Ultra chat worked. Google returned 404 for the allowance check.",
+                }.get(status, "Signed in. Ultra chat has not been verified yet.")
+                row["plan_advisory"] = row["detail"]
         rows.append(row)
     return rows

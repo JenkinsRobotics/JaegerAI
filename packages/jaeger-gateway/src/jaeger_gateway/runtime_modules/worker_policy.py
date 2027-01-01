@@ -96,6 +96,9 @@ def policy_model(
         leg = build_runtime_model(rt, model=mid)
         if isinstance(leg, (StickyFallbackModel, PreflightGuardedModel)):
             raise ValueError("Worker requires a single provider per authorized route")
+        pair = state.get("pair") or {}
+        if pair.get("effort") and hasattr(leg, "reasoning_effort"):
+            leg.reasoning_effort = pair["effort"]
         if is_cloud_model_id(mid):
             host = urlsplit(
                 str(getattr(leg, "_base_url", getattr(leg, "base_url", "")))

@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from . import routine_history
 from .awake import AwakeRepository
@@ -263,12 +263,17 @@ class GatewayStore:
 
     def update_session_preferences(
         self, session_id: str, *, model: str | None, workspace: str | None,
-        pinned: bool | None = None, unread: bool | None = None,
+        pinned: bool | None = None, unread: bool | None = None, model_effort: str = "",
+        worker_pair: Mapping[str, Any] | None = None,
         title: str | None = None, archived: bool | None = None, expected_revision: int | None = None,
     ) -> bool:
         """Commit one revision with all sidebar edits, clearing stale active_task atomically on workspace switch."""
         changes = {"model": model, "pinned": pinned, "unread": unread, "archived": archived}
-        patch = json.dumps({key: value for key, value in changes.items() if value is not None})
+        fields: dict[str, Any] = {key: value for key, value in changes.items() if value is not None}
+        if model is not None:
+            fields["model_effort"] = model_effort or None
+            fields["worker_pair"] = {"effort": None, **worker_pair} if model and worker_pair else None
+        patch = json.dumps(fields)
         updated_at = time.time() if title is not None or archived is not None else None
         with self._lock, self._db.connect() as conn:
             cursor = conn.execute(
@@ -399,6 +404,9 @@ class GatewayStore:
 
     def rename_session(self, session_id: str, title: str) -> dict[str, Any] | None:
         return self._sessions.rename_session(session_id, title)
+
+    def inactive_session_ids(self, ids: list[str]) -> set[str]:
+        return self._sessions.inactive_session_ids(ids)
 
     def list_sessions(self, *, limit: int = 50, visibility: SessionVisibility = FULL_JOURNAL) -> list[dict[str, Any]]:
         return self._sessions.list_sessions(limit=limit, visibility=visibility)

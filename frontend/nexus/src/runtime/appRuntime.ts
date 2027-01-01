@@ -2,6 +2,7 @@
 // safety/E-Stop status, media/voice/avatar state, and extension fault isolation
 // independently of mounted pages or dockable panels.
 
+import { CORE_DESTINATIONS } from '../registry/destinations.ts';
 import type { Gateway, GatewayEvent } from '../gateway/index.ts';
 import type { AvatarAffectEvent } from '../avatarDriver.ts';
 import type { PillBotHudKind, PillBotHudOverlay } from '../face/pillbot.ts';
@@ -44,6 +45,24 @@ export function initialRuntimeSnapshot(): RuntimeSnapshot {
   };
 }
 
+const pageKey = 'jaeger.view.page';
+
+function initialPage(): string {
+  try {
+    const { location, performance, sessionStorage } = window;
+    const entry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming;
+    if (entry?.type === 'reload' && !location.hash && !new URLSearchParams(location.search).has('welcome')) {
+      const saved = sessionStorage.getItem(pageKey);
+      if (saved === 'settings' || CORE_DESTINATIONS.some(item => item.id === saved)) return saved || 'chat';
+    }
+  } catch { /* Window storage is optional. */ }
+  return 'chat';
+}
+
+function rememberPage(page: string) {
+  try { window.sessionStorage.setItem(pageKey, page); } catch { /* Keep in memory only. */ }
+}
+
 export class JaegerAppRuntime {
   readonly gateway: Gateway;
   private state: RuntimeSnapshot = initialRuntimeSnapshot();
@@ -56,6 +75,8 @@ export class JaegerAppRuntime {
 
   constructor(gateway: Gateway) {
     this.gateway = gateway;
+    this.state.activePage = initialPage();
+    rememberPage(this.state.activePage);
   }
 
   getSnapshot = (): RuntimeSnapshot => this.state;
@@ -97,7 +118,8 @@ export class JaegerAppRuntime {
   /** Deduplicated event ingestion for Gateway events. */
   ingestGatewayEvent(event: GatewayEvent): void {
     const raw = event as Record<string, unknown>;
-    const seqKey = typeof raw.seq === 'number' ? `${event.type}:${raw.seq}` : null;
+    if (event.type === 'browser.open' && event.sessionId !== this.state.activeSessionId) return;
+    const seqKey = event.type === 'browser.open' ? event.actionId : typeof raw.seq === 'number' ? `${event.type}:${raw.seq}` : null;
     if (seqKey) {
       if (this.seenEventKeys.has(seqKey)) return;
       this.seenEventKeys.add(seqKey);
@@ -108,6 +130,10 @@ export class JaegerAppRuntime {
       }
     }
 
+    if (event.type === 'browser.open') {
+      this.openBrowserUrl(event.url);
+      return;
+    }
     if (event.type === 'connection') {
       const s = event.state;
       const connection: ConnectionStatus =
@@ -270,11 +296,12 @@ export class JaegerAppRuntime {
   navigate(page: string): void {
     if (!page || page === this.state.activePage) return;
     const previousPage = this.state.activePage !== 'settings' ? this.state.activePage : this.state.previousPage;
+    rememberPage(page);
     this.update({ activePage: page, previousPage });
   }
 
   setSession(sessionId: string | null): void {
-    this.update({ activeSessionId: sessionId });
+    if (sessionId !== this.state.activeSessionId) this.update({ activeSessionId: sessionId, browserUrl: null });
   }
 
   setConnection(connection: ConnectionStatus): void {
@@ -291,6 +318,10 @@ export class JaegerAppRuntime {
 
   setVoiceState(patch: Partial<Pick<RuntimeSnapshot, 'liveVoice' | 'voicePhase' | 'voiceMuted' | 'voiceLevel' | 'voiceError' | 'micActive' | 'mood'>>): void {
     this.update(patch);
+  }
+
+  finishBrowserRequest(seq: number): void {
+    if (this.state.browserRequestSeq === seq) this.update({ browserUrl: null });
   }
 
   openBrowserUrl(url: string): void {

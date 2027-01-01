@@ -1,4 +1,5 @@
-import { lazy, Suspense } from 'react';
+import { useWindowChoice } from '../ui/windowChoice.ts';
+import { lazy, Suspense, useEffect } from 'react';
 import {
   Activity,
   Briefcase,
@@ -27,15 +28,8 @@ import './work-tabs.css';
 const LazyBoard = lazy(() => import('../Work.tsx').then((m) => ({ default: m.Work })));
 const LazyActivity = lazy(() => import('../Logs.tsx').then((m) => ({ default: m.Logs })));
 
-export type WorkTabId =
-  | 'artifacts'
-  | 'library'
-  | 'live'
-  | 'board'
-  | 'plans'
-  | 'routines'
-  | 'inbox'
-  | 'activity';
+export const WORK_TABS = ['artifacts', 'library', 'live', 'board', 'plans', 'routines', 'inbox', 'activity'] as const;
+export type WorkTabId = typeof WORK_TABS[number];
 
 type PrimaryArtifactsTab = 'artifacts' | 'in_progress' | 'library' | 'automations' | 'inbox';
 
@@ -82,14 +76,20 @@ export function WorkView({
   onNavigate,
 }: WorkViewProps) {
   const primary = resolvePrimaryTab(tab);
+  const [progress, rememberProgress] = useWindowChoice('artifacts.progress', IN_PROGRESS_SUBTABS.map(t => t.id), 'board');
+  const [automation, rememberAutomation] = useWindowChoice('artifacts.automation', AUTOMATIONS_SUBTABS.map(t => t.id), 'routines');
+  useEffect(() => {
+    if (tab === 'live' || tab === 'plans' || tab === 'board') rememberProgress(tab);
+    if (tab === 'activity' || tab === 'routines') rememberAutomation(tab);
+  }, [tab, rememberProgress, rememberAutomation]);
 
   function handlePrimarySelect(next: PrimaryArtifactsTab) {
     if (next === 'in_progress') {
-      onTabChange(tab === 'live' || tab === 'plans' ? tab : 'board');
+      onTabChange(progress);
       return;
     }
     if (next === 'automations') {
-      onTabChange(tab === 'activity' ? 'activity' : 'routines');
+      onTabChange(automation);
       return;
     }
     onTabChange(next);

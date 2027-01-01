@@ -38,6 +38,7 @@ from .grokbot_team_events import (
     rotate_routine_webhook_token,
 )
 from .turn_model_router import record_turn_telemetry
+from .worker_lifecycle import spawn_worker
 
 logger = logging.getLogger(__name__)
 
@@ -260,7 +261,18 @@ def dispatch_routine_run(
                 {"bot_id": routine.bot_id, "routine_id": routine.routine_id, "session_id": sid, "ok": ok},
             )
 
-    agent_id = rt.subagents.spawn(
+    def register_worker(agent_id: str) -> None:
+        rt._subagent_meta[agent_id] = {
+            "agent_id": agent_id,
+            "role": routine.bot_id,
+            "routine_id": routine.routine_id,
+            "task": f"[routine] {routine.name}",
+            "started_at": time.time(),
+        }
+        if effective_chain_id:
+            set_exchange_chain_id(rt, agent_id, effective_chain_id)
+
+    agent_id = spawn_worker(rt,
         prompt,
         role=routine.bot_id,
         parent_profile=profile,
@@ -271,17 +283,9 @@ def dispatch_routine_run(
         goal_id=routine.routine_id,
         title=f"Routine: {routine.name}",
         is_autonomous=True,
+        on_start=register_worker,
         on_complete=_on_complete,
     )
-    rt._subagent_meta[agent_id] = {
-        "agent_id": agent_id,
-        "role": routine.bot_id,
-        "routine_id": routine.routine_id,
-        "task": f"[routine] {routine.name}",
-        "started_at": time.time(),
-    }
-    if effective_chain_id:
-        set_exchange_chain_id(rt, agent_id, effective_chain_id)
     out = {"ok": True, "agent_id": agent_id, "routine_id": routine.routine_id, "bot_id": routine.bot_id}
     if effective_chain_id:
         out["chain_id"] = effective_chain_id
@@ -323,8 +327,16 @@ def dispatch_follow_up(rt: Any, item: FollowUpItem) -> dict[str, Any]:
         except Exception:
             logger.debug("Suppressed exception", exc_info=True)
         content = str(res.get("content") or "").strip()
-        if not content or is_silent_pass(content):
-            rt.follow_ups.mark_passed(item.follow_up_id)
+        ok = res.get("status") == "completed" and res.get("ok") is not False and not res.get("error")
+        status = ("cancelled" if res.get("status") == "cancelled" else
+                  "failed" if not ok or not content else "passed" if is_silent_pass(content) else "completed")
+        if not rt.follow_ups.settle(item.follow_up_id, status) or status == "passed":
+            return
+        if status != "completed":
+            rt.global_bus.publish("scheduled.result", {
+                "bot_id": item.bot_id, "follow_up_id": item.follow_up_id,
+                "session_id": sid, "ok": False, "status": status,
+            })
             return
         append_bot_dm_message(
             rt,
@@ -338,7 +350,16 @@ def dispatch_follow_up(rt: Any, item: FollowUpItem) -> dict[str, Any]:
             {"bot_id": item.bot_id, "follow_up_id": item.follow_up_id, "session_id": sid, "ok": True},
         )
 
-    agent_id = rt.subagents.spawn(
+    def register_worker(agent_id: str) -> None:
+        rt._subagent_meta[agent_id] = {
+            "agent_id": agent_id,
+            "role": item.bot_id,
+            "follow_up_id": item.follow_up_id,
+            "task": f"[follow_up] {item.note[:120]}",
+            "started_at": time.time(),
+        }
+
+    agent_id = spawn_worker(rt,
         prompt,
         role=item.bot_id,
         parent_profile=profile,
@@ -349,15 +370,9 @@ def dispatch_follow_up(rt: Any, item: FollowUpItem) -> dict[str, Any]:
         goal_id=item.follow_up_id,
         title=f"Follow-up: {item.note[:60]}",
         is_autonomous=True,
+        on_start=register_worker,
         on_complete=_on_complete,
     )
-    rt._subagent_meta[agent_id] = {
-        "agent_id": agent_id,
-        "role": item.bot_id,
-        "follow_up_id": item.follow_up_id,
-        "task": f"[follow_up] {item.note[:120]}",
-        "started_at": time.time(),
-    }
     return {"ok": True, "agent_id": agent_id, "follow_up_id": item.follow_up_id}
 
 

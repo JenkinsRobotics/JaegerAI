@@ -35,7 +35,16 @@ class MessageDeltaPayload(Payload):
     channel: Literal["answer", "reasoning"] = "answer"
 
 
+class BrowserOpenPayload(Payload):
+    session_id: str
+    url: str
+    action_id: str
+    request_id: str
+
+
 class MessageCompletePayload(Payload):
+    retryable: bool | None = None
+    model_receipt: dict[str, JsonValue] | None = None
     session_id: str
     request_id: str
     execution_generation: int
@@ -242,6 +251,7 @@ class GroupSettingsUpdatedPayload(Payload):
 
 gateway_event("gateway.ready", payload=GatewayReadyPayload, doc="Initial handshake announcement upon WebSocket upgrade.")
 gateway_event("message.delta", payload=MessageDeltaPayload, doc="Prefix-stable incremental assistant text or reasoning chunk.")
+gateway_event("browser.open", payload=BrowserOpenPayload, doc="Request a session-bound browser view. No navigation or grant is implied.")
 gateway_event("message.complete", payload=MessageCompletePayload, doc="Terminal assistant turn payload sealing the streamed message.")
 gateway_event("scheduled.result", payload=ScheduledResultPayload, doc="A routine result was committed to the originating chat.")
 gateway_event("tool.delta", payload=ToolDeltaPayload, doc="Incremental streamed tool-call argument delta prior to execution.")

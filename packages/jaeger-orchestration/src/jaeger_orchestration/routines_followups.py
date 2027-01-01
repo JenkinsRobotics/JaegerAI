@@ -21,7 +21,7 @@ class FollowUpItem:
     note: str
     due_at: float
     chain: int = 0
-    status: str = "pending"  # pending | fired | cancelled | passed
+    status: str = "pending"  # pending | fired | cancelled | passed | completed | failed
     created_at: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
@@ -153,8 +153,14 @@ class FollowUpStore:
         return out
 
     def mark_passed(self, follow_up_id: str) -> None:
+        self.settle(follow_up_id, "passed")
+
+    def settle(self, follow_up_id: str, status: str) -> bool:
+        """Only a claimed follow-up may produce one outcome."""
+        if status not in {"failed", "cancelled", "passed", "completed"}:
+            raise ValueError("Invalid follow-up settlement")
         with self._lock, self._connect() as conn:
-            conn.execute(
-                "UPDATE bot_follow_ups SET status = 'passed' WHERE follow_up_id = ?",
-                (str(follow_up_id),),
-            )
+            return conn.execute(
+                "UPDATE bot_follow_ups SET status = ? WHERE follow_up_id = ? AND status = 'fired'",
+                (status, str(follow_up_id)),
+            ).rowcount == 1

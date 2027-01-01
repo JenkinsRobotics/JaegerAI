@@ -1,5 +1,5 @@
 // The app's server (jaeger_ai/interfaces/nexus/serve.py): the Gateway as the agent, and the Mac shell's actions.
-import type { AgentEvent } from './chat.ts';
+import type { AgentEvent } from '../chat.ts';
 
 /** A face the avatar can wear (faces.py + /v1/characters): Core procedural, 3D VRM, or Living video/portrait. */
 export type AvatarCategory = 'core' | 'vrm' | 'living';
@@ -122,7 +122,21 @@ const post = (url: string, body: object) =>
 
 export const loadConfig = (): Promise<Config> => fetch('ui/config').then(r => r.json());
 export const health = (): Promise<Health | null> => fetch('health').then(r => (r.ok ? r.json() : null), () => null);
-export const shellStatus = (): Promise<ShellStatus | null> => fetch('shell/status').then(r => (r.ok ? r.json() : null), () => null);
+// A WebUI-only Gateway also answers this route. Its minimal health response
+// has no native permissions, task lists or Mac controls.
+export async function shellStatus(): Promise<ShellStatus | null> {
+  try {
+    const response = await fetch('shell/status')
+    if (!response.ok) return null
+    const status = await response.json()
+    if (!status?.permissions || typeof status.permissions !== 'object' || Array.isArray(status.permissions)
+        || typeof status.hotkey !== 'string' || typeof status.login !== 'boolean'
+        || !Array.isArray(status.tasks?.running) || !Array.isArray(status.tasks?.recent)) return null
+    return status
+  } catch {
+    return null
+  }
+}
 export const pending = (): Promise<{ destination: { target: string; session_id?: string } | null }> => fetch('shell/pending').then(r => r.json());
 
 /**
@@ -247,7 +261,7 @@ export const spellcheck = (text: string): Promise<SpellCheckResult> => post('she
 export const learnWord = (word: string): Promise<{ ok: boolean; learned: boolean; word: string }> =>
   post('shell/spellcheck/learn', { word }).then(ok);
 /** Fetch the next older page of master chat history directly from Gateway SQLite. */
-export const loadOlderHistory = (beforeId: number): Promise<{ ok: boolean; messages: import('./chat.ts').Message[]; hasOlder: boolean; oldestId: number | null }> =>
+export const loadOlderHistory = (beforeId: number): Promise<{ ok: boolean; messages: import('../chat.ts').Message[]; hasOlder: boolean; oldestId: number | null }> =>
   fetch(`agent/history?before_id=${encodeURIComponent(String(beforeId))}`, { cache: 'no-store' }).then(ok);
 /** Fetch persisted smart dynamic checkpoints for a session. */
 export const getCheckpoints = (session: string): Promise<CheckpointsResponse> =>

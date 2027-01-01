@@ -481,7 +481,10 @@ def test_isolated_gateway_token_and_sse_skill_telemetry(monkeypatch: pytest.Monk
         "",
         "id: 2",
         "event: tool.started",
-        'data: {"tool":"load_workspace_skill","arguments":{"name":"jaeger-ui-craft"}}',
+        'data: {"tool":"load_workspace_skill","call_id":"tc_1","arguments":{"name":"jaeger-ui-craft"}}',
+        "",
+        "event: tool.completed",
+        'data: {"tool":"load_workspace_skill","call_id":"tc_1","ok":true}',
         "",
         "id: 3",
         "event: tool.started",
@@ -497,3 +500,19 @@ def test_isolated_gateway_token_and_sse_skill_telemetry(monkeypatch: pytest.Monk
         "load_workspace_skill": 1,
         "write_file": 1,
     }
+
+
+@pytest.mark.parametrize("end", [
+    "",
+    'event: tool.failed\ndata: {"tool":"load_workspace_skill","call_id":"x","ok":false}',
+    'event: tool.completed\ndata: {"tool":"load_workspace_skill","call_id":"y","ok":true}',
+    'event: tool.completed\ndata: {"tool":"load_workspace_skill","call_id":"x","ok":false}',
+    'event: tool.completed\ndata: {"tool":"load_workspace_skill","call_id":"x","ok":true,"unconfirmed":true}',
+    'event: tool.completed\ndata: {"tool":"write_file","call_id":"x","ok":true}',
+])
+def test_skill_activation_requires_confirmed_matching_completion(end: str) -> None:
+    runner = _load_runner_module()
+    start = 'event: tool.started\ndata: {"tool":"load_workspace_skill","call_id":"x","arguments":{"name":"craft"}}\n\n'
+    parsed = runner.parse_sse_tool_telemetry(start + end)
+    assert parsed["loaded_skills"] == []
+    assert parsed["sse_tool_calls"] == 1

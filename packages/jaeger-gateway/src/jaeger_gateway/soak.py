@@ -188,14 +188,21 @@ class SoakMonitor:
                     MAX(ram_used_gb) AS peak_ram_gb,
                     MAX(swap_gb) AS peak_swap_gb,
                     MAX(queued_requests + claimed_jobs) AS max_stuck_tasks,
-                    MIN(all_green) AS min_all_green
-                FROM soak_samples
-                WHERE ts >= ?""",
-                (window_started_at - 1.0,),
+                    MIN(all_green) AS min_all_green,
+                    MIN(ram_used_gb) AS min_ram,
+                    COUNT(DISTINCT git_commit) AS builds,
+                    MIN(git_commit) AS build,
+                    MIN(ts) AS first_ts, MAX(ts) AS last_ts,
+                    MAX(sample_gap) AS max_gap
+                FROM (
+                    SELECT *, ts - LAG(ts) OVER (ORDER BY ts) AS sample_gap
+                    FROM soak_samples WHERE ts >= ?
+                )""",
+                (window_started_at,),
             ).fetchone()
             recent_rows = conn.execute(
                 "SELECT * FROM soak_samples WHERE ts >= ? ORDER BY id DESC LIMIT ?",
-                (window_started_at - 1.0, max(1, min(int(recent_limit), 200))),
+                (window_started_at, max(1, min(int(recent_limit), 200))),
             ).fetchall()
 
         samples = int(agg["samples"] or 0) if agg else 0
@@ -206,25 +213,32 @@ class SoakMonitor:
         latest = dict(recent_rows[0]) if recent_rows else {}
 
         elapsed_hours = round(max(0.0, (now - window_started_at) / 3600.0), 2)
-        progress_pct = round(min(100.0, (elapsed_hours / target_hours) * 100.0), 1)
+        observed = max(0.0, float(agg["last_ts"] or 0) - float(agg["first_ts"] or 0))
+        progress_pct = round(min(100.0, 100.0 * observed / (target_hours * 3600)), 1)
+        # The Gateway samples every five minutes. Allow one missed tick, but
+        # never bridge an unobserved outage with time spent offline.
+        max_gap = max(float(agg["max_gap"] or 0), now - float(agg["last_ts"] or now))
+        same_boot = distinct_boots == 1 and latest.get("boot_id") == self._boot_id
+        same_build = agg["builds"] == 1 and bool(str(agg["build"] or "").strip())
+        coverage_ok = bool(same_boot and same_build and max_gap <= 600 and latest["ts"] <= now)
         restarts = max(0, distinct_boots - 1)
 
         calls = int(latest.get("model_calls_24h") or 0)
         errors = int(latest.get("model_errors_24h") or 0)
-        turn_success_pct = round(((calls - errors) / calls) * 100.0, 2) if calls > 0 else 100.0
+        turn_success_pct = round(((calls - errors) / calls) * 100.0, 2) if calls > 0 else None
 
         jobs_done = int(latest.get("jobs_done_24h") or 0)
         jobs_failed = int(latest.get("jobs_failed_24h") or 0)
         jobs_total = jobs_done + jobs_failed
-        job_success_pct = round((jobs_done / jobs_total) * 100.0, 2) if jobs_total > 0 else 100.0
+        job_success_pct = round((jobs_done / jobs_total) * 100.0, 2) if jobs_total > 0 else None
 
         current_ram_gb = round(float(latest.get("ram_used_gb") or 0.0), 2)
         current_stuck = int(latest.get("queued_requests") or 0) + int(latest.get("claimed_jobs") or 0)
-        ram_ok = peak_ram_gb <= ram_budget_gb
-        turn_ok = turn_success_pct >= 99.0 or calls == 0
-        job_ok = job_success_pct >= 95.0 or jobs_total == 0
+        ram_ok = 0 < float(agg["min_ram"] or 0) and peak_ram_gb <= ram_budget_gb
+        turn_ok = calls > 0 and 100 * errors <= calls
+        job_ok = jobs_total > 0 and 100 * jobs_done >= 95 * jobs_total
         stuck_ok = current_stuck == 0
-        uptime_complete = elapsed_hours >= target_hours and restarts == 0
+        uptime_complete = coverage_ok and observed >= target_hours * 3600
 
         gates = {
             "ram_within_32gb": {"ok": ram_ok, "current_gb": current_ram_gb, "peak_gb": peak_ram_gb, "budget_gb": ram_budget_gb},
@@ -233,21 +247,39 @@ class SoakMonitor:
             "zero_stuck_tasks": {"ok": stuck_ok, "current_stuck": current_stuck, "peak_stuck": max_stuck},
             "continuous_168h": {
                 "ok": uptime_complete,
+                "observed_hours": round(observed / 3600, 3),
+                "max_gap_s": round(max_gap, 1),
+                "same_boot": same_boot,
+                "same_build": same_build,
+                "all_green": bool(agg["min_all_green"]),
                 "elapsed_hours": elapsed_hours,
                 "target_hours": target_hours,
                 "progress_pct": progress_pct,
                 "restarts_observed": restarts,
             },
         }
+        pending = []
+        if not calls:
+            pending.append("turn_success_99pct")
+        if not jobs_total:
+            pending.append("job_completion_95pct")
+        if not peak_ram_gb:
+            pending.append("ram_within_32gb")
         failing_gates = [
-            name for name, g in gates.items()
-            if name != "continuous_168h" and not g["ok"]
+            name for name, gate in gates.items()
+            if name != "continuous_168h" and not gate["ok"] and name not in pending
         ]
-        if restarts > 0:
+        if samples and not same_boot:
             failing_gates.append("restarts_observed")
+        if samples and not agg["min_all_green"]:
+            failing_gates.append("unhealthy_sample")
+        if samples and (max_gap > 600 or latest["ts"] > now):
+            failing_gates.append("sample_gap")
+        if samples and not same_build:
+            pending.append("build_identity")
         if failing_gates:
             verdict = "ATTENTION_NEEDED"
-        elif uptime_complete:
+        elif uptime_complete and not pending:
             verdict = "PASS"
         else:
             verdict = "SOAKING"
@@ -256,6 +288,7 @@ class SoakMonitor:
             "ok": True,
             "verdict": verdict,
             "failing_gates": failing_gates,
+            "pending_gates": pending,
             "boot_id": self._boot_id,
             "window_started_at": window_started_at,
             "elapsed_hours": elapsed_hours,

@@ -59,3 +59,9 @@ test('formatBranchModeLabel distinguishes local checkout from isolated worktree'
   });
   assert.equal(folderLeafName('/Users/dev/GitHub/JaegerAI/'), 'JaegerAI');
 });
+
+test('Non-repositories and unavailable status never imply a main checkout', () => {
+  assert.equal(formatBranchModeLabel('stale', null, false).label, 'No Git repository');
+  assert.equal(formatBranchModeLabel('', null).label, 'Git unavailable');
+  assert.equal(formatBranchModeLabel('', null, true).label, 'Main checkout');
+});

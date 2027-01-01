@@ -21,6 +21,7 @@
     font: 500 var(--ns-size, 13px)/1.5 var(--font-sans);
   }
   .ns :is(button, input, select, textarea) { font: inherit; color: inherit; box-sizing: border-box; max-width: 100%; }
+  .ns-content :is(input, select, textarea, form, fieldset) { min-inline-size: 0; }
   .ns button { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
   .ns button:disabled { opacity: 0.5; cursor: default; }
   .ns button:hover:not(:disabled),

@@ -1,15 +1,15 @@
 # JaegerAI — Master Requirements & Objective Readiness Dashboard
 
-> **Auto-generated from** `docs/requirements/master_registry.json` via `scripts/score_readiness.py` (`2026-12-28T00:00:00Z`).
+> **Auto-generated from** `docs/requirements/master_registry.json` via `scripts/score_readiness.py` (`2027-01-01T17:29:17Z`).
 > **Acceptance Bar:** Every core category (A–E) must independently exceed **80.0%** in both Implementation and Operational Readiness with reproducible evidence.
-> **7-Tier Receipt Integrity Gate:** `live_verified` (85) and `sustained_proven` (100) require SHA-256-verified structured JSON receipts under `docs/evidence/receipts/*.json` with qualifying `evidence_tier` (5 unique receipts linked across 25 requirements). Checksums verify artifact integrity, not independent proof across tiers.
+> **7-Tier Receipt Integrity Gate:** `live_verified` (85) and `sustained_proven` (100) require SHA-256-verified structured JSON receipts under `docs/evidence/receipts/*.json` with qualifying `evidence_tier` (6 unique receipts linked across 25 requirements). Checksums verify artifact integrity, not independent proof across tiers.
 
 ## 1. Core Category Readiness (A–E + M)
 
 | Category | Reqs | Implementation % | Operational Readiness % | >80% Both Gate |
 |---|---:|---:|---:|---|
 | **A. Core AI Agent & Engineering** | 11 | **79.90%** | **70.60%** | OPEN |
-| **B. Complete Hermes Replacement** | 12 | **69.10%** | **51.90%** | OPEN |
+| **B. Complete Hermes Replacement** | 12 | **69.10%** | **53.10%** | OPEN |
 | **C. Personal Assistant & Life Automation** | 9 | **76.90%** | **60.10%** | OPEN |
 | **D. Autonomous Intelligence & Self-Improvement** | 7 | **81.25%** | **67.75%** | OPEN |
 | **E. Physical Droid, Perception & Personality** | 5 | **76.75%** | **56.50%** | OPEN |
@@ -21,7 +21,7 @@
 |---|---:|---:|---:|---|
 | **Physical Droid & Embodiment Readiness** (`physical_droid`) | 5 | **76.75%** | **56.50%** | OPEN |
 | **Public Installation, Brand & Distribution Readiness** (`public_distribution`) | 3 | **70.00%** | **66.58%** | OPEN |
-| **Jaeger Software & Hermes Replacement Readiness** (`software_hermes`) | 39 | **76.45%** | **62.53%** | OPEN |
+| **Jaeger Software & Hermes Replacement Readiness** (`software_hermes`) | 39 | **76.45%** | **62.81%** | OPEN |
 
 ## 3. Evidence-Tier Breakdown (7-Level Anti-Inflation Gate)
 
@@ -30,8 +30,8 @@
 | `none` *(no passing receipt)* | `integration_tested` (70) | 0 | 0 | 23 |
 | `synthetic_fixture` | `unit_tested` (55) | 0 | 0 | 0 |
 | `direct_module` | `unit_tested` (55) | 0 | 0 | 0 |
-| `gateway_api_integration` | `integration_tested` (70) | 1 | 1 | 19 |
-| `conversational_model_execution` | `live_verified` (85) *(software only)* | 3 | 1 | 1 |
+| `gateway_api_integration` | `integration_tested` (70) | 1 | 1 | 18 |
+| `conversational_model_execution` | `live_verified` (85) *(software only)* | 4 | 2 | 2 |
 | `real_external_integration` | `live_verified` (85) | 0 | 0 | 0 |
 | `production_verification` | `live_verified` (85) | 1 | 1 | 4 |
 | `owner_acceptance` | `sustained_proven` (100) | 0 | 0 | 0 |
@@ -53,7 +53,7 @@
 | `B-01` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `integration_tested` | 0 | `Core` | Close remaining 140 unverified API doors |
 | `B-02` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `designed` | 0 | `W4-Pilot1` | Physical iPhone Wi-Fi<->cellular owner pilot |
 | `B-03` | `hermes_parity_replacement` | `software_hermes` | `live_verified` | `integration_tested` | 1 | `W3-UI` | Isolated live verification |
-| `B-04` | `hermes_parity_replacement` | `software_hermes` | `live_verified` | `integration_tested` | 1 | `W2-B2` | Isolated live runtime verification |
+| `B-04` | `hermes_parity_replacement` | `software_hermes` | `live_verified` | `live_verified` | 2 | `W2-B2` | — |
 | `B-05` | `hermes_parity_replacement` | `software_hermes` | `live_verified` | `integration_tested` | 2 | `W3-Live` | Isolated live runtime hook verification |
 | `B-06` | `hermes_parity_replacement` | `software_hermes` | `implemented` | `implemented` | 0 | `W3-UI` | Wait for other agent handoff on Markdown.tsx/Composer.tsx |
 | `B-07` | `hermes_parity_replacement` | `software_hermes` | `live_verified` | `integration_tested` | 1 | `W3-Live` | Isolated live Settings->Providers browser check |

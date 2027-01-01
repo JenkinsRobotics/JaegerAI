@@ -4,7 +4,7 @@ import { ListChecks, ChevronDown, FileDiff, Layers, Database, Ellipsis, Globe, P
 
 import type { PanelId } from '../registry/panels.ts';
 
-export const View = createContext<{sideOpen:boolean;overviewOpen:boolean;terminalOpen:boolean;worldviewOpen?:boolean;rail:boolean;wide:boolean;toggleRail:()=>void;toggleOverview:()=>void;toggleWorldview?:()=>void;openPanel?:(panelId:PanelId,revealPath?:string)=>void;chatToggle:number;sidebar:()=>void; terminal:()=>void; layouts:()=>void; settings:()=>void; sessions:HTMLDivElement|null} | null>(null);
+export const View = createContext<{splitOpen:boolean;setSplitOpen:(open:boolean)=>void;sideOpen:boolean;overviewOpen:boolean;terminalOpen:boolean;worldviewOpen?:boolean;rail:boolean;wide:boolean;toggleRail:()=>void;toggleOverview:()=>void;toggleWorldview?:()=>void;openPanel?:(panelId:PanelId,revealPath?:string)=>void;chatToggle:number;sidebar:()=>void; terminal:()=>void; layouts:()=>void; settings:()=>void; sessions:HTMLDivElement|null} | null>(null);
 export function PanelActions({label='More options',sidebar,sideOpen,setup,context,review,tasks,pending,attention}:{
   context?:()=>void;review?:()=>void;tasks?:()=>void;pending?:boolean;attention?:boolean;setup?:()=>void;label?:string;sidebar?:()=>void;sideOpen?:boolean}) {
   const view = useContext(View);
@@ -64,7 +64,8 @@ export function PanelActions({label='More options',sidebar,sideOpen,setup,contex
     </button>
     {open && createPortal(<div ref={menu} id={id} className="nx-chat-more-menu nx-panel-menu" role="menu" aria-label={label}>
       <span>VIEW</span>
-      <button role="menuitem" onClick={()=>choose(sidebar ?? view.toggleOverview)}><PanelRight/>Overview sidebar{(sideOpen??(view.overviewOpen||view.sideOpen))&&<span style={{marginLeft:'auto'}}>✓</span>}</button>
+      <button role="menuitem" onClick={()=>choose(sidebar ?? view.toggleOverview)}><PanelRight/>Right sidebar{(sideOpen??(view.overviewOpen||view.sideOpen))&&<span style={{marginLeft:'auto'}}>✓</span>}</button>
+      {view.openPanel && <button role="menuitem" onClick={()=>choose(() => view.openPanel?.('browser'))}><Globe/>Watch browser</button>}
       <button role="menuitem" onClick={()=>choose(view.terminal)}><SquareTerminal/>Terminal{view.terminalOpen&&<span style={{marginLeft:'auto'}}>✓</span>}</button>
       {view.toggleWorldview && <button role="menuitem" data-action="worldview" onClick={()=>choose(view.toggleWorldview!)}><Globe/>Worldview{view.worldviewOpen&&<span style={{marginLeft:'auto'}}>✓</span>}</button>}
       <hr/>

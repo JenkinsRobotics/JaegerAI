@@ -1,7 +1,10 @@
 // The transcript: history, the reply being streamed (reasoning collapsed, tool cards, markdown), failed rows with Retry,
 // a thinking indicator while the first token is awaited, auto-follow near the bottom and a "Jump to latest" button.
-import { memo, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
-import { Check, ChevronDown, ChevronRight, Copy, CornerUpLeft, FileDiff, PanelRight, RotateCcw, RotateCw, SmilePlus, Wrench } from 'lucide-react';
+import { useLocalBrowser } from './SplitBrowser.tsx';
+import { View } from '../layout-editor/PanelActions.tsx';
+import { WorkerResult } from './WorkerTrace.tsx';
+import { Fragment, memo, useContext, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
+import { ChevronDown, ChevronRight, CornerUpLeft, PanelRight, RotateCw, SmilePlus, Wrench } from 'lucide-react';
 import { useTranscriptJump } from './useTranscriptJump.ts';
 import { Markdown } from './Markdown.tsx';
 import { RequestCard } from './RequestCard.tsx';
@@ -9,13 +12,13 @@ import { CoordinationCard } from './CoordinationCard.tsx';
 import { parseCoordinationMetadata } from './coordination-model.ts';
 import { summarize } from './format.ts';
 import { extractToolFiles, formatToolArgs, formatToolDuration, hasDisplayArgs } from './tool-card-model.ts';
-import type { MessageReactionEntry, RequestDecision, SessionDiffInfo, SubagentRun } from '../gateway/index.ts';
+import type { Gateway, MessageReactionEntry, RequestDecision, SessionDiffInfo, SubagentRun } from '../gateway/index.ts';
 import { AgentBlobAvatar } from './AgentBlobAvatar.tsx';
 import { GroupTypingStrip } from './GroupRoomControls.tsx';
-import { summarizeAlertPill } from './routine-filter.ts';
+import { AlertPillRow, CheckpointPill, CopyMeta, ModelReceipt } from './ReplyDetails.tsx';
 import { groupTranscriptRows } from './handoffs.ts';
 import { GroupedHandoffPill, LiveWorkingPill, SingleHandoffPill } from './HandoffIndicators.tsx';
-import { isWorkspaceFileTool, resolveTurnCheckpointBadge, type TurnCheckpointBadge } from './live-plan.ts';
+import { isWorkspaceFileTool, latestEditRowId, resolveTurnCheckpointBadge, type TurnCheckpointBadge } from './live-plan.ts';
 import type { ChatRow, ChatState, MessageRow, OpenRequest, ReplyDraft, ReplyRow, ToolCall } from './state.ts';
 
 const NEAR_BOTTOM = 2;
@@ -62,7 +65,10 @@ export function Transcript({
   onRespond,
   onOpenActivity,
   activeSubagents = [],
+  completedWorkers = [],
+  workerGateway,
   onStopSubagent,
+  onInspectWorkers,
   onOpenAgents,
   sessionDiff,
   onOpenReview,
@@ -79,6 +85,9 @@ export function Transcript({
   onRespond?: (requestId: string, decision: RequestDecision, value?: string, selectedIds?: string[]) => void;
   onOpenActivity?: () => void;
   activeSubagents?: readonly SubagentRun[];
+  completedWorkers?: readonly SubagentRun[];
+  workerGateway?: Gateway;
+  onInspectWorkers?: () => void;
   onStopSubagent?: (agentId: string) => void;
   onOpenAgents?: () => void;
   sessionDiff?: SessionDiffInfo | null;
@@ -288,16 +297,8 @@ export function Transcript({
 
   const thinking = state.pending && !state.pending.answer && !state.pending.reasoning && state.pending.tools.length === 0;
   const segments = groupTranscriptRows(state.rows);
-  let latestAssistantRowId: string | null = null;
-  if (!state.pending) {
-    for (let i = state.rows.length - 1; i >= 0; i--) {
-      const r = state.rows[i];
-      if (r.kind === 'reply' || (r.kind === 'message' && r.role === 'assistant' && r.classification !== 'alert')) {
-        latestAssistantRowId = r.id;
-        break;
-      }
-    }
-  }
+  const editRowId = !state.pending && sessionDiff?.sessionId === state.sessionId
+    ? latestEditRowId(state.rows, sessionDiff) : null;
 
   return (
     <div className="nx-chat-transcript-wrap">
@@ -316,13 +317,15 @@ export function Transcript({
             }
             const checkpoint = resolveTurnCheckpointBadge(
               seg.row,
-              seg.row.id === latestAssistantRowId,
+              seg.row.id === editRowId,
               sessionDiff,
             );
+            const parent = seg.row.kind === 'reply' ? seg.row.requestId :
+              seg.row.kind === 'message' && seg.row.role === 'assistant' ? seg.row.metadata?.request_id : null;
             return (
+              <Fragment key={seg.row.id}>
               <RowView
                 agentName={agentName}
-                key={seg.row.id}
                 row={seg.row}
                 onRetry={onRetry}
                 onOpenActivity={onOpenActivity}
@@ -335,11 +338,14 @@ export function Transcript({
                 onReplyTo={onReplyTo}
                 onToggleReaction={onToggleReaction}
               />
+              {typeof parent === 'string' && completedWorkers.filter(w => w.parentRequest === parent)
+                .map(run => <WorkerResult key={run.agentId} run={run} gateway={workerGateway} />)}
+              </Fragment>
             );
           })}
           {state.pending ? <ReplyView agentName={agentName} reply={draftToReply(state.pending)} streaming onRetry={onRetry} onOpenReview={onOpenReview} onPopOutCode={onPopOutCode} /> : null}
           {state.openRequest && onRespond ? <RequestCard request={state.openRequest} onRespond={onRespond} /> : null}
-          {activeSubagents.length > 0 ? <LiveWorkingPill subagents={activeSubagents} onStop={onStopSubagent} onInspect={onOpenAgents} /> : null}
+          {activeSubagents.length > 0 ? <LiveWorkingPill subagents={activeSubagents} onStop={onStopSubagent} onInspect={onInspectWorkers} /> : null}
           {state.groupTyping.length > 0 ? (
             <GroupTypingStrip typingAgents={state.groupTyping} />
           ) : thinking ? (
@@ -362,97 +368,6 @@ function EmptyTranscript() {
 
 function draftToReply(draft: ReplyDraft): ReplyRow {
   return { kind: 'reply', id: `reply:${draft.requestId}`, requestId: draft.requestId, answer: draft.answer, reasoning: draft.reasoning, tools: draft.tools, status: 'complete' };
-}
-
-function formatTime(ms?: number): string {
-  if (!ms) return '';
-  try {
-    return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  } catch {
-    return '';
-  }
-}
-
-function CopyMeta({ text, createdAt }: { text: string; createdAt?: number }) {
-  const [copied, setCopied] = useState(false);
-  const time = formatTime(createdAt);
-  const copy = () => {
-    if (!text) return;
-    navigator.clipboard?.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    }).catch(() => {});
-  };
-  return (
-    <div className="nx-chat-meta">
-      {time ? <span className="nx-chat-meta-time">{time}</span> : null}
-      {text ? (
-        <button type="button" className="nx-chat-meta-copy" onClick={copy} aria-label="Copy message">
-          {copied ? <><Check size={12} />Copied</> : <><Copy size={12} />Copy</>}
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
-function AlertPillRow({ row, onOpenActivity }: { row: MessageRow; onOpenActivity?: () => void }) {
-  const info = summarizeAlertPill(row.content, row.metadata);
-  return (
-    <div className="nx-chat-row nx-chat-row-system" data-message-id={row.id}>
-      <details className="nx-chat-system-pill">
-        <summary>
-          <span className="nx-chat-pill-dot nx-chat-pill-dot-alert" aria-hidden="true" />
-          <span className="nx-chat-pill-status">{info.status}</span>
-          <span className="nx-chat-pill-title">{info.title}</span>
-          {onOpenActivity ? (
-            <button type="button" className="nx-chat-pill-link" onClick={(e) => { e.preventDefault(); onOpenActivity(); }}>
-              View in Activity
-            </button>
-          ) : null}
-        </summary>
-        {info.preview ? <div className="nx-chat-system-pill-body">{info.preview}</div> : null}
-      </details>
-    </div>
-  );
-}
-
-/* handoffs rendered via HandoffIndicators */
-
-function CheckpointPill({
-  badge,
-  onOpenReview,
-  onOpenRewind,
-}: {
-  badge: TurnCheckpointBadge;
-  onOpenReview?: () => void;
-  onOpenRewind?: (checkpointId?: string) => void;
-}) {
-  const shortId = badge.checkpointId ? badge.checkpointId.slice(0, 10) : null;
-  const diffLabel =
-    badge.changedFilesCount > 0
-      ? `View diff (${badge.changedFilesCount} ${badge.changedFilesCount === 1 ? 'file' : 'files'})`
-      : 'View diff';
-  const revertLabel =
-    badge.changedFilesCount > 0
-      ? `Revert ${badge.changedFilesCount} ${badge.changedFilesCount === 1 ? 'file' : 'files'}`
-      : 'Revert changes';
-  return (
-    <div className="jg-checkpoint-bar" role="group" aria-label="Turn checkpoint actions">
-      {shortId ? <span className="jg-checkpoint-id">ckpt {shortId}</span> : null}
-      {onOpenReview ? (
-        <button type="button" className="jg-ckpt-btn" onClick={onOpenReview}>
-          <FileDiff size={12} aria-hidden="true" />
-          <span>{diffLabel}</span>
-        </button>
-      ) : null}
-      {onOpenRewind ? (
-        <button type="button" className="jg-ckpt-btn jg-ckpt-warn" onClick={() => onOpenRewind(badge.checkpointId)}>
-          <RotateCcw size={12} aria-hidden="true" />
-          <span>{revertLabel}</span>
-        </button>
-      ) : null}
-    </div>
-  );
 }
 
 const RowView = memo(function RowView({
@@ -565,6 +480,7 @@ const RowView = memo(function RowView({
             <img className="nx-chat-assistant-avatar" src="jaeger-mark.svg" alt="" width={24} height={24} />
           )}
           <span className="nx-chat-assistant-name">{rowSpeaker}</span>
+          <ModelReceipt value={meta?.model_receipt} />
           {rowRole ? <span className="nx-chat-meta-time">{rowRole}</span> : null}
           {isGroup && onReplyTo ? (
             <span className="nx-chat-msg-quick-actions">
@@ -607,7 +523,7 @@ const RowView = memo(function RowView({
             <span className="nx-chat-reply-ref-text">{String(replyMeta.excerpt || '')}</span>
           </button>
         ) : null}
-        {row.error ? <div className="nx-chat-inline-error">{row.error}</div> : null}
+        {row.error && row.error !== row.content ? <div className="nx-chat-inline-error">{row.error}</div> : null}
         {row.thinking ? <Reasoning text={row.thinking} /> : null}
         {row.tools?.length ? (
           <div className="nx-chat-tools">
@@ -707,6 +623,7 @@ const RowView = memo(function RowView({
 });
 
 function retryable(row: ChatRow): boolean {
+  if (row.kind !== 'message' && row.retryable === false) return false;
   return row.kind === 'failed' ? Boolean(row.prompt) : row.kind === 'reply' && row.status === 'failed' && Boolean(row.prompt);
 }
 
@@ -748,6 +665,7 @@ function ReplyView({
       <div className="nx-chat-assistant-head">
         <img className="nx-chat-assistant-avatar" src="jaeger-mark.svg" alt="" width={24} height={24} />
         <span className="nx-chat-assistant-name">{agentName}</span>
+        <ModelReceipt value={reply.modelReceipt} />
       </div>
       {reply.reasoning ? <Reasoning text={reply.reasoning} open={streaming && !reply.answer} /> : null}
       {reply.tools.length ? (
@@ -755,10 +673,10 @@ function ReplyView({
           {reply.tools.map((tool) => <ToolCard key={tool.callId} tool={tool} onOpenReview={onOpenReview} />)}
         </div>
       ) : null}
-      {reply.answer ? <Markdown text={reply.answer} streaming={streaming} onPopOut={onPopOutCode} /> : null}
+      {reply.answer && reply.answer !== reply.error ? <Markdown text={reply.answer} streaming={streaming} onPopOut={onPopOutCode} /> : null}
       {streaming ? <span className="nx-chat-caret" aria-hidden="true" /> : null}
       {!streaming && checkpoint ? <CheckpointPill badge={checkpoint} onOpenReview={onOpenReview} onOpenRewind={onOpenRewind} /> : null}
-      {!streaming && reply.answer ? <CopyMeta text={reply.answer} /> : null}
+      {!streaming && reply.answer && reply.answer !== reply.error ? <CopyMeta text={reply.answer} /> : null}
       {reply.error ? (
         <div className="nx-chat-reply-error" role="alert">
           <span>{reply.error}</span>
@@ -773,6 +691,10 @@ function ReplyView({
 export function ToolCard({ tool, onOpenReview }: { tool: ToolCall; onOpenReview?: () => void }) {
   const [expanded, setExpanded] = useState(false);
   const label = tool.status === 'running' ? 'Running' : tool.status === 'error' ? 'Failed' : 'Done';
+  const view = useContext(View);
+  const localBrowser = useLocalBrowser();
+  const watch = ['open_in_browser', 'supervised_browser'].includes(tool.tool)
+    ? localBrowser ?? (view?.openPanel ? () => view.openPanel?.('browser') : undefined) : undefined;
   const showPopOut = Boolean(onOpenReview && isWorkspaceFileTool(tool.tool));
   const argsSummary = hasDisplayArgs(tool.args)
     ? summarize(tool.args)
@@ -806,6 +728,9 @@ export function ToolCard({ tool, onOpenReview }: { tool: ToolCall; onOpenReview?
           {tool.status !== 'running' && tool.output ? <span className="nx-chat-tool-detail">{summarize(tool.output)}</span> : null}
           {tool.status !== 'running' && !tool.output && tool.error ? <span className="nx-chat-tool-detail nx-chat-tool-error-inline">{summarize(tool.error)}</span> : null}
         </button>
+        {watch && <button type="button" className="jg-popout-btn" onClick={watch}>
+          <PanelRight size={11} aria-hidden="true" /> Watch browser
+        </button>}
         {showPopOut ? (
           <button type="button" className="jg-popout-btn" onClick={onOpenReview} aria-label={'Inspect ' + tool.tool + ' in right panel'}>
             <PanelRight size={11} aria-hidden="true" />

@@ -15,13 +15,13 @@ Standalone skill frontmatter parser, validator, versioned history store, and key
 - `src/jaeger_skills/progressive_loader.py`
 - `src/jaeger_skills/plugin_catalog.py`
 - `src/jaeger_skills/plugin_lifecycle.py`
-- `catalog/`: curated, pinned, reviewed plugin catalog YAML entries and `removed.yaml` kill list.
+- `src/jaeger_skills/catalog/`: curated, pinned, reviewed plugin catalog YAML entries and `removed.yaml` kill list.
 - `tests/`: package unit tests.
 - `pyproject.toml`: package metadata and declared dependencies.
 
 ## Public API
 
-Exported from `jaeger_skills` (`__all__`, 91 names): `WorkspaceSkillStore`, `SkillIndexEntry`, `SkillRetrievalResult`, `UnifiedSkillIndex`, `ProgressiveSkillLoader`, `PluginCatalogGate`, `PluginLifecycleManager`.
+Exported from `jaeger_skills` (`__all__`, 93 names): `WorkspaceSkillStore`, `SkillIndexEntry`, `SkillRetrievalResult`, `UnifiedSkillIndex`, `ProgressiveSkillLoader`, `PluginCatalogGate`, `PluginLifecycleManager`.
 
 ## Dependencies and boundaries
 

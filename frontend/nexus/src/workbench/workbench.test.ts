@@ -251,3 +251,36 @@ test('folding projects a drawer and unfolding re-docks a saved stacked inspector
   const terminal = toggleTerminalPanel(base);
   assert.equal(resolveResponsiveTree(terminal, 1440, 900), terminal.root);
 });
+
+test('folded panel selection follows the latest explicit action across groups and reload', () => {
+  const initial = applyTemplate(defaultWorkbenchState(), 'default');
+  const active = (state: typeof initial, width = 820) => {
+    const side = listGroups(resolveResponsiveTree(state, width, 850))[1];
+    return side.tabs.find(t => t.instanceId === side.activeTabId)?.panelId;
+  };
+  const term = openPanelInSideGroup(initial, 'terminal');
+  assert.equal(active(term), 'terminal');
+  const files = openPanelInSideGroup(term, 'files');
+  assert.equal(active(files), 'files');
+  const browser = openPanelInSideGroup(files, 'browser');
+  assert.equal(active(browser), 'browser');
+  const again = openPanelInSideGroup(browser, 'terminal');
+  assert.equal(active(parseWorkbenchState(JSON.stringify(again))!, 390), 'terminal');
+  const closed = closeTab(again, 'group-responsive-secondary', findGroupWithPanel(again.root, 'terminal')!.activeTabId);
+  assert.equal(active(closed), 'browser');
+});
+
+test('split chat reserves both chat widths and uses a drawer when the dock cannot fit', () => {
+  const desktop = openPanelInSideGroup(defaultWorkbenchState(), 'browser');
+  const tight = resolveResponsiveTree(desktop, 855, 750, undefined, true);
+  assert.equal(tight.id, 'split-responsive-drawer');
+  for (const width of [1010, 1100, 1174, 1390]) {
+    const view = resolveResponsiveTree(desktop, width, 820, 0.32, true);
+    assert.equal(view.kind, 'split');
+    if (view.kind === 'split') {
+      assert.notEqual(view.id, 'split-responsive-drawer');
+      assert.ok(view.ratio * width >= 681, 'both chats must fit');
+      assert.ok((1 - view.ratio) * width >= 325, 'browser plus divider must fit');
+    }
+  }
+});

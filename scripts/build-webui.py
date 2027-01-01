@@ -5,7 +5,8 @@ Hermes-derived workbench that used to live under ``frontend/web`` is gone.
 The build copies the sources into a temporary staging tree inside the cache
 (so the development ``node_modules`` symlink never reaches the product),
 installs dependencies from ``package-lock.json`` with ``npm ci``, runs
-``npm run build`` and publishes ``dist`` twice:
+``npm run build`` and publishes the build to both locations by default.
+CI uses --cache-only to leave the checkout untouched.
 
 * ``<checkout>/frontend/nexus/dist`` — the default the Gateway reads for
   ``JAEGER_WEBUI_DIR``;
@@ -68,7 +69,7 @@ def publish(dist: Path, target: Path) -> None:
         shutil.rmtree(previous, ignore_errors=True)
 
 
-def build(*, verify: bool = False) -> tuple[Path, Path]:
+def build(*, verify: bool = False, cache_only: bool = False) -> tuple[Path, Path]:
     cache = webui_cache().resolve()
     if cache == ROOT or ROOT in cache.parents:
         raise ValueError("Jaeger WebUI builds must use a cache outside the checkout.")
@@ -104,6 +105,8 @@ def build(*, verify: bool = False) -> tuple[Path, Path]:
         pointer = stage / "current"
         pointer.write_text(installed.name + "\n", encoding="utf-8")
         os.replace(pointer, cache / "current")
+        if cache_only:
+            return installed / "dist", installed / "dist"
         publish(dist, NEXUS / "dist")
     return installed / "dist", NEXUS / "dist"
 
@@ -114,9 +117,12 @@ def main() -> int:
         "--verify", action="store_true",
         help="Run the Nexus test suite (npm test) in the clean staging tree before building and activating.",
     )
+    parser.add_argument(
+        "--cache-only", action="store_true", help="Leave the checkout unchanged and use only the external build."
+    )
     args = parser.parse_args()
     try:
-        installed, webui_dir = build(verify=args.verify)
+        installed, webui_dir = build(verify=args.verify, cache_only=args.cache_only)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f"Jaeger WebUI build failed: {error}", file=sys.stderr)
         return 1

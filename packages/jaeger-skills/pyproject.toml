@@ -12,3 +12,6 @@ dependencies = ["jaeger-contracts", "pyyaml>=6.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+jaeger_skills = ["catalog/entries/*.yaml", "catalog/removed.yaml"]

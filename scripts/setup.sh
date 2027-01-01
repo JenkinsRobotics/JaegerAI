@@ -248,7 +248,7 @@ fi
 # Nexus is the only web UI: scripts/build-webui.py stages frontend/nexus in the
 # external JAEGER_UI_CACHE, runs npm ci + npm run build and publishes dist.
 if [[ "$PROFILE" == "full" && "$SKIP_UI" == "0" ]]; then
-  "${PY}" -B "${REPO_ROOT}/scripts/build-webui.py"
+  "${PY}" -B "${REPO_ROOT}/scripts/build-webui.py" --cache-only
 fi
 
 echo "[jaeger-setup] Running jaeger doctor..."

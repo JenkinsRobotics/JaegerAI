@@ -150,11 +150,14 @@ def test_master_registry_validates_all_receipts_integrity_and_weights() -> None:
         }:
             assert len(rcpts) >= 1
 
-    assert checked_receipts >= 5
-    assert scores["receipt_summary"]["unique_verified_receipts"] == 5
+    room = next(req for req in data["requirements"] if req["id"] == "B-04")
+    assert room["maturity_ops"] == "live_verified"
+    assert "docs/evidence/receipts/rcpt_rc_group_review.json" in room["verification_receipts"]
+    assert checked_receipts >= 6
+    assert scores["receipt_summary"]["unique_verified_receipts"] == 6
     etb = scores["evidence_tier_breakdown"]
     assert etb["receipts_by_tier"]["gateway_api_integration"] == 1
-    assert etb["receipts_by_tier"]["conversational_model_execution"] == 3
+    assert etb["receipts_by_tier"]["conversational_model_execution"] == 4
     assert etb["receipts_by_tier"]["production_verification"] == 1
     assert sum(etb["requirements_by_highest_passing_tier"].values()) == len(data["requirements"])
     md = scorer.render_dashboard_markdown(data, scores)
@@ -173,8 +176,8 @@ def test_master_registry_validates_all_receipts_integrity_and_weights() -> None:
     assert pp["phases"]["3"]["total"] == 6
     assert pp["phases"]["4"]["total"] == 2
     # Existing A-E / M scores are never inflated by Project Presence additive checks
-    assert scores["categories"]["B"]["ops_pct"] == 51.9
-    assert scores["qualification_tracks"]["software_hermes"]["ops_pct"] == 62.53
+    assert scores["categories"]["B"]["ops_pct"] == 53.1
+    assert scores["qualification_tracks"]["software_hermes"]["ops_pct"] == 62.81
 
 
 def test_scorer_rejects_inflated_ops_credit_without_runtime_verification(tmp_path: Path) -> None:

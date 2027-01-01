@@ -61,3 +61,30 @@ test('startup honors start_view=new and allows sending immediately on blank New 
   assert.equal(sentTo, 'sess_new_1');
   await ctrl.dispose();
 });
+
+test('reload resumes only a visible chat and respects explicit blank requests', async () => {
+  for (const [id, blank, expected] of [
+    ['other', false, 'other'], ['deleted', false, null], ['hidden', false, null], ['other', true, null],
+  ] as const) {
+    const gw = makeGateway([fakeSession({sessionId:'other',isGroup:true}), fakeSession({sessionId:'hidden',archived:true})], 'new');
+    const ctrl = new ChatController(gw, {resumeSessionId:id, startBlank:blank, healthIntervalMs:0});
+    await ctrl.start();
+    assert.equal(ctrl.getState().sessionId,expected);
+    await ctrl.dispose();
+  }
+});
+
+test('a connection event during startup cannot replace the initial session list before restoration', async () => {
+  const gw = makeGateway([], 'new');
+  let emit!: Parameters<Gateway['onEvent']>[0];
+  gw.onEvent = fn => { emit = fn; return () => {}; };
+  const pending: Array<(sessions: SessionSummary[]) => void> = [];
+  gw.listSessions = () => new Promise(resolve => pending.push(resolve));
+  const ctrl = new ChatController(gw, {resumeSessionId:'saved', healthIntervalMs:0});
+  const starting = ctrl.start();
+  emit({type:'connection',state:'open'});
+  pending[0]([fakeSession({sessionId:'saved'})]);
+  await starting;
+  assert.equal(ctrl.getState().sessionId, 'saved');
+  await ctrl.dispose();
+});

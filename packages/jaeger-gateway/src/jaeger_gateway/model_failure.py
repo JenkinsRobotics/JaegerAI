@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
 from urllib.error import URLError
 
 from jaeger_loop import RecoveryInterruptedError
 from jaeger_models import FallbackReason, classify_provider_error
-
 from jaeger_models.http_transport import ModelCallCancelled
 
 from .stream import StaleWriterError
@@ -18,6 +18,9 @@ _MESSAGES = {
     "offline_vision": "Image analysis is unavailable for offline tasks. Send the request as text.",
 
     "model_unavailable": "The selected model is unavailable. Install it or choose an available model in Settings.",
+    "gemini_service_disabled": "The Gemini API service is disabled in the Google Cloud project for this OAuth client. Ask the project owner to enable the service.",
+    "ultra_method_missing": "Google sign-in succeeded, but Ultra chat returned 404. Confirm Jaeger’s access with Google, then use Check allowance in Settings → Providers.",
+    "plan_denied": "Google denied this Ultra request. Check plan eligibility for both the connected account and the app.",
     "credentials": "The provider rejected access. Check your credentials and model permissions in Settings.",
     "rate_limit": "The provider rate limit was reached. Wait before retrying.",
     "provider_offline": "The model provider is offline. Check the connection or start the local service, then retry.",
@@ -44,7 +47,23 @@ def failure(code: str) -> dict[str, Any]:
 
 
 def provider_failure(exc: Exception) -> dict[str, Any]:
+    from jaeger_models.ultra_allowance import UltraAllowanceExhausted
+    from jaeger_models.ultra_interactions import PlanAccessDenied
+
+    if isinstance(exc, PermissionError) and "Capability tier 'private-only' requires a local model" in str(exc):
+        return failure("local_model_required")
     cause = exc.__cause__ or exc
+    if isinstance(cause, UltraAllowanceExhausted):
+        message = "Your Google AI Ultra monthly allowance is used up."
+        if cause.reset_at is not None:
+            reset = datetime.fromtimestamp(cause.reset_at).astimezone()
+            message += f" It resets on {reset:%b %d, %Y at %I:%M %p %Z}."
+        else:
+            message += " Google did not report a reset time. Use Check allowance in Settings → Providers."
+        return {**failure("quota"), "error_code": "ultra_allowance_exhausted", "content": message,
+                "error": message, "reset_at": cause.reset_at}
+    if isinstance(cause, PlanAccessDenied) and cause.reason in {"plan_denied", "gemini_service_disabled", "ultra_method_missing"}:
+        return failure(cause.reason)
     text = str(exc)
     status = getattr(cause, "code", None) or getattr(exc, "status_code", None)
     reason = classify_provider_error(

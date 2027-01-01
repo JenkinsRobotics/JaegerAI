@@ -64,3 +64,10 @@ test('All destinations and panels have unique IDs and valid definitions', () => 
   assert.ok(ADD_MENU_PANELS.some((p) => p.id === 'avatar'));
   assert.ok(COMMAND_REGISTRY.length >= 6);
 });
+
+test('Phone drawer keeps the chosen order without hiding essential pages or duplicating More', async () => {
+  const {phoneMenu} = await import('./destinations.ts')
+  const order = phoneMenu(phoneTabs(['work','market','chat','more','settings'])).map(d => d.id)
+  assert.deepEqual(order, ['work','market','chat','home','agents'])
+  assert.deepEqual(phoneMenu(phoneTabs(null)), CORE_DESTINATIONS)
+})

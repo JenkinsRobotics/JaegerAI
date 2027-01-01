@@ -1,3 +1,4 @@
+import {providerName} from '../gateway/modelCatalog.ts';
 import type {ModelInfo} from '../gateway/index.ts';
 export type Attachment={name:string;body:string};
 export function safeLink(input:string){
@@ -27,7 +28,7 @@ export function rankModels(models:ModelInfo[],query:string,provider:string,recen
   }
   const score=(m:ModelInfo)=>order==='coding'||order==='everyday'?m.scores?.[order]??-Infinity:0;
   const filtered=models.filter(m=>(!provider||m.provider===provider)&&(!favorites||favorites.includes(m.id))&&
-    `${m.label} ${m.id} ${m.provider??''} ${m.providerLabel??''}`.toLowerCase().includes(query.trim().toLowerCase()));
+    `${m.label} ${m.id} ${m.provider??''} ${m.providerLabel??''} ${providerName(m)}`.toLowerCase().includes(query.trim().toLowerCase()));
   if(order==='curated')return filtered;
   return filtered.sort((a,b)=>score(b)-score(a)||rank(a.id)-rank(b.id)||a.label.localeCompare(b.label));
 }

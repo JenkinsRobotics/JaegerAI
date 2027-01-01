@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent } from 'react';
+import {bindings,setBinding} from '../chat/shortcutOverrides.ts';
 import type { TabProps } from './shared';
 import { platformFor, shortcutList } from '../chat/shortcuts.ts';
 
@@ -11,7 +12,7 @@ function groups(): Record<string, Binding[]> {
     Chat: shortcutList(os).map(({shortcut, label, keys}) => ({
       id: shortcut,
       label: shortcut === 'toggle-help' ? 'Show or hide shortcut help' : label,
-      keys: shortcut === 'new-chat' && mac ? [keys, '⌃⌘N'] : [keys],
+      keys: shortcut === 'new-chat' && mac && bindings()['new-chat']===undefined ? [keys, '⌃⌘N'] : [keys],
       fixed: shortcut === 'stop',
     })),
     Composer: [
@@ -19,7 +20,7 @@ function groups(): Record<string, Binding[]> {
       {id:'newline', label:'Insert a line break', keys:['Shift+Enter'], fixed:true},
     ],
     Workspace: [
-      {id:'layouts', label:'Toggle layout editor', keys:[mac ? '⇧⌘\\' : 'Ctrl+Shift+\\']},
+      {id:'layouts', fixed:true, label:'Toggle layout editor', keys:[mac ? '⇧⌘\\' : 'Ctrl+Shift+\\']},
       {id:'customize', label:'Customize the focused status bar', keys:['Shift+F10'], fixed:true},
     ],
     'Command palette': [
@@ -35,7 +36,7 @@ export default function Page({gateway, open: _open}: TabProps) {
   const [expanded, expand] = useState(false);
   const [folded, fold] = useState<Record<string, boolean>>({});
   const [capture, record] = useState('');
-  const [pending, wait] = useState(false);
+  const [,changed]=useState(0);
   const [notice, report] = useState('');
   const needle = query.trim().toLowerCase();
   const categories = groups();
@@ -44,28 +45,14 @@ export default function Page({gateway, open: _open}: TabProps) {
     [row.label, row.id, name, ...row.keys].some(value => value.toLowerCase().includes(needle))
   )})).filter(group => group.rows.length);
 
-  async function change(action: 'rebind' | 'clear' | 'reset-all', input?: Record<string, unknown>) {
+  function change(action: 'rebind' | 'clear' | 'reset-all', input?: {id:string;combo?:string}) {
     record('');
-    if (pending) return;
-    const settings = (gateway as TabProps['gateway'] & {
-      settings?: {action(tab: string, action: string, input?: Record<string, unknown>): Promise<Record<string, unknown>>};
-    })?.settings;
-    if (!settings?.action) {
-      report('Shortcut editing is unavailable in this client.');
-      return;
-    }
-    wait(true);
-    report('Checking shortcut support…');
     try {
-      const result = await settings.action('keybinds', action, input);
-      // The running Nexus listeners are fixed. Never present a requested chord as active.
-      report(result?.ok === true && result.applied === true
-        ? 'The gateway confirmed the change. This view shows the built-in shortcuts.'
-        : 'Shortcut editing is unavailable. Showing built-in shortcuts.');
-    } catch {
-      report('Could not confirm the change. Showing built-in shortcuts.');
-    } finally {
-      wait(false);
+      setBinding(action==='reset-all'?undefined:input?.id,input?.combo);
+      changed(n=>n+1);
+      report('Shortcuts saved on this device.');
+    } catch(error) {
+      report(error instanceof Error ? error.message : 'Could not save the shortcut on this device.');
     }
   }
 
@@ -76,7 +63,7 @@ export default function Page({gateway, open: _open}: TabProps) {
     if (event.key === 'Escape') { record(''); report(''); return; }
     if (event.repeat || event.nativeEvent.isComposing || /^(Shift|Control|Alt|Meta|Dead|Process|Unidentified)$/.test(event.key)) return;
     const key = event.key === ' ' ? 'Space' : event.key.length === 1 ? event.key.toUpperCase() : event.key;
-    const combo = [event.ctrlKey && 'Ctrl', event.altKey && 'Alt', event.shiftKey && 'Shift', event.metaKey && 'Meta', key].filter(Boolean).join('+');
+    const combo = [event.ctrlKey && 'Ctrl', event.metaKey && 'Meta', event.altKey && 'Alt', event.shiftKey && 'Shift', key].filter(Boolean).join('+');
     const conflict = all.find(row => row.id !== id && row.keys.some(keys =>
       keys.replace('⌃','Ctrl+').replace('⇧','Shift+').replace('⌘','Meta+') === combo));
     if (conflict) {
@@ -88,7 +75,7 @@ export default function Page({gateway, open: _open}: TabProps) {
 
   return <section>
     <h2>Keyboard shortcuts</h2>
-    <p>Browse built-in shortcuts. Select a key to request a change, or press Esc to cancel. Chat shortcuts work in the chat pane.</p>
+    <p>Chat shortcuts are saved on this device. Select a key to change it, or press Esc to cancel. Chat shortcuts work in the chat pane.</p>
     <input type="search" aria-label="Search shortcuts" placeholder="Search shortcuts" value={query}
       onChange={event => search(event.target.value)} />
     <p role="status">{notice}</p>
@@ -108,11 +95,11 @@ export default function Page({gateway, open: _open}: TabProps) {
             return <div className="ns-line" key={id}>
               <div><strong>{label}</strong></div>
               {fixed ? caps : <div>
-                <button type="button" disabled={pending} aria-label={`Rebind ${label}`} aria-pressed={capture === id}
+                <button type="button" aria-label={`Rebind ${label}`} aria-pressed={capture === id}
                   onClick={event => {event.currentTarget.focus(); report(''); record(capture === id ? '' : id);}}
                   onBlur={() => {if (capture === id) {record(''); report('');}}}
                   onKeyDown={event => keydown(event, id)}>{capture === id ? 'Press a shortcut…' : caps}</button>{' '}
-                <button type="button" disabled={pending} aria-label={`Clear ${label}`}
+                <button type="button" aria-label={`Clear ${label}`}
                   onClick={() => void change('clear', {id})}>Clear</button>
               </div>}
             </div>;
@@ -120,6 +107,6 @@ export default function Page({gateway, open: _open}: TabProps) {
         </section>;
       })}
     </div>}
-    <button type="button" disabled={pending} onClick={() => void change('reset-all')}>Reset all shortcuts</button>
+    <button type="button" onClick={() => void change('reset-all')}>Reset all shortcuts</button>
   </section>;
 }

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
 import sys
@@ -12,6 +14,7 @@ from typing import Any
 from jaeger_contracts import ToolResult
 
 from .inline_checks import inline_check
+from .read_budget import ReadBudget
 from .task_evidence import TaskEvidence
 from .verification_commands import (
     missing_pytest,
@@ -23,6 +26,38 @@ from .verification_commands import (
 )
 
 logger = logging.getLogger(__name__)
+
+def _tool_call_signature(name: str, arguments: Mapping[str, Any] | None) -> str:
+    """Hash tool name + canonical JSON arguments for repeating-cycle detection."""
+    try:
+        payload = json.dumps(dict(arguments or {}), sort_keys=True, default=str, separators=(",", ":"))
+    except (TypeError, ValueError):
+        payload = repr(arguments)
+    digest = hashlib.sha1(f"{name}:{payload}".encode("utf-8", errors="replace")).hexdigest()[:12]
+    return f"{name}:{digest}"
+
+
+def _detect_call_cycle(sigs: list[str]) -> int:
+    """Return repeating multi-call cycle period (2..4) when tail repeats without forward progress, else 0."""
+    n = len(sigs)
+    # Periods 2..4: 3 consecutive full cycles (e.g. A, B, A, B, A, B)
+    for period in (2, 3, 4):
+        need = period * 3
+        if n >= need:
+            tail = sigs[-need:]
+            unit = tail[:period]
+            if len(set(unit)) > 1 and tail == unit * 3:
+                return period
+    return 0
+
+
+def _read_slice_key(args_map: Mapping[str, Any]) -> str:
+    """Return a normalized line/offset slice tag so distinct file pages count as progress."""
+    start, end = ReadBudget.extract_slice(args_map)
+    if start is None and end is None:
+        return ""
+    return f"{start}:{end}"
+
 
 _CODE_EDIT_TOOLS = frozenset({
     "write_file", "patch", "edit_file", "apply_patch", "notebook_edit", "append_file",
@@ -243,7 +278,11 @@ class TaskConvergenceController:
         self.stage: str = "localize"
         self.read_calls_since_edit: int = 0
         self.repeated_read_calls: int = 0
-        self._seen_read_targets: set[tuple[str, str]] = set()
+        self.repeated_reads_after_alarm: int = 0
+        self._seen_read_targets: set[tuple[str, str, str]] = set()
+        self._recent_call_sigs: list[str] = []
+        self._cycle_alarm_fired: bool = False
+        self.cycle_repeats_after_alarm: int = 0
         self.edits_since_verify: int = 0
         self.shell_failures_in_row: int = 0
         self.finish_nudges_used: int = 0
@@ -376,7 +415,11 @@ class TaskConvergenceController:
             self.stage = "edit"
             self.read_calls_since_edit = 0
             self.repeated_read_calls = 0
+            self.repeated_reads_after_alarm = 0
             self._seen_read_targets.clear()
+            self._recent_call_sigs.clear()
+            self._cycle_alarm_fired = False
+            self.cycle_repeats_after_alarm = 0
             self.poll_calls_in_row = 0
             self._poll_alarm_fired = False
             if self.needs_verification:
@@ -470,6 +513,21 @@ class TaskConvergenceController:
             return None
 
         if read_only is True or (read_only is None and name in _READ_TOOLS):
+            # Track repeating tool-call cycles (1..4 period) before blunt read-count checks.
+            sig = _tool_call_signature(name, arguments)
+            self._recent_call_sigs.append(sig)
+            if len(self._recent_call_sigs) > 16:
+                self._recent_call_sigs = self._recent_call_sigs[-16:]
+            cycle_period = _detect_call_cycle(self._recent_call_sigs)
+            if cycle_period > 0:
+                if not self._cycle_alarm_fired:
+                    self._cycle_alarm_fired = True
+                    return (
+                        f"STRATEGY SHIFT (repeating tool cycle, period={cycle_period}): "
+                        "You are repeating the exact same read/search call sequence without forward progress. "
+                        "Stop repeating these calls, change your approach, or synthesize your answer from the evidence already gathered."
+                    )
+                self.cycle_repeats_after_alarm += 1
             if count_read_stall:
                 self.read_calls_since_edit += 1
                 args_map = arguments if isinstance(arguments, Mapping) else {}
@@ -482,9 +540,11 @@ class TaskConvergenceController:
                     or args_map.get("command")
                     or ""
                 ).strip()
-                read_sig = (name, target_key)
+                read_sig = (name, target_key, _read_slice_key(args_map))
                 if read_sig in self._seen_read_targets:
                     self.repeated_read_calls += 1
+                    if self._read_alarm_fired:
+                        self.repeated_reads_after_alarm += 1
                 else:
                     self._seen_read_targets.add(read_sig)
             if (
@@ -508,7 +568,11 @@ class TaskConvergenceController:
             # Reset the exploration streak for personal-assistant and device tools.
             self.read_calls_since_edit = 0
             self.repeated_read_calls = 0
+            self.repeated_reads_after_alarm = 0
             self._seen_read_targets.clear()
+            self._recent_call_sigs.clear()
+            self._cycle_alarm_fired = False
+            self.cycle_repeats_after_alarm = 0
             self._read_alarm_fired = False
         return None
 
@@ -540,6 +604,11 @@ class TaskConvergenceController:
                 "a successful targeted test command followed the last code edit. "
                 "Report the specific check that passed and any remaining gaps"
             )
+        if self._cycle_alarm_fired and self.cycle_repeats_after_alarm >= 1:
+            return (
+                "detected a repeating tool-call cycle without forward progress after the strategy-shift warning; "
+                "synthesizing from evidence already gathered"
+            )
         if allow_continue_after_verify:
             hard_distinct_limit = max(32, self._max_read_stall * 4)
             read_stalled = (
@@ -547,11 +616,16 @@ class TaskConvergenceController:
                 or self.read_calls_since_edit >= hard_distinct_limit
             )
         else:
-            read_stalled = self.read_calls_since_edit >= self._max_read_stall * 2
+            # Catch unproductive repetition after warning early while respecting the 2x read-stall ceiling.
+            hard_distinct_limit = self._max_read_stall * 2
+            read_stalled = (
+                self.repeated_reads_after_alarm >= 2
+                or self.read_calls_since_edit >= hard_distinct_limit
+            )
         if self._read_alarm_fired and read_stalled:
             return (
-                f"made {self.read_calls_since_edit} consecutive read-only calls without taking an action "
-                "or answering after the convergence warning"
+                f"made {self.read_calls_since_edit} consecutive read-only calls ({self.repeated_read_calls} repeated) "
+                "without taking an action or answering after the convergence warning"
             )
         return None
 

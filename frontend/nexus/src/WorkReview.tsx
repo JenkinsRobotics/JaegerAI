@@ -7,6 +7,7 @@ import { WorkReviewBridgeContext } from './work/WorkReviewBridge.tsx';
 import { appendReviewDraft } from './work/reviewDraft.ts';
 import { composerDraftStore } from './chat/composer-store.ts';
 import { ViewErrorState } from './ui/ViewState.tsx';
+import { loadReview, saveReview, reminderLists, readReminders } from './gateway/workReview.ts';
 import './work-review.css';
 
 const views = [
@@ -18,18 +19,6 @@ const dispositions = [
 ];
 const sourceNames = {capture: 'Captured here', reminder: 'Apple Reminders', goal: 'Goal', task: 'Chat task', plan: 'Workflow'};
 const tierColors = ['#9771d4', '#537fbe', '#428e91', '#aa7954', '#729153'];
-type AppleReminder = {id: string; title: string; due?: string};
-
-async function request<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, {
-    cache: 'no-store', signal,
-    ...(body ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : {}),
-  });
-  const data = await response.json().catch(() => null);
-  if (!response.ok || !data?.ok) throw new Error(data?.error || 'Work review requires the updated local Gateway.');
-  return data;
-}
-
 export function WorkReview({sources, onCoachDraft, sessionId}: {sources: WorkSource[]; onCoachDraft: (text: string) => void; sessionId?: string}) {
   const reviewBridge = useContext(WorkReviewBridgeContext);
   const activeSessionId = sessionId ?? reviewBridge?.sessionId;
@@ -57,7 +46,7 @@ export function WorkReview({sources, onCoachDraft, sessionId}: {sources: WorkSou
   }, [editorKey]);
   useEffect(() => {
     const controller = new AbortController();
-    request<ReviewData>('/v1/work/review', undefined, controller.signal).then(setData, failure => {
+    loadReview(controller.signal).then(setData, failure => {
       if (!controller.signal.aborted) setError(failure.message);
     });
     return () => controller.abort();
@@ -72,7 +61,7 @@ export function WorkReview({sources, onCoachDraft, sessionId}: {sources: WorkSou
     finally { setPending(false); }
   }
   const save = (body: object, after: (next: ReviewData) => void) => perform(
-    () => request<ReviewData>('/v1/work/review', body),
+    () => saveReview(body),
     next => { setData(next); after(next); },
   );
 
@@ -153,13 +142,13 @@ export function WorkReview({sources, onCoachDraft, sessionId}: {sources: WorkSou
         </form>
         {view === 'inbox' && <div className="review-import">
           <button type="button" className="work-chat-link" disabled={pending} onClick={() => void perform(
-            () => request<{lists: string[]}>('/v1/work/apple-reminders'), value => setLists(value.lists),
+            () => reminderLists(), value => setLists(value.lists),
           )}>Choose an Apple Reminders list</button>
           {lists && <select aria-label="Apple Reminders list" value={selectedList} disabled={pending} onChange={event => {
             const name = event.target.value;
             setSelectedList(name);
             setReminders([]);
-            if (name) void perform(() => request<{reminders: AppleReminder[]}>('/v1/work/apple-reminders?list=' + encodeURIComponent(name)),
+            if (name) void perform(() => readReminders(name),
               value => setReminders(value.reminders.filter(item => item.id && item.title)
                 .map(item => ({kind: 'reminder', source_id: item.id, title: item.title, due: item.due?.slice(0, 10)}))));
           }}><option value="">Select an open list</option>{lists.map(name => <option key={name}>{name}</option>)}</select>}

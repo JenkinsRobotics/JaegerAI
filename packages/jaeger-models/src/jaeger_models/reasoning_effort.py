@@ -113,6 +113,11 @@ def supported_efforts_for_model(model_id: str, *, provider: str = "") -> tuple[s
         if bare.startswith(("grok-4.7", "grok-4.6", "grok-4.5")):
             return ("low", "medium", "high", "xhigh")
         return ("low", "medium", "high")
+    if prov == "google-ai-ultra":
+        from .ultra_interactions import PLAN_MODELS
+
+        spec = PLAN_MODELS.get(f"google-ai-ultra:{bare}")
+        return spec["thinking_levels"] if spec else ()
     if prov in ("agy-gemini", "agy-acp", "gemini", "gemini-cli"):
         if "orchestrator" in bare:
             return ()
@@ -183,9 +188,9 @@ def model_capabilities(model_id: str, *, provider: str = "") -> dict[str, Any]:
     non_chat = any(tok in bare for tok in _NON_CHAT_MARKERS)
     reasoning = bool(efforts) and not any(tok in bare for tok in _NON_REASONING_MARKERS)
     can_disable = reasoning
-    vision = not non_chat and any(tok in bare for tok in _VISION_MARKERS)
+    vision = prov != "google-ai-ultra" and not non_chat and any(tok in bare for tok in _VISION_MARKERS)
     tools = not non_chat and not bare.startswith(("o1-mini", "o1-preview"))
-    structured_output = not non_chat
+    structured_output = prov != "google-ai-ultra" and not non_chat
     prompt_caching = not non_chat and (
         prov in (
             "codex",

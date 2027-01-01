@@ -38,7 +38,7 @@
   #root .nx-chat .nx-chat-composer-row {min-width:0;max-width:100%;box-sizing:border-box;align-self:center;flex-wrap:nowrap;}
   #root .nx-chat .nx-chat-composer-row:focus-within {box-shadow:0 0 0 1px var(--accent-primary);}
   #root .nx-chat .nx-chat-composer-controls {max-width:100%;min-width:0;flex-wrap:nowrap;justify-content:flex-end;flex:none;}
-  #root .nx-chat .nx-chat-composer-controls .nx-chat-model {max-width:clamp(90px,24cqi,220px);}
+  #root .nx-chat .nx-chat-composer-controls .nx-chat-model {max-width:clamp(116px,30cqi,220px);}
   @container message-box (max-width:430px) {
     #root .nx-chat .nx-chat-composer-controls > :is(.nx-chat-model, .nx-chat-composer-effort, .nx-chat-composer-voice) {display:none;}
   }

@@ -266,7 +266,7 @@ async def test_web_login_session_survives_gateway_restart_and_invalidates_on_pas
                 allow_redirects=False,
             )
             assert r_login.status == 303
-            cookie = r_login.cookies["jaeger_web_session"]
+            cookie = r_login.cookies[f"jaeger_web_session_http_{port}"]
             cookie_val = cookie.value
     finally:
         await server1.close()
@@ -280,7 +280,7 @@ async def test_web_login_session_survives_gateway_restart_and_invalidates_on_pas
     app2 = create_gateway_app(store=GatewayStore(tmp_path / "gateway.db"), coordinator=None, hub=SessionEventHub())
     server2 = TestServer(app2, host="127.0.0.1", port=port)
     async with TestClient(server2) as client2:
-        headers = {"Cookie": f"jaeger_web_session={cookie_val}", "Sec-Fetch-Site": "same-origin"}
+        headers = {"Cookie": f"{cookie.key}={cookie_val}", "Sec-Fetch-Site": "same-origin"}
         r_sess = await client2.get("/v1/sessions", headers=headers)
         assert r_sess.status == 200, "Web session cookie was lost across Gateway restart!"
 

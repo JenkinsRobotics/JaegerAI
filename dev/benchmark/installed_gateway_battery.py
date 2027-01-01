@@ -250,14 +250,17 @@ def run_case(
         if omlx:
             omlx.watch(case.prompt)
         # Strict mode denies localhost. Only the HTTP fixture needs loopback.
-        result = battery.run_one(
-            origin,
-            model,
-            "",
-            case,
-            False,
-            offline_only=task.id != "background_server",
-        )
+        from gateway_turn import local_gateway
+
+        with local_gateway(folder / "state", port):
+            result = battery.run_one(
+                origin,
+                model,
+                "",
+                case,
+                False,
+                offline_only=task.id != "background_server",
+            )
         if omlx:
             confirmed = confirm_omlx(omlx, folder / "state", result)
         else:

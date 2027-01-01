@@ -93,12 +93,21 @@ class ScriptedSSEProvider:
         total = 0
         reads = 0
         seen_ids: set[str] = set()
+        refused_ids: set[str] = set()
+        for call in self.calls:
+            for msg in call.messages:
+                if msg.get("role") == "tool":
+                    content = str(msg.get("content") or "")
+                    if content.startswith(("ERROR: Read budget exceeded", "ERROR: Per-turn read budget exceeded")):
+                        tid = str(msg.get("tool_call_id") or "")
+                        if tid:
+                            refused_ids.add(tid)
         for call in self.calls:
             for msg in call.messages:
                 if msg.get("role") == "assistant" and msg.get("tool_calls"):
                     for tc in msg["tool_calls"]:
                         tc_id = str(tc.get("id") or "")
-                        if tc_id and tc_id in seen_ids:
+                        if tc_id and (tc_id in seen_ids or tc_id in refused_ids):
                             continue
                         if tc_id:
                             seen_ids.add(tc_id)

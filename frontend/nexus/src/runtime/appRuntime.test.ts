@@ -68,3 +68,62 @@ test('JaegerAppRuntime isolates extension failures without affecting core state'
   rt.clearExtensionFailure('worldview');
   assert.equal(rt.getSnapshot().failedExtensions.worldview, undefined);
 });
+
+test('browser requests are foreground only, deduplicated and consumed once', () => {
+  const {gw} = fakeGateway();
+  const rt = new JaegerAppRuntime(gw);
+  const event = {type:'browser.open', sessionId:'a', actionId:'one', url:'https://example.org', requestId:'r'} as const;
+  rt.setSession('b');
+  rt.ingestGatewayEvent(event);
+  assert.equal(rt.getSnapshot().browserUrl, null);
+  rt.setSession('a');
+  rt.ingestGatewayEvent(event);
+  rt.ingestGatewayEvent({...event, actionId:'two'});
+  rt.finishBrowserRequest(1);
+  assert.equal(rt.getSnapshot().browserUrl, event.url);
+  rt.finishBrowserRequest(2);
+  rt.ingestGatewayEvent(event);
+  assert.equal(rt.getSnapshot().browserUrl, null);
+  rt.openBrowserUrl(event.url);
+  rt.setSession('b');
+  assert.equal(rt.getSnapshot().browserUrl, null);
+});
+
+test('reload restores a core page in this window while launch and deep links take priority', () => {
+  const { gw } = fakeGateway();
+  const storage = new Map<string, string>();
+  let type = 'navigate';
+  const location = { hash: '', search: '' };
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    performance: { getEntriesByType: () => [{ type }] },
+    location,
+    sessionStorage: {
+      getItem: (key: string) => storage.get(key),
+      setItem: (key: string, value: string) => storage.set(key, value),
+    },
+  }});
+  try {
+    const launch = () => new JaegerAppRuntime(gw);
+    launch().navigate('work');
+    type = 'reload';
+    assert.equal(launch().getSnapshot().activePage, 'work');
+    location.hash = '#/settings/models';
+    assert.equal(launch().getSnapshot().activePage, 'chat');
+    location.hash = '';
+    launch().navigate('agents');
+    location.search = '?welcome';
+    assert.equal(launch().getSnapshot().activePage, 'chat');
+    location.search = '';
+    launch().navigate('agents');
+    type = 'navigate';
+    assert.equal(launch().getSnapshot().activePage, 'chat');
+    type = 'reload';
+    assert.equal(launch().getSnapshot().activePage, 'chat');
+    launch().navigate('unknown-extension');
+    assert.equal(launch().getSnapshot().activePage, 'chat');
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'window', original);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});

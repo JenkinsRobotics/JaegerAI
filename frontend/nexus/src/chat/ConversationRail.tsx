@@ -68,9 +68,8 @@ export function ConversationRail({
   onLoadArchived,
   onSearchMessages,
   connection = 'open',
-  agentName: configuredName = 'Ares',
+  agentName = 'Jaeger',
 }: ConversationRailProps) {
-  const agentName = configuredName === 'Jaeger' ? 'Ares' : configuredName;
   const searchRef = useRef(onSearchMessages);
   searchRef.current = onSearchMessages;
 
@@ -170,7 +169,7 @@ export function ConversationRail({
     const list: SheetAgentOption[] = [
       { id: 'jaeger', name: agentName, subtitle: 'Lead · Jaeger', isLead: true },
     ];
-    const seen = new Set<string>(['jaeger', 'ares', agentName.toLowerCase()]);
+    const seen = new Set<string>(['jaeger', 'default', agentName.toLowerCase()]);
     for (const a of agents) {
       if (a.kind === 'runner') continue;
       const norm = a.id.trim().toLowerCase();
@@ -354,7 +353,7 @@ export function ConversationRail({
           onSelect={onSelect}
           onOpenPersistent={onOpenPersistent}
           onPin={onPin}
-          onLoadArchived={onLoadArchived ? () => onLoadArchived() as Promise<RosterSessionSummary[]> : undefined}
+          onLoadArchived={onLoadArchived}
           onNewGroup={onStart ? () => setSheetState({ open: true, mode: 'group' }) : undefined}
         />
       </div>

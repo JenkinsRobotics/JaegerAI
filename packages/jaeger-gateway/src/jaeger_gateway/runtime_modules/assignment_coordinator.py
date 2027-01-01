@@ -19,19 +19,33 @@ from ..agent_registry import (
 )
 from ..store import AGENT_SESSION_ID
 from ..visuals import INLINE_VISUALS_PROMPT_GUIDE
-from .assignment_goal_lifecycle import on_goal_status_changed as on_goal_status_changed, sync_goal_from_task_board as sync_goal_from_task_board
-from .assignment_specialists import _builtin_specialist_bot as _builtin_specialist_bot, list_dispatchable_specialists as list_dispatchable_specialists
+from .assignment_goal_lifecycle import on_goal_status_changed as on_goal_status_changed
+from .assignment_goal_lifecycle import (
+    sync_goal_from_task_board as sync_goal_from_task_board,
+)
 from .assignment_reporting import _reconcile_stalled_active_goals, _settlement_lines
+from .assignment_specialists import _builtin_specialist_bot as _builtin_specialist_bot
+from .assignment_specialists import (
+    list_dispatchable_specialists as list_dispatchable_specialists,
+)
 from .bot_dm_service import (
     append_agent_session,
     append_bot_dm_message,
     ensure_bot_dm_session,
     launch_dispatch_ready,
 )
-from .subagent_delegator import capture_worker_route, message_subagent, specialist_binding
+from .status_aware_assignment import (
+    evaluate_assignment_status,
+    pick_status_aware_specialist,
+)
+from .subagent_delegator import (
+    capture_worker_route,
+    message_subagent,
+    specialist_binding,
+)
 from .turn_model_router import record_turn_telemetry
 from .worker_context import build_session_worker_context
-from .status_aware_assignment import evaluate_assignment_status, pick_status_aware_specialist
+from .worker_lifecycle import spawn_worker
 
 logger = logging.getLogger(__name__)
 
@@ -407,6 +421,8 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
                 model_id=str(bg_model_id), prompt=prompt[:400], result=res, elapsed_ms=elapsed_ms,
             )
             ev = extract_turn_evidence(res, model_id=str(bg_model_id))
+            if res.get("verification"):
+                ev.verification = res["verification"]
             full_content = str(res.get("content") or "").strip()
             summary = full_content[:4000]
             verdict = str(res.get("verdict") or "unknown").strip().lower()
@@ -460,6 +476,8 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
         except Exception:
             logger.debug("Suppressed exception", exc_info=True)
 
+    from .planner_pair import validate_assignment
+
     def register_worker(agent_id: str) -> None:
         with rt._dispatch_chat_lock:
             if specialist_binding(enabled_specialist(rt, rec.assignee)) != route["specialist_binding"]:
@@ -483,7 +501,7 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
             publish_assignment_start(rt, started, sid)
 
     try:
-        agent_id = rt.subagents.spawn(
+        agent_id = spawn_worker(rt,
             prompt,
             role=rec.assignee,
             parent_profile=child_profile,
@@ -495,6 +513,7 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
             title=rec.title,
             is_autonomous=is_auto_origin,
             on_start=register_worker,
+            validate_result=lambda result: validate_assignment(rt, result),
             on_complete=_on_complete,
         )
     except _SpecialistUnavailable:

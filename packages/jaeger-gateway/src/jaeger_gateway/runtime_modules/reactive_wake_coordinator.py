@@ -55,6 +55,8 @@ class ReactiveWakeCoordinator:
     """Event-driven wakeup barrier that resumes Jaeger once background workers settle."""
 
     def __init__(self, rt: Any, *, debounce_s: float = DEFAULT_DEBOUNCE_S) -> None:
+        from .worker_reviews import ReviewJournal
+        self.reviews = ReviewJournal(rt)
         self._rt = rt
         self._debounce_s = max(0.05, float(debounce_s))
         self._lock = threading.Lock()
@@ -104,6 +106,7 @@ class ReactiveWakeCoordinator:
                 return False
         except Exception:
             logger.debug("Governor snapshot unavailable in reactive wake check", exc_info=True)
+            return False
         coord = rt.__dict__.get("coordinator")
         if coord is None or getattr(coord, "_closed", False):
             return False
@@ -124,6 +127,21 @@ class ReactiveWakeCoordinator:
                 return True
         return False
 
+    def restore_reviews(self):
+        from .restart_resume_service import _auto_resume_enabled
+        if not _auto_resume_enabled():
+            return
+        rows = self.reviews.pending()
+        with self._lock:
+            for row in rows:
+                sid = row["session"]
+                self._depths[sid] = max(self._depths.get(sid, 0), row["depth"])
+        for row in rows:
+            if self.current_depth(row["session"]) >= MAX_REACTIVE_WAKE_DEPTH:
+                self.reviews.drop([row["key"]])
+                continue
+            self._enqueue_note(row["session"], dedup_key=row["key"], note=row["note"], barrier_fn=lambda: True)
+
     def on_subagent_settled(
         self,
         *,
@@ -143,10 +161,25 @@ class ReactiveWakeCoordinator:
             return False
         if origin is not None and not origin.matches(self._rt):
             return False
+        meta = getattr(self._rt, "_subagent_meta", {}).get(agent_id, {})
+        if status == "cancelled" or meta.get("parent_stopped"):
+            # Release reports already waiting at the barrier when the last sibling is cancelled.
+            with self._lock:
+                if self._pending_notes.get(origin_session):
+                    self._schedule(origin_session, lambda: not self._has_running_siblings_for_session(
+                        origin_session, exclude_agent_id=agent_id))
+            return False
         dedup_key = f"subagent:{agent_id}"
         note = f"- @{role} (`{agent_id}`, {status}/{verdict}, {steps} steps) on *{title}*: {summary[:500]}"
+        receipt = meta.get("execution") or {}
+        if receipt:
+            proof = (receipt.get("contract") or {}).get("status", "not requested")
+            usage = receipt.get("usage") or {}
+            note += (f" Model: {receipt.get('served_model') or 'unconfirmed'}, "
+                     f"calls: {usage.get('model_calls', 0)}, output contract: {proof}.")
         return self._enqueue_note(
             origin_session,
+            review=(spawn_request_id, meta.get("planner_model", ""), meta.get("review_anchor")),
             dedup_key=dedup_key,
             note=note,
             barrier_fn=lambda: not self._has_running_siblings_for_session(origin_session, exclude_agent_id=agent_id),
@@ -343,27 +376,41 @@ class ReactiveWakeCoordinator:
         dedup_key: str,
         note: str,
         barrier_fn: Any,
+        review=None,
     ) -> bool:
         if not self._can_wake(session_id):
             return False
         with self._lock:
             if self._closed or dedup_key in self._delivered_keys:
                 return False
+            if review:
+                parent, model, anchor = review
+                depth = self._depths.get(session_id, 0)
+                if depth >= MAX_REACTIVE_WAKE_DEPTH:
+                    return False
+                self.reviews.add(session_id, dedup_key, parent, model, note, depth=depth, anchor=anchor)
+                meta = getattr(self._rt, "_subagent_meta", {}).get(dedup_key.removeprefix("subagent:"))
+                if meta is not None:
+                    meta["review_pending"] = True
             self._delivered_keys.add(dedup_key)
             if len(self._delivered_keys) > 2048:
                 self._delivered_keys.clear()
                 self._delivered_keys.add(dedup_key)
             self._pending_notes.setdefault(session_id, []).append((dedup_key, note))
-            old_timer = self._timers.pop(session_id, None)
-            if old_timer is not None:
-                old_timer.cancel()
-            seq = self._timer_seqs.get(session_id, 0) + 1
-            self._timer_seqs[session_id] = seq
-            if not barrier_fn():
-                return False
-            timer = threading.Timer(self._debounce_s, self._fire_session_wake, args=(session_id, barrier_fn, seq))
-            timer.daemon = True
-            self._timers[session_id] = timer
+            return self._schedule(session_id, barrier_fn)
+
+    def _schedule(self, session_id, barrier_fn):
+        # Caller holds the coordinator lock.
+        old_timer = self._timers.pop(session_id, None)
+        if old_timer is not None:
+            old_timer.cancel()
+        seq = self._timer_seqs.get(session_id, 0) + 1
+        self._timer_seqs[session_id] = seq
+        if not barrier_fn():
+            return False
+        timer = threading.Timer(self._debounce_s, self._fire_session_wake, args=(session_id, barrier_fn, seq))
+        timer.daemon = True
+        self._timers[session_id] = timer
         timer.start()
         return True
 
@@ -375,6 +422,8 @@ class ReactiveWakeCoordinator:
             self._timers.pop(session_id, None)
             if not can_wake:
                 dropped = self._pending_notes.pop(session_id, ())
+                if self._depths.get(session_id, 0) >= MAX_REACTIVE_WAKE_DEPTH:
+                    self.reviews.drop([key for key, _ in dropped])
                 self._delivered_keys.difference_update(key for key, _ in dropped)
                 return
             if self._closed or not barrier_fn():
@@ -382,19 +431,31 @@ class ReactiveWakeCoordinator:
             depth = self._depths.get(session_id, 0)
             if depth >= MAX_REACTIVE_WAKE_DEPTH:
                 dropped = self._pending_notes.pop(session_id, ())
+                if self._depths.get(session_id, 0) >= MAX_REACTIVE_WAKE_DEPTH:
+                    self.reviews.drop([key for key, _ in dropped])
                 self._delivered_keys.difference_update(key for key, _ in dropped)
                 return
             batch = list(self._pending_notes.pop(session_id, ()))
             if not batch:
                 return
             self._depths[session_id] = depth + 1
+        groups = self.reviews.group(batch)
+        if not groups:
+            with self._lock:
+                self._depths[session_id] = depth
+            return
+        batch, *later = groups
+        if later:
+            with self._lock:
+                self._pending_notes.setdefault(session_id, []).extend(entry for group in later for entry in group)
+                self._schedule(session_id, barrier_fn)
         batch_keys = [key for key, _ in batch]
         wake_body = "\n".join(note for _, note in batch)
         wake_prompt = (
             "[Reactive Worker Settlement — background workers finished]\n"
             f"{wake_body}\n\n"
             "Do NOT stop with only 'Next step: ...' prose while active goals still have open work. "
-            "Treat worker reports as unverified. Check task-specific receipts before accepting claims, then dispatch the next specialist or Task Board item "
+            "Treat worker reports as unverified. Check receipts for this task before accepting claims, then dispatch the next specialist or Task Board item "
             "(or schedule a check_back with made_progress=true if waiting on a long run), or explicitly mark the goal completed/blocked. "
             "Do NOT re-run work that already succeeded. Keep your owner update concise."
         )
@@ -404,11 +465,18 @@ class ReactiveWakeCoordinator:
         ).hexdigest()[:16]
         wake_request_id = f"rwake_{wake_digest}"
         try:
-            # Always persist durably through coordinator admission rather than steering a potentially dying mailbox.
+            worker_keys = [key for key in batch_keys if key.startswith("subagent:")]
+            options = self.reviews.prepare(worker_keys, wake_request_id)
+            if options is None:
+                self.reviews.drop(worker_keys)
+                self._review_state(worker_keys, "")
+                with self._lock:
+                    self._depths[session_id] = max(0, self._depths.get(session_id, 0) - 1)
+                return
             coord.submit(
                 session_id,
                 wake_prompt,
-                request_id=wake_request_id,
+                request_id=wake_request_id, **options,
                 multitask_strategy="enqueue",
                 owner_schedule_proposal_allowed=False,
                 owner_authenticated=False,
@@ -419,3 +487,12 @@ class ReactiveWakeCoordinator:
                 self._delivered_keys.difference_update(batch_keys)
                 self._depths[session_id] = max(0, self._depths.get(session_id, 0) - 1)
             logger.debug("Reactive wake dispatch skipped for %s", session_id, exc_info=True)
+        else:
+            self.reviews.drop(worker_keys)
+            self._review_state(worker_keys, wake_request_id)
+
+    def _review_state(self, keys, rid):
+        for key in keys:
+            meta = getattr(self._rt, "_subagent_meta", {}).get(key.removeprefix("subagent:"))
+            if meta is not None:
+                meta.update(review_pending=False, review_request=rid)
