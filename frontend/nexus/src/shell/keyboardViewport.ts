@@ -17,6 +17,7 @@ export function observeKeyboard(setOpen: (open: boolean) => void) {
   let resting = window.innerHeight;
   let width = window.innerWidth;
   function reset() {
+    delete root.dataset.typingShort;
     style.removeProperty('--jg-typing-height');
     style.removeProperty('--jg-typing-top');
   }
@@ -33,6 +34,8 @@ export function observeKeyboard(setOpen: (open: boolean) => void) {
     }
     const rect = typingRect(layout, resting, visual, vv?.offsetTop ?? 0, native, editing);
     if (rect) {
+      if (rect.height < 260) root.dataset.typingShort = 'true';
+      else delete root.dataset.typingShort;
       style.setProperty('--jg-typing-top', rect.top + 'px');
       style.setProperty('--jg-typing-height', rect.height + 'px');
     } else reset();

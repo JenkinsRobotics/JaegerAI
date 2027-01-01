@@ -346,3 +346,27 @@
     & .nx-chat-main > .nx-chat-transcript-wrap > .nx-chat-transcript { padding-block: 0; }
   }
 }
+
+/* Very narrow covers keep both action buttons while giving the draft the middle. */
+@media (max-width: 320px) {
+  #root .jg-shell .nx-chat .nx-chat-main:not([data-empty="true"]) > .nx-chat-composer {
+    width: calc(100% - 8px);
+    max-width: none;
+    margin-inline: 4px;
+  }
+  #root .jg-shell .nx-chat .nx-chat-composer .nx-chat-composer-row {
+    gap: 2px;
+    padding-inline: 3px;
+  }
+}
+
+@media (max-width: 599px) {
+  /* A software keyboard can leave less than 200px on a portrait cover.
+     The layout viewport may still report the full screen height. */
+  :root[data-typing-short] #root .jg-shell[data-keyboard-open="true"] .nx-chat {
+    & .nx-group-bar { display: none; }
+    & .nx-chat-main > .nx-chat-transcript-wrap > .nx-chat-transcript { padding-block: 0; }
+    & .nx-chat-composer-row > .nx-chat-input { max-height: 40px; }
+    & .nx-chat-main:not([data-empty="true"]) > .nx-chat-composer { margin-bottom: 0; padding-block: 0; }
+  }
+}

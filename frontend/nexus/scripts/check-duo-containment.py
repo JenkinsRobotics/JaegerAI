@@ -104,6 +104,11 @@ MOCK_PRESETS = {
 }
 
 VIEWPORTS = [
+    # 879 x 1280 physical cover with the keyboard and its accessory bar covering 702 rows.
+    {"id": "duo-cover-small-portrait", "w": 293, "h": 427, "keyboard": 234, "expectEdge": "right", "isCoverPortrait": True,
+     "safe": {"top": 12, "right": 56, "bottom": 24, "left": 0, "trailing": 56, "islandBottom": 96, "ios": True}},
+    {"id": "duo-cover-medium-portrait", "w": 440, "h": 640, "keyboard": 351, "expectEdge": "right", "isCoverPortrait": True,
+     "safe": {"top": 12, "right": 56, "bottom": 24, "left": 0, "trailing": 56, "islandBottom": 144, "ios": True}},
     {"id": "duo-cover-narrow-portrait", "w": 344, "h": 882, "expectEdge": "right", "isCoverPortrait": True,
      "safe": {"top": 12, "right": 56, "bottom": 24, "left": 0, "trailing": 56, "islandBottom": 180, "ios": True}},
     {"id": "duo-cover-spec-portrait", "w": 360, "h": 780, "expectEdge": "right", "isCoverPortrait": True,
@@ -331,7 +336,7 @@ def check_cover_keyboard(page, vp: dict, failures: list[str]) -> None:
     page.locator(".nx-group-bar:visible").first.wait_for(timeout=5000)
     page.get_by_text("Sample room message 12", exact=True).first.wait_for(timeout=5000)
     w, h = vp["w"], vp["h"]
-    kb = 190 if vp.get("isShortLandscape") else 327
+    kb = 190 if vp.get("isShortLandscape") else vp.get("keyboard", 327)
     box = page.locator(".nx-chat-input:visible").first
     draft = "Cover draft\nA question long enough to wrap onto a second line\nThree\nFour\nLast line"
     rail = page.locator(".jg-cover-rail:visible").first
@@ -342,6 +347,7 @@ def check_cover_keyboard(page, vp: dict, failures: list[str]) -> None:
         ("overlay", h, h, 0, kb),
         ("both", h, h - kb, 0, kb),
         ("pan", h, h - kb - 25, 85, 0),
+        ("full-pan", h, h - kb, kb, kb),
         ("resize", h - kb, h - kb, 0, kb),
         ("web", h - kb, h - kb, 0, 0),
         ("closed", h, h, 0, 0),
@@ -383,6 +389,8 @@ def check_cover_keyboard(page, vp: dict, failures: list[str]) -> None:
             errors.append("navigation changed sides")
         if errors:
             failures.append(f"[G9] {vp['id']} {label}: {', '.join(errors)}")
+    if page.locator('html[data-typing-short]').count():
+        failures.append(f"[G9] {vp['id']} kept short typing mode after dismissal")
     box.fill("")
     box.blur()
     page.evaluate("delete visualViewport.height; delete visualViewport.offsetTop; window.dispatchEvent(new Event('resize'))")
