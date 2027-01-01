@@ -260,10 +260,10 @@ export async function setExecutionMode(
 
 function toAuthorized(data: Record<string, unknown>): AuthorizedSettingsConfig {
   const s = rec(data.settings ?? data);
-  return {
-    direct_chat: typeof s.direct_chat === 'boolean' ? s.direct_chat : true,
-    owner_autonomy: typeof s.owner_autonomy === 'boolean' ? s.owner_autonomy : true,
-  };
+  if (typeof s.direct_chat !== 'boolean' || typeof s.owner_autonomy !== 'boolean') {
+    throw new Error('Gateway did not return both authorized run settings.');
+  }
+  return { direct_chat: s.direct_chat, owner_autonomy: s.owner_autonomy };
 }
 
 export async function getAuthorizedSettings(fetchImpl?: typeof fetch): Promise<AuthorizedSettingsConfig> {
@@ -283,5 +283,11 @@ export async function updateAuthorizedSettings(
     { method: 'PUT', body: JSON.stringify(body) },
     fetchImpl,
   );
-  return toAuthorized(data);
+  const saved = toAuthorized(data);
+  for (const key of ['direct_chat', 'owner_autonomy'] as const) {
+    if (body[key] !== undefined && saved[key] !== body[key]) {
+      throw new Error('Gateway did not confirm the requested authorized run setting.');
+    }
+  }
+  return saved;
 }
