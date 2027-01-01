@@ -114,7 +114,7 @@ def block_external(monkeypatch):
         if host != "127.0.0.1" or port not in ports:
             import traceback
 
-            source = " > ".join(f"{Path(f.filename).name}.{f.name}" for f in traceback.extract_stack(limit=18))
+            source = " > ".join(f"{Path(f.filename).name}.{f.name}" for f in traceback.extract_stack(limit=50))
             endpoint = f"other loopback port {port}" if host == "127.0.0.1" else "outside fixture"
             blocked.append(f"{endpoint} from {source}")
             raise OSError("Only the isolated test endpoints may be contacted.")
@@ -180,7 +180,7 @@ async def gateway(tmp_path, monkeypatch):
                 yield probe, rt, ports
         finally:
             rt.close()
-    assert not blocked, blocked[:5]
+    assert not blocked, "\n".join(blocked[:5])
     assert all(body["model"] == "local-fixture" for body in probe.bodies)
     assert probe.paths == ["/v1/chat/completions"] * len(probe.bodies)
 

@@ -26,7 +26,7 @@ export function WorkerTrace({ run, gateway }: { run: SubagentRun; gateway?: Gate
       {worker.planner && <div>Planner · {worker.planner}</div>}
       {worker.selectedModel && <div>Executor · {worker.selectedModel}</div>}
       {worker.servedModel && worker.servedModel !== worker.selectedModel && <div>Served by {worker.servedModel}</div>}
-      {(!!worker.calls || !!worker.tokens) && <div>{[worker.calls && worker.calls + ' model calls',
+      {(!!worker.calls || !!worker.tokens) && <div>{[worker.calls && worker.calls + (worker.calls === 1 ? ' model call' : ' model calls'),
         worker.tokens && worker.tokens.toLocaleString() + ' tokens'].filter(Boolean).join(' · ')}</div>}
       {worker.review && <div>Planner review · {worker.review}</div>}
       {worker.reviewReason && <div>{worker.reviewReason}</div>}

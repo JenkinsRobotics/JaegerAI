@@ -14,6 +14,7 @@ export interface BrowserWorkerStatus {
 
 export interface BrowserGrantRecord {
   selected?: boolean;
+  opened?: boolean;
   paused?: boolean;
   session_id?: string;
   url: string;
@@ -111,6 +112,7 @@ export function toBrowserGrantRecord(raw: unknown): BrowserGrantRecord | null {
   if (!pageId || !url) return null;
   const rec: BrowserGrantRecord = {
     ...(typeof raw.paused === 'boolean' ? {paused: raw.paused} : {}),
+    ...(typeof raw.opened === 'boolean' ? {opened: raw.opened} : {}),
     ...(typeof raw.selected === 'boolean' ? {selected: raw.selected} : {}),
     url,
     origin: text(raw.origin).trim(),

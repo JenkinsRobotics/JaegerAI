@@ -127,3 +127,14 @@ test('direct chat links never transfer stop ownership, output proof is distinct 
   assert.equal(workerStage({ ...done, verification:'verified' }), 'Verified');
   assert.equal(workerStage({ ...done, status:'failed' }), 'Failed');
 });
+
+test('pending review keeps finished work active without exposing stale worker controls', () => {
+  for (const review of ['queued', 'running']) {
+    const run = sampleSubagent({ status: 'completed', finishedAt: 1_700_000_002, canStop: false, canResume: true, review });
+    const [card] = buildTaskRoster({ state: emptyState(), subagents: [run] });
+    assert.equal(card.bucket, 'active');
+    assert.equal(card.canStop, false);
+    assert.equal(card.canResume, false);
+    assert.equal(card.canMessage, false);
+  }
+});

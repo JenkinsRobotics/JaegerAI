@@ -233,7 +233,8 @@ export function buildTaskRoster({ state, subagents = [], runs = [], readIds = ne
   }
 
   for (const sub of subagents) {
-    const cardState = normalizeSubagentState(sub.activity === 'queued' ? 'queued' : sub.status);
+    const reviewing = sub.review === 'running' || sub.review === 'queued';
+    const cardState = normalizeSubagentState(reviewing ? sub.review! : sub.activity === 'queued' ? 'queued' : sub.status);
     const terminal = isTerminalTaskState(cardState);
     const needsYou = cardState === 'waiting_approval' || cardState === 'waiting_input' || Boolean(sub.deliveryIncomplete || sub.reviewReason || sub.review === 'failed');
     const bucket = bucketForState(cardState, needsYou);
@@ -268,9 +269,9 @@ export function buildTaskRoster({ state, subagents = [], runs = [], readIds = ne
       progressEvents: sub.progress,
       startedAt: normalizeEpochMs(sub.startedAt),
       endedAt: normalizeEpochMs(sub.finishedAt),
-      canStop: sub.canStop ?? !terminal,
-      canResume: sub.canResume ?? terminal,
-      canMessage: !terminal,
+      canStop: !reviewing && (sub.canStop ?? !terminal),
+      canResume: !reviewing && (sub.canResume ?? terminal),
+      canMessage: !reviewing && !terminal,
       unread: (terminal || Boolean(sub.deliveryIncomplete)) && !readIds.has(id),
     });
   }
@@ -375,9 +376,10 @@ export function saveReadTaskIds(ids: ReadonlySet<string>): Set<string> {
 export function workerStage(run: SubagentRun) {
   if (run.status === 'cancelled') return run.finishedAt ? 'Stopped' : 'Stopping';
   if (run.reviewReason || run.activity === 'blocked') return 'Blocked';
-  if (run.status === 'failed') return 'Failed';
+  if (run.review === 'failed') return 'Review failed';
   if (run.review === 'running') return 'Reviewing';
   if (run.review === 'queued') return 'Awaiting review';
+  if (run.status === 'failed') return 'Failed';
   if (run.status === 'completed') {
     if (run.verification === 'verified') return 'Verified';
     return run.contract === 'verified' ? 'Output verified' : 'Completed';

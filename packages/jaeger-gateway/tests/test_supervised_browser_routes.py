@@ -306,7 +306,9 @@ def test_watch_selection_owner_control_and_expiry():
     policy = SupervisedBrowser(client, clock=lambda: now[0], grant_ttl_s=10)
     first = policy.grant("a", "https://first.example/")["page_id"]
     second = policy.grant("a", "https://second.example/")["page_id"]
+    assert not any(g["opened"] for g in policy.session_status("a")["active_grants"])
     assert policy.execute("a", "open")["url"] == "https://second.example/"
+    assert [g["opened"] for g in policy.session_status("a")["active_grants"]] == [False, True]
     with pytest.raises(NoActiveGrant):
         policy.execute("b", "select", owner=True, page_id=first)
     with pytest.raises(SupervisedBrowserError):

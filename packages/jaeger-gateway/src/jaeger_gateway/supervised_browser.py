@@ -89,7 +89,7 @@ class _ActionClient(Protocol):
 
 
 class _Grant:
-    __slots__ = ("url", "origin", "page_id", "expires_at", "revoked", "interactive")
+    __slots__ = ("url", "origin", "page_id", "expires_at", "revoked", "interactive", "opened")
 
     def __init__(self, url: str, origin: str, page_id: str, expires_at: float, *, interactive: bool = False) -> None:
         self.url = url
@@ -97,6 +97,7 @@ class _Grant:
         self.page_id = page_id
         self.expires_at = expires_at
         self.revoked = False
+        self.opened = False
         self.interactive = bool(interactive)
 
     def live(self, now: float) -> bool:
@@ -351,6 +352,8 @@ class SupervisedBrowser:
             with self._lock:
                 self._check_estop()
                 self._live_grant(record, self._clock(), grant.page_id)
+                if action == "open":
+                    grant.opened = True
             if page_id:
                 result["page_id"] = grant.page_id
             return result
@@ -441,6 +444,7 @@ class SupervisedBrowser:
                     "origin": g.origin,
                     "page_id": g.page_id,
                     "interactive": g.interactive,
+                    "opened": g.opened,
                     "selected": g.page_id == record["selected"],
                     "paused": record["paused"],
                     "expires_in_s": round(max(0.0, g.expires_at - now), 3),

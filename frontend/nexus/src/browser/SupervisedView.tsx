@@ -83,6 +83,14 @@ export function SupervisedView<Id extends string | number>({ gateway, sessionId:
           if (page && !next.session.stopped) setNotice('Tab expired, closed or changed. Select an active tab or grant a new one.');
           return;
         }
+        if (active.opened === false) {
+          lastImage.current = '';
+          setFrame(undefined);
+          setDisplayed('');
+          setError('');
+          delay = 1000;
+          return;
+        }
         const shot = await action({action:'screenshot'}, active.page_id);
         if (!current()) return;
         if (shot.mime !== 'image/png' || !shot.png_base64 || !shot.url || origin(shot.url) !== active.origin)
@@ -210,6 +218,7 @@ export function SupervisedView<Id extends string | number>({ gateway, sessionId:
       </fieldset>}
     </>}
     {busy && <span role="status">{busy}…</span>}
+    {!busy && !stopped && selected?.opened === false && <span role="status">Waiting for the approved page to open…</span>}
     {notice && <span role="status">{notice}</span>}
     {error && <div role="alert">{error} <button onClick={() => setRefresh(r => r + 1)}>Retry view</button></div>}
     {frame?.png_base64 && frame.page_id === page && !stopped && <>
