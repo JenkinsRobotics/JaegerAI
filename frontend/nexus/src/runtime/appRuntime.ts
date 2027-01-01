@@ -2,6 +2,7 @@
 // safety/E-Stop status, media/voice/avatar state, and extension fault isolation
 // independently of mounted pages or dockable panels.
 
+import { CORE_DESTINATIONS } from '../registry/destinations.ts';
 import type { Gateway, GatewayEvent } from '../gateway/index.ts';
 import type { AvatarAffectEvent } from '../avatarDriver.ts';
 import type { PillBotHudKind, PillBotHudOverlay } from '../face/pillbot.ts';
@@ -44,6 +45,24 @@ export function initialRuntimeSnapshot(): RuntimeSnapshot {
   };
 }
 
+const pageKey = 'jaeger.view.page';
+
+function initialPage(): string {
+  try {
+    const { location, performance, sessionStorage } = window;
+    const entry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming;
+    if (entry?.type === 'reload' && !location.hash && !new URLSearchParams(location.search).has('welcome')) {
+      const saved = sessionStorage.getItem(pageKey);
+      if (saved === 'settings' || CORE_DESTINATIONS.some(item => item.id === saved)) return saved || 'chat';
+    }
+  } catch { /* Window storage is optional. */ }
+  return 'chat';
+}
+
+function rememberPage(page: string) {
+  try { window.sessionStorage.setItem(pageKey, page); } catch { /* Keep in memory only. */ }
+}
+
 export class JaegerAppRuntime {
   readonly gateway: Gateway;
   private state: RuntimeSnapshot = initialRuntimeSnapshot();
@@ -56,6 +75,8 @@ export class JaegerAppRuntime {
 
   constructor(gateway: Gateway) {
     this.gateway = gateway;
+    this.state.activePage = initialPage();
+    rememberPage(this.state.activePage);
   }
 
   getSnapshot = (): RuntimeSnapshot => this.state;
@@ -275,6 +296,7 @@ export class JaegerAppRuntime {
   navigate(page: string): void {
     if (!page || page === this.state.activePage) return;
     const previousPage = this.state.activePage !== 'settings' ? this.state.activePage : this.state.previousPage;
+    rememberPage(page);
     this.update({ activePage: page, previousPage });
   }
 
