@@ -12,7 +12,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .verification_commands import direct_test_command
+from jaeger_contracts import ToolResult
+
+from .verification_commands import shell_matches, test_command_key, test_output_confirmed
 
 _EDIT_TOOLS = frozenset({
     "write_file", "patch", "edit_file", "apply_patch", "notebook_edit", "append_file",
@@ -44,7 +46,7 @@ def classify_command_kind(tool_name: str, args: Mapping[str, Any], workspace: Pa
         return "health"
     if _TYPECHECK_RE.search(cmd):
         return "typecheck"
-    if direct_test_command(tool_name, args, workspace):
+    if test_command_key(tool_name, args, workspace):
         return "test"
     return "other"
 
@@ -73,6 +75,7 @@ class TurnVerificationReceipt:
         returncode: int | None = None,
         output: str = "",
         unchanged: bool = False,
+        result: ToolResult | None = None,
     ) -> None:
         name = (tool_name or "").strip().lower()
         args = dict(arguments or {})
@@ -89,8 +92,16 @@ class TurnVerificationReceipt:
         if not cmd:
             return
         kind = classify_command_kind(name, args, self.workspace)
-        exit_code = returncode if isinstance(returncode, int) else (0 if ok else 1)
+        exit_code = returncode if type(returncode) is int else None
         passed = bool(ok and exit_code == 0)
+        if passed and kind == "test":
+            key = test_command_key(name, args, self.workspace)
+            receipt = result or ToolResult(name, ok, output=output)
+            passed = bool(
+                key and receipt.ok and receipt.tool_name == name
+                and shell_matches(args, self.workspace, receipt)
+                and test_output_confirmed(key[1:], receipt)
+            )
         self.commands_run.append({
             "command": cmd[:240],
             "kind": kind,
@@ -112,6 +123,18 @@ class TurnVerificationReceipt:
             self._last_live_pass_epoch = self._edit_epoch if passed and returncode == 0 else -1
             match = _COMMIT_RE.search(output or "")
             self._live_commit = match.group(1) if match and self.probe_command_succeeded else None
+
+    def unsupported_pass(self, answer: str) -> bool:
+        """Catch affirmative test claims on a direct request, even without an edit."""
+        if self.unit_tests_passed:
+            return False
+        text = re.sub(r"[*_`]", "", answer.lower())
+        return bool(re.search(
+            r"\b(?:(?:tests?|suite|pytest|unittest)(?:\s+(?:all|has|have|are|is|now))?[:\s]+"
+            r"(?:passed|passes|passing|succeeded|green|ok)|[1-9]\d* passed|"
+            r"(?:all|both) passed|ran [1-9]\d* tests? in [\d.]+s\s+ok|"
+            r"passed (?:all |the )?(?:tests?|suite)|(?:pytest|unittest)[^\n]{0,65}\bpassed)\b", text
+        ))
 
     @property
     def unit_tests_passed(self) -> bool:

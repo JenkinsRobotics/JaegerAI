@@ -265,7 +265,8 @@ class TaskConvergenceController:
     def reset(self, prompt: str = "") -> None:
         self._verify_guard.reset()
         self._skip_tests = bool(_SKIP_TESTS.search(prompt))
-        self._inspect_run_pending = requests_test_run(prompt)
+        self.test_run_requested = requests_test_run(prompt)
+        self._inspect_run_pending = self.test_run_requested
         self._inspected_source = False
         self._check_requested = not self._skip_tests and bool(_TEST_REQUEST.search(prompt))
         self._individual_checks = bool(re.search(
@@ -332,7 +333,7 @@ class TaskConvergenceController:
         self, name: str, arguments: Mapping[str, Any] | None, *, ok: bool, group_checks: bool,
     ) -> str | None:
         """Track explicit test requests and detect repeated manual probes."""
-        if name == "read_file" and ok:
+        if name in {"read_file", "read_many_files", "glob", "search_files", "repo_map"} and ok:
             self._inspected_source = True
         if name in _VERIFY_TOOLS or name.startswith("pty_") or name == "remote_exec":
             # Even a denied attempt is terminal for this reminder. Never replay it.

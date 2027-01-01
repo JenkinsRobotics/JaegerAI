@@ -58,3 +58,45 @@ def test_edit_after_inspection_keeps_the_grouped_check_plan():
     hint = controller.record_tool_result("write_file", {"path": "calc.py", "content": "x = 1"})
     assert hint and "one test run" in hint
     assert controller.record_tool_result("write_file", {"path": "calc.py", "content": "x = 2"}) is None
+
+
+@pytest.mark.parametrize(("command", "code", "output", "verified"), [
+    ("echo passed", 0, "1 passed", False),
+    ("pytest", None, "", False),
+    ("pytest", False, "1 passed", False),
+    ("python3 -m unittest", 0, "-" * 70 + "\nRan 0 tests in 0.001s\n\nOK", False),
+    ("python3 -m unittest", 0, "-" * 70 + "\nRan 1 test in 0.001s\n\nOK", True),
+    ("pytest -q", 0, "1 passed", True),
+])
+def test_claim_requires_test_evidence(command, code, output, verified):
+    from jaeger_loop.verification_receipt import TurnVerificationReceipt
+
+    receipt = TurnVerificationReceipt()
+    receipt.record_tool("shell", {"command": command}, ok=True, returncode=code, output=output)
+    assert receipt.unit_tests_passed == verified
+    assert receipt.unsupported_pass("All tests passed.") != verified
+    assert not receipt.unsupported_pass("Tests did not pass.")
+
+
+def test_filename_listing_cannot_establish_test_success(tmp_path):
+    from jaeger_contracts import ToolResult
+    from jaeger_loop import AgentLoop
+    from jaeger_models import CallableModel
+
+    class Files:
+        def list_tools(self):
+            return [{"name": "glob", "read_only": True}]
+
+        def execute(self, name, arguments):
+            return ToolResult(name, True, "test_calc.py")
+
+    def respond(messages, _):
+        if any(m["role"] == "tool" for m in messages):
+            return {"content": "The suite passed. 2 passed."}
+        return {"tool_calls": [{"id": "list", "name": "glob", "arguments": {"pattern": "*"}}]}
+
+    loop = AgentLoop(model=CallableModel("fixture/claim", respond), tools=Files(), workspace=tmp_path)
+    result = loop.run_turn("Investigate and run the focused tests.")
+    assert result["verdict"] == "incomplete"
+    assert "unverified" in result["content"]
+    assert "2 passed" not in result["content"]

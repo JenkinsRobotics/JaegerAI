@@ -94,6 +94,9 @@ class _TurnState:
             issue = ""
             if loop._verify_after_edit and self.convergence.missing_test_result(content):
                 issue = "I changed the code but couldn't confirm a passing test after the last edit."
+            elif (self.convergence.test_run_requested and not self.convergence.inline_run
+                  and self.receipt.unsupported_pass(content)):
+                issue = "I couldn't confirm a passing test run for this request. The result remains unverified."
             elif _unexecuted_action(content):
                 issue = "The model printed a tool request as text. That action did not run."
             elif evidence.answer and content.strip() and not budget:
@@ -259,7 +262,7 @@ class _TurnState:
                 ok=bool(res.ok),
                 returncode=(res.metadata or {}).get("returncode") if isinstance(res.metadata, Mapping) else None,
                 output=str(res.output or ""),
-                unchanged=unchanged_write(t_name, res),
+                unchanged=unchanged_write(t_name, res), result=res,
             )
             hint = self.convergence.record_tool_result(
                 t_name,
