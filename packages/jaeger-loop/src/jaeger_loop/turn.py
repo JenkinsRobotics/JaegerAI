@@ -127,6 +127,7 @@ class _TurnState:
             "usage": dict(self.usage),
             "served_model": self.served_model,
             "served_models": list(self.served_models),
+            **({"hinted_skills": ctx.metadata["hinted_skills"]} if ctx.metadata.get("hinted_skills") else {}),
             "provider_confirmed": bool(self.served_model),
             "context_compactions": int(getattr(loop, "_compactions_in_turn", 0)),
             "verification_receipt": self.receipt.to_dict(),

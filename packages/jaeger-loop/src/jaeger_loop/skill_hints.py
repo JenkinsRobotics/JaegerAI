@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -80,6 +81,14 @@ def attach_request_skill_hints(
     if len(hint) > _MAX_HINT_CHARS:
         hint = hint[: _MAX_HINT_CHARS - 3].rstrip() + "..."
     tail["content"] = f"{tail_content}\n\n{hint}"
+    # Only record IDs actually included in this bounded hint. A retrieved
+    # candidate may have been trimmed. Never record source text or paths.
+    candidates = payload.get("matches")
+    if isinstance(candidates, list):
+        names = {m.get("name") for m in candidates[:10]
+                 if isinstance(m, Mapping) and isinstance(m.get("name"), str)}
+        ids = re.findall(r"^- ([A-Za-z0-9_-]{1,100})(?= |$)", hint, re.MULTILINE)
+        ctx.metadata["hinted_skills"] = list(dict.fromkeys(name for name in ids if name in names))[:3]
     promote = getattr(loop, "_promote_tools", None)
     active_set = getattr(loop, "_active_tool_names", None)
     if callable(promote) and (not isinstance(active_set, set) or len(active_set) < 16):

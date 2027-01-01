@@ -121,3 +121,17 @@ def test_agent_loop_per_turn_read_cap_forces_synthesis(tmp_path: Path) -> None:
     assert loop.read_budget.refusals == 1
     assert "Final synthesis across files 0-3" in res["content"]
     assert "Reached the per-file read budget" not in res["content"]
+
+
+def test_real_read_file_offsets_grant_only_forward_pages():
+    from jaeger_loop.convergence import _read_slice_key
+
+    budget = ReadBudget()
+    for page in range(9):
+        start = page * 20 + 1
+        args = {"path": "pages.txt", "offset": start, "limit": 20}
+        verdict = budget.check_and_record("read_file", args)
+        assert verdict.allowed and verdict.distinct_slice
+        assert _read_slice_key(args) == _read_slice_key({"start_line": start, "end_line": start + 19})
+    for offset, limit in [(161, 20), (175, 20), (181, 19)]:
+        assert not budget.check_and_record("read_file", {"path": "pages.txt", "offset": offset, "limit": limit}).allowed

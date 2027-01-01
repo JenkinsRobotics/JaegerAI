@@ -1,4 +1,4 @@
-import { chooseStartupSession, reloadSessionId } from './startup-session.ts';
+import { persistentSession, refreshIdentities, chooseStartupSession, reloadSessionId } from './startup-session.ts';
 import {openChatTabs} from './openChatTabs.ts';
 // The chat controller: the one place the chat module talks to the gateway client. It subscribes to events, feeds them to
 // the pure reducer, and exposes the actions the screen needs (send, stop, retry, sessions, models, routing, health).
@@ -153,7 +153,8 @@ export class ChatController {
     );
     // Do not block initial chat selection on slow model-provider enumeration.
     void Promise.allSettled([this.refreshHealth(), this.refreshModels(), this.refreshRouting()]);
-    await this.refreshSessions();
+    this.syncingSessions = true;
+    try { await this.refreshSessions(); } finally { this.syncingSessions = false; }
     const interval = this.options.healthIntervalMs ?? 15_000;
     if (!this.started) return;
     if (interval > 0) this.healthTimer = setInterval(() => {
@@ -163,10 +164,10 @@ export class ChatController {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.syncVisibleSessions);
     if (typeof window !== 'undefined') window.addEventListener('focus', this.syncVisibleSessions);
 
-    if (this.options.startBlank && !this.state.sessionId) {
-      return;
-    }
-    if (this.userNavigated) return;
+  }
+
+  private async restoreInitialSession() {
+    if ((this.options.startBlank && !this.state.sessionId) || this.userNavigated) return;
     if (this.state.sessionId) {
       const current = this.state.sessionId;
       if (current) await this.selectSession(current);
@@ -291,7 +292,9 @@ export class ChatController {
     try {
       const sessions = await this.gateway.listSessions();
       if (seq !== this.sessionListSeq) return;
+      const first = this.started && !this.state.sessionsLoaded;
       this.dispatch({ type: 'sessions.loaded', sessions });
+      if (first) await this.restoreInitialSession();
     } catch {
       // the list keeps its last value; the offline banner covers an unreachable gateway
     }
@@ -508,20 +511,7 @@ export class ChatController {
         return;
       }
     }
-    const canonicalPrefix = `sess_bot_${normalized}`;
-    const existing = isPrimary
-      ? this.state.sessions.find((s) => !s.archived && (s.isDispatcher || s.isDispatch || s.isHome || s.sessionId === 'sess_jaeger_chat'))
-      : this.state.sessions.find(
-          (s) =>
-            !s.archived &&
-            (s.sessionId === canonicalPrefix ||
-              (s.sessionId.startsWith(`${canonicalPrefix}_`) && /^\d+$/.test(s.sessionId.slice(canonicalPrefix.length + 1)))),
-        ) ??
-        this.state.sessions.find(
-          (s) =>
-            !s.archived &&
-            (s.sessionId === `sess_phone_home_${normalized}` || (s.isHome && (s.agentId || '').trim().toLowerCase() === normalized)),
-        );
+    const existing = persistentSession(this.state.sessions, normalized, isPrimary);
     if (existing) {
       await this.selectSession(existing.canonicalSessionId || existing.sessionId);
       return;
@@ -648,28 +638,12 @@ export class ChatController {
     return await this.gateway.updateSessionContext(sessionId, patch);
   }
 
-  /** The canonical persistent Jaeger chat, never a side conversation. */
-  private primaryPersistentSessionId(): string | null {
-    const home = this.state.sessions.find((session) => !session.archived && (session.isDispatcher || session.isDispatch || session.isHome || session.sessionId === 'sess_jaeger_chat'));
-    return home?.sessionId ?? null;
-  }
-
-  /** Re-read agent directory and persona after the primary chat is replaced. Failures do not create a chat. */
-  private async refreshIdentities(): Promise<void> {
-    const tasks: Promise<unknown>[] = [];
-    if (this.gateway.getIdentity) tasks.push(this.gateway.getIdentity().catch(() => undefined));
-    const listAgents = this.gateway.navigation?.agents;
-    if (listAgents) tasks.push(listAgents().catch(() => undefined));
-    await Promise.all(tasks);
-    if (typeof window !== 'undefined') window.dispatchEvent(new Event('nexus-identities-refresh'));
-  }
-
   /**
    * Archive the primary persistent chat and select the replacement the gateway returns.
    * A failure leaves the current chat selected and does not create another one.
    */
   async archivePrimaryHome(sessionId?: string): Promise<SessionSummary | null> {
-    const id = (sessionId ?? this.primaryPersistentSessionId() ?? '').trim();
+    const id = (sessionId ?? persistentSession(this.state.sessions, 'jaeger', true)?.sessionId ?? '').trim();
     if (!id || !this.gateway.archiveHomeSession) {
       this.dispatch({ type: 'error', message: 'Could not archive this chat. No new chat was created.' });
       return null;
@@ -703,7 +677,7 @@ export class ChatController {
     }
     await this.selectSession(fresh.sessionId);
     await this.refreshSessions();
-    await this.refreshIdentities();
+    await refreshIdentities(this.gateway);
     return fresh;
   }
 

@@ -73,3 +73,18 @@ test('reload resumes only a visible chat and respects explicit blank requests', 
     await ctrl.dispose();
   }
 });
+
+test('a connection event during startup cannot replace the initial session list before restoration', async () => {
+  const gw = makeGateway([], 'new');
+  let emit!: Parameters<Gateway['onEvent']>[0];
+  gw.onEvent = fn => { emit = fn; return () => {}; };
+  const pending: Array<(sessions: SessionSummary[]) => void> = [];
+  gw.listSessions = () => new Promise(resolve => pending.push(resolve));
+  const ctrl = new ChatController(gw, {resumeSessionId:'saved', healthIntervalMs:0});
+  const starting = ctrl.start();
+  emit({type:'connection',state:'open'});
+  pending[0]([fakeSession({sessionId:'saved'})]);
+  await starting;
+  assert.equal(ctrl.getState().sessionId, 'saved');
+  await ctrl.dispose();
+});

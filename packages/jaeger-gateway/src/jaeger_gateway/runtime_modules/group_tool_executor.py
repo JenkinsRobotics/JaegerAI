@@ -350,6 +350,17 @@ def _extract_tool_counts(tool_calls: list[dict[str, Any]]) -> tuple[int, int, in
     return ok_calls, failed_calls, mutating_calls
 
 
+def group_turn_budget(rt: Any, controls: ClientControls, primary: bool) -> dict[str, int]:
+    """Honor owner effort and narrower per-client limits without multiplying the room budget."""
+    from .turn_execution_settlement import turn_budget_profile
+
+    profile = controls.budget(turn_budget_profile(rt))
+    return {
+        "max_steps": min(profile["max_steps"], 40 if primary else 16),
+        "max_tool_calls": min(profile["max_tool_calls"], 40),
+    }
+
+
 def run_group_member_with_tools(
     rt: Any,
     *,
@@ -459,8 +470,7 @@ def run_group_member_with_tools(
     try:
         raw = loop.run_turn(
             loop_prompt,
-            max_steps=16,
-            max_tool_calls=40,
+            **group_turn_budget(rt, member_controls, is_primary),
             mailbox=_session_mailbox(rt, session_id),
             pre_slice_guard=stopped,
         )

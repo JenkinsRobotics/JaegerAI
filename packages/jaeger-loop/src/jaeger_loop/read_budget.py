@@ -125,11 +125,17 @@ class ReadBudget:
             if isinstance(val, int) and not isinstance(val, bool):
                 start = val
                 break
-        for key in ("end_line", "EndLine", "limit", "to_line", "line_end"):
+        for key in ("end_line", "EndLine", "to_line", "line_end"):
             val = args.get(key)
             if isinstance(val, int) and not isinstance(val, bool):
                 end = val
                 break
+        # read_file_paged uses a one-based offset and a line count. Convert
+        # to inclusive bounds before comparing against previous pages.
+        limit = args.get("limit")
+        if end is None and type(limit) is int and limit > 0:
+            start = max(1, start or 1)
+            end = start + min(limit, 2000) - 1
         return (start, end)
 
     def record_file_mutation(self, tool_name: str, args: Mapping[str, Any]) -> None:

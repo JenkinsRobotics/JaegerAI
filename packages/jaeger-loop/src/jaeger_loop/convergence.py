@@ -14,6 +14,7 @@ from typing import Any
 from jaeger_contracts import ToolResult
 
 from .inline_checks import inline_check
+from .read_budget import ReadBudget
 from .task_evidence import TaskEvidence
 from .verification_commands import (
     missing_pytest,
@@ -52,12 +53,7 @@ def _detect_call_cycle(sigs: list[str]) -> int:
 
 def _read_slice_key(args_map: Mapping[str, Any]) -> str:
     """Return a normalized line/offset slice tag so distinct file pages count as progress."""
-    start = args_map.get("start_line")
-    if start is None:
-        start = args_map.get("offset")
-    end = args_map.get("end_line")
-    if end is None:
-        end = args_map.get("limit")
+    start, end = ReadBudget.extract_slice(args_map)
     if start is None and end is None:
         return ""
     return f"{start}:{end}"
