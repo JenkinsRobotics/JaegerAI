@@ -400,3 +400,16 @@ def test_strict_offline_is_per_turn_and_wins_over_loopback_prompt(runtime, monke
         )
         assert future.result(timeout=10)["verdict"] == "complete"
     assert observed == ["offline", "loopback"]
+
+
+@pytest.mark.parametrize("args", ["-V", "--version", "-c 'print(7)'"])
+def test_offline_python_uses_available_interpreter(runtime, args):
+    result = gate(runtime).execute("shell", {"command": "python " + args})
+    assert result.ok, result.error
+    assert "Python 3" in result.output or result.output.strip() == "7"
+
+
+def test_offline_shell_explains_missing_test_runner(runtime):
+    result = gate(runtime).execute("shell", {"command": "python3 -m pytest --version"})
+    if not result.ok and "No module named pytest" in result.output:
+        assert "unittest" in result.error

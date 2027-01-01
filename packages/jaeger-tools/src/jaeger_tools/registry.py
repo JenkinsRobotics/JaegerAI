@@ -619,6 +619,12 @@ class ToolRegistry:
                 ps = shutil.which("pwsh") or shutil.which("powershell")
                 argv: list[str] = [ps, "-NoProfile", "-Command", cmd] if ps else ["cmd", "/c", cmd]
             else:
+                # Resolve only a bare leading interpreter in the sandbox's fixed PATH.
+                # Never retry a command after execution or import the host venv.
+                if restricted and re.match(r"^python(?:[ \t]|$)", cmd):
+                    path = workspace_shell_env(self._workspace)["PATH"]
+                    if not shutil.which("python", path=path) and shutil.which("python3", path=path):
+                        cmd = "python3" + cmd[6:]
                 argv = ["/bin/sh", "-c", cmd]
             original = tuple(argv)
             backend = ""
@@ -663,6 +669,9 @@ class ToolRegistry:
                 failure = failed_process(
                     "shell", proc.returncode, proc.stdout or "", proc.stderr or "", unsandboxed=unsandboxed,
                 )
+                if restricted and "No module named pytest" in (proc.stderr or ""):
+                    failure = replace(failure, error=f"{failure.error}. pytest unavailable offline. "
+                                      "For unittest projects use python3 -m unittest discover. Do not install packages.")
                 return replace(failure, metadata={**failure.metadata, **receipt})
             out = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
             return ToolResult(
