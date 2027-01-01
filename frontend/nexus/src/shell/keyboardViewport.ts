@@ -1,0 +1,59 @@
+// WKWebView can report the same keyboard via native overlap, a shorter layout,
+// and a panned visual viewport. Only the still-covered part costs layout space.
+export function typingRect(layout: number, resting: number, visual: number, offset: number, native: number, editing: boolean) {
+  const resized = Math.max(0, resting - layout);
+  if (!native && layout - visual <= 100 && !(editing && resized > 100)) return null;
+  const remaining = Math.max(0, native - resized);
+  const top = Math.max(0, Math.min(layout - 1, offset));
+  const height = Math.max(1, Math.min(visual, layout - top, layout - remaining));
+  return {top, height};
+}
+
+export function observeKeyboard(setOpen: (open: boolean) => void) {
+  const vv = window.visualViewport;
+  const root = document.documentElement;
+  const style = root.style;
+  let native = root.dataset.jaegerKeyboard === 'open' ? parseFloat(style.getPropertyValue('--jaeger-keyboard-height')) || 0 : 0;
+  let resting = window.innerHeight;
+  let width = window.innerWidth;
+  function reset() {
+    style.removeProperty('--jg-typing-height');
+    style.removeProperty('--jg-typing-top');
+  }
+  function measure() {
+    if (vv && Math.abs(vv.scale - 1) > 0.01) return;
+    const layout = window.innerHeight;
+    const visual = vv?.height ?? layout;
+    const editing = !!document.activeElement?.matches('textarea,input,[contenteditable=true]');
+    if (width !== window.innerWidth || (!native && !editing && layout - visual <= 100)) {
+      width = window.innerWidth;
+      resting = layout;
+    } else {
+      resting = Math.max(resting, layout);
+    }
+    const rect = typingRect(layout, resting, visual, vv?.offsetTop ?? 0, native, editing);
+    if (rect) {
+      style.setProperty('--jg-typing-top', rect.top + 'px');
+      style.setProperty('--jg-typing-height', rect.height + 'px');
+    } else reset();
+    setOpen(!!rect);
+  }
+  function keyboard(event: Event) {
+    const detail = (event as CustomEvent<{ visible: boolean; height: number }>).detail;
+    native = detail?.visible && Number.isFinite(detail.height) ? Math.max(0, detail.height) : 0;
+    measure();
+  }
+  const listeners = new AbortController();
+  const options = { passive: true, signal: listeners.signal };
+  vv?.addEventListener('scroll', measure, options);
+  vv?.addEventListener('resize', measure, options);
+  window.addEventListener('resize', measure, options);
+  window.addEventListener('orientationchange', measure, options);
+  window.addEventListener('focusout', measure, options);
+  window.addEventListener('jaeger:ios-keyboard', keyboard, options);
+  measure();
+  return () => {
+    listeners.abort();
+    reset();
+  };
+}

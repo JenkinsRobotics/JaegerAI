@@ -186,6 +186,9 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
       if (!el) return;
       el.style.height = '36px';
       el.style.height = Math.min(220, el.scrollHeight) + 'px';
+      if (document.activeElement === el && el.selectionStart === el.value.length) {
+        el.scrollTop = el.scrollHeight;
+      }
     }
     fit();
     const ro = new ResizeObserver(fit);

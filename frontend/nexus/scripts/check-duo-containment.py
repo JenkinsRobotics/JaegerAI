@@ -309,6 +309,85 @@ def check_panel_controls(browser, base_url: str, failures: list[str]) -> None:
 REPORT: list[dict] = []
 
 
+def check_cover_keyboard(page, vp: dict, failures: list[str]) -> None:
+    """Exercise the native bridge and visual viewport separately and together."""
+    # Keep G1-G8 offline. Reconnect on a fresh page for editable composer checks.
+    def connected(ws):
+        def reply(message):
+            request = json.loads(message)
+            if "id" in request:
+                result = {"ok": True}
+                if request.get("method") == "session.resume":
+                    result["handle"] = {"session_id": request["params"]["session_id"], "execution_state": "idle"}
+                    result["messages"] = [
+                        {"id": i, "role": "assistant", "content": f"Sample room message {i}"} for i in range(1, 13)
+                    ]
+                ws.send(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}))
+        ws.on_message(reply)
+
+    page.route("**/health", lambda route: route.fulfill(json={"ok": True, "status": "ok"}))
+    page.route_web_socket("**/v1/rpc/ws*", connected)
+    page.reload(wait_until="domcontentloaded")
+    page.locator(".nx-group-bar:visible").first.wait_for(timeout=5000)
+    page.get_by_text("Sample room message 12", exact=True).first.wait_for(timeout=5000)
+    w, h = vp["w"], vp["h"]
+    kb = 190 if vp.get("isShortLandscape") else 327
+    box = page.locator(".nx-chat-input:visible").first
+    draft = "Cover draft\nA question long enough to wrap onto a second line\nThree\nFour\nLast line"
+    rail = page.locator(".jg-cover-rail:visible").first
+    initial_side = rail.evaluate("el => el.getBoundingClientRect().left < innerWidth / 2")
+    box.fill(draft, timeout=5000)
+    box.press("End")
+    for label, layout, visual, top, native in [
+        ("overlay", h, h, 0, kb),
+        ("both", h, h - kb, 0, kb),
+        ("pan", h, h - kb - 25, 85, 0),
+        ("resize", h - kb, h - kb, 0, kb),
+        ("web", h - kb, h - kb, 0, 0),
+        ("closed", h, h, 0, 0),
+    ]:
+        page.set_viewport_size({"width": w, "height": layout})
+        page.evaluate("""([visual,top,native]) => {
+          const vv = window.visualViewport;
+          Object.defineProperty(vv, "height", {value:visual, configurable:true});
+          Object.defineProperty(vv, "offsetTop", {value:top, configurable:true});
+          window.dispatchEvent(new CustomEvent("jaeger:ios-keyboard", {detail:{height:native,visible:!!native}}));
+          vv.dispatchEvent(new Event("resize"));
+          vv.dispatchEvent(new Event("scroll"));
+        }""", [visual, top, native])
+        box.press("x")
+        draft += "x"
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+        height = h - kb if label == "overlay" else visual
+        errors = box.evaluate("""(input, [top,height,draft]) => {
+          const errors = [];
+          const chat = input.closest('.nx-chat');
+          const shell = input.closest('.jg-shell').getBoundingClientRect();
+          if (Math.abs(shell.top-top)>1 || Math.abs(shell.height-height)>1)
+            errors.push('shell '+shell.top+' / '+shell.height);
+          for (const key of ['.nx-chat-transcript','.nx-chat-composer','.nx-chat-input','.nx-chat-send']) {
+            const rect = chat.querySelector(key)?.getBoundingClientRect();
+            if (!rect || rect.top < top-1 || rect.bottom > top+height+1 || rect.height < 28 ||
+                rect.left < -1 || rect.right > innerWidth+1)
+              errors.push(key+' '+JSON.stringify(rect));
+          }
+          const transcript = chat.querySelector('.nx-chat-transcript').getBoundingClientRect();
+          const composer = chat.querySelector('.nx-chat-composer').getBoundingClientRect();
+          if (transcript.bottom > composer.top+1) errors.push('composer overlaps history');
+          if (input.value !== draft || document.activeElement !== input || input.selectionStart !== draft.length)
+            errors.push('lost draft, selection or focus');
+          if (input.scrollHeight-input.clientHeight-input.scrollTop>1) errors.push('last line hidden');
+          return errors;
+        }""", [top, height, draft])
+        if rail.evaluate("el => el.getBoundingClientRect().left < innerWidth / 2") != initial_side:
+            errors.append("navigation changed sides")
+        if errors:
+            failures.append(f"[G9] {vp['id']} {label}: {', '.join(errors)}")
+    box.fill("")
+    box.blur()
+    page.evaluate("delete visualViewport.height; delete visualViewport.offsetTop; window.dispatchEvent(new Event('resize'))")
+
+
 def run_audit(dist_dir: Path, screenshots_dir: Path | None) -> list[str]:
     if not (dist_dir / "index.html").exists():
         raise FileNotFoundError(f"Built Nexus UI not found at {dist_dir}")
@@ -420,12 +499,16 @@ document.addEventListener("DOMContentLoaded", () => {
                 else:
                     failures.append(f"[G7] {vp['id']}: Group Settings drawer could not be opened")
 
+                if vp["id"].startswith("duo-cover-"):
+                    check_cover_keyboard(page, vp, failures)
                 if page_errors:
                     failures.append(f"[RUNTIME] {vp['id']}: page errors: {page_errors[:2]}")
                 ctx.close()
                 checks = {f"G{i}": "PASS" for i in range(1, 9)}
+                if vp["id"].startswith("duo-cover-"):
+                    checks["G9"] = "PASS"
                 for failure in failures[start_failure:]:
-                    match = re.match(r"\[(G[1-8]|RUNTIME)\]", failure)
+                    match = re.match(r"\[(G[1-9]|RUNTIME)\]", failure)
                     if match and match.group(1) in checks:
                         checks[match.group(1)] = "FAIL"
                 row = {
@@ -448,7 +531,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--dist", type=Path, default=Path(__file__).resolve().parent.parent / "dist")
     ap.add_argument("--screenshots", type=Path, default=None)
-    ap.add_argument("--json", type=Path, default=None, help="Write per-viewport G1-G8 results as JSON")
+    ap.add_argument("--json", type=Path, default=None, help="Write per-viewport G1-G9 results as JSON")
     args = ap.parse_args()
     failures = run_audit(args.dist.resolve(), args.screenshots.resolve() if args.screenshots else None)
     if args.json:
