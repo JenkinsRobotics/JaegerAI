@@ -68,7 +68,7 @@ _MUTATING_TOOL_NAMES = frozenset({
 })
 
 
-def _resolve_group_workspace_and_tools(rt: Any, session_id: str, offline: str) -> tuple[Path | None, Any]:
+def _resolve_group_workspace_and_tools(rt: Any, session_id: str, offline: str, prompt: str = "") -> tuple[Path | None, Any]:
     workspace: Path | None = None
     try:
         workspace = workspace_for_session(rt, session_id, require_bound=False)
@@ -82,7 +82,7 @@ def _resolve_group_workspace_and_tools(rt: Any, session_id: str, offline: str) -
     if workspace is not None:
         try:
             tools = (
-                offline_tools(rt, workspace, offline, session_id=session_id)
+                offline_tools(rt, workspace, offline, session_id=session_id, prompt=prompt)
                 if offline
                 else tools_for_workspace(rt, workspace)
             )
@@ -385,7 +385,7 @@ def run_group_member_with_tools(
     complete_fn: Any = complete_model,
 ) -> dict[str, Any]:
     """Execute one group member turn through a governed, live-streamed AgentLoop."""
-    workspace, base_tools = _resolve_group_workspace_and_tools(rt, session_id, offline)
+    workspace, base_tools = _resolve_group_workspace_and_tools(rt, session_id, offline, user_request or "")
     is_primary = bool(getattr(member, "is_primary", False))
     agent_cfg = settings.agent_config(member.member_id) if settings is not None else None
     tool_perm = agent_cfg.tool_permission if agent_cfg is not None else "default"

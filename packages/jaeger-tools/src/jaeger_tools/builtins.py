@@ -139,10 +139,17 @@ def register_builtin_tools(
     include_process_tools: bool = True,
     allow_network: bool = False,
     shell_timeout_s: float = 45.0,
+    read_only_subpaths: tuple[Path, ...] = (),
 ) -> list[str]:
     """Register the complete built-in modular engineering & personal assistant toolset."""
     ws = workspace.expanduser().resolve()
     registered: list[str] = []
+
+    def _write_target(raw: str) -> Path:
+        target = _safe_resolve(ws, raw, extra_read_roots=_extra_writable(), allow_outside_workspace=_full_access())
+        if any(target.is_relative_to(path) or target.is_relative_to(path.resolve()) for path in read_only_subpaths):
+            raise PermissionError("Protected input. Preserve it and correct the implementation instead.")
+        return target
 
     def _add(spec: ToolSpec) -> None:
         registry.register(spec)
@@ -216,7 +223,7 @@ def register_builtin_tools(
         if supplied is None:
             return ToolResult("write_file", False, error="content is required")
         content = str(supplied)
-        target = _safe_resolve(ws, raw, extra_read_roots=_extra_writable(), allow_outside_workspace=_full_access())
+        target = _write_target(raw)
         return write_text_file(target, ws, content, owner=_tool_session.get())
 
     _add(ToolSpec(
@@ -238,7 +245,7 @@ def register_builtin_tools(
         raw = _first_arg(args, "path", "file_path", "TargetFile")
         if not raw:
             return ToolResult("edit_file", False, error="path is required")
-        target = _safe_resolve(ws, raw, extra_read_roots=_extra_writable(), allow_outside_workspace=_full_access())
+        target = _write_target(raw)
         diff_root = ws if (ws in target.parents or target == ws) else target.parent
         before = change_snapshot(target, diff_root)
         edit_payload = dict(args)
@@ -275,7 +282,7 @@ def register_builtin_tools(
         raw = _first_arg(args, "path", "file_path", "TargetFile")
         if not raw:
             return ToolResult("apply_patch", False, error="path is required")
-        target = _safe_resolve(ws, raw, extra_read_roots=_extra_writable(), allow_outside_workspace=_full_access())
+        target = _write_target(raw)
         before = change_snapshot(target, ws)
         outcome = lint_guarded_edit(
             target,

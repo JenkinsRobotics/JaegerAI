@@ -70,7 +70,7 @@ def offline_scope(prompt: str) -> str:
     return ""
 
 
-def offline_tools(rt, workspace, scope: str, *, session_id: str = ""):
+def offline_tools(rt, workspace, scope: str, *, session_id: str = "", prompt: str = ""):
     """Build the ordinary registry with narrower capabilities for just one request."""
     from jaeger_authority import DisabledProcessSandbox, default_os_sandbox
     from jaeger_contracts import AutonomyMode
@@ -85,13 +85,18 @@ def offline_tools(rt, workspace, scope: str, *, session_id: str = ""):
     except PermissionError:
         shell = False
         sandbox = DisabledProcessSandbox()
+    from .offline_preservation import PreservingSandbox, protected_inputs
+
+    protected = protected_inputs(workspace, prompt)
+    if protected:
+        sandbox = PreservingSandbox(sandbox, protected)
     registry = ToolRegistry(
         workspace=workspace, policy=rt.policy, sandbox=sandbox, autonomy_mode=mode,
         approval_handler=rt._request_tool_approval, allowed_tools=frozenset(name for name in _LOCAL_TOOLS if rt.tools.get_spec(name)),
         proposal_context={"workspace_only": True},
     )
     register_builtin_tools(
-        registry, workspace=workspace, include_macos=False, include_process_tools=shell,
+        registry, workspace=workspace, include_macos=False, include_process_tools=shell, read_only_subpaths=protected,
         allow_network=False, shell_timeout_s=45.0,
     )
     if shell and session_id:

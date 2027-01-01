@@ -465,7 +465,7 @@ def _execute_turn_inner(
         effective_owner_profile_context = owner_profile_context if share_owner_context else ""
 
         turn_workspace = workspace_for_session(rt, session_id, require_bound=True)
-        turn_tools = offline_tools(rt, turn_workspace, offline, session_id=session_id) if offline else tools_for_workspace(rt, turn_workspace)
+        turn_tools = offline_tools(rt, turn_workspace, offline, session_id=session_id, prompt=prompt) if offline else tools_for_workspace(rt, turn_workspace)
         if not guest:
             effective_prompt, _expanded_mentions = expand_file_mentions(effective_prompt, turn_workspace)
         needs_target = (
