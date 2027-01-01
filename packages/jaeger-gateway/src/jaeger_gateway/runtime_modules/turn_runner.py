@@ -565,7 +565,7 @@ def _execute_turn_inner(
             + (("\n" + domain_guidance_block) if domain_guidance_block else "")
         )
         capability_tail = (
-            offline_workspace_guidance(turn_tool_plan.active_tools, offline)
+            offline_workspace_guidance(turn_tool_plan.active_tools, offline, turn_tool_plan.domains)
             if offline else compose_capability_tail(build_capability_truth(rt))
         )
         if share_owner_context and not guest and not offline:

@@ -168,20 +168,23 @@ def compose_direct_prompt(
     )
 
 
-def offline_workspace_guidance(active_tools: Iterable[str], scope: str) -> str:
+def offline_workspace_guidance(active_tools: Iterable[str], scope: str, domains: Sequence[str]) -> str:
     """Restrict advice to actions actually supported by this turn's sandbox."""
     tools = set(active_tools)
     notes = ["Offline workspace only. Decline paths outside it. Never substitute another destination or install dependencies."]
-    if tools.intersection({"edit_file", "write_file"}):
+    if "interactive_process" in domains and {"pty_start", "pty_send"} <= tools:
+        notes.append(compose_domain_prompt(["interactive_process"], active_tools=tools))
+        notes.append("Typing into chat does not send terminal input. Continue until the requested interaction finishes.")
+    if tools.intersection({"edit_file", "write_file"}) and "interactive_process" not in domains:
         notes.append("Inspect source and existing tests first. Preserve unrelated files and existing assertions. "
                      "Match exact text without line numbers. After a failed edit, read the current text before retrying.")
-    if "shell" in tools:
+    if "shell" in tools and "interactive_process" not in domains:
         notes.append("Use the project's test command after the last edit. For standard Python unittest projects "
                      "use python3 -m unittest discover. Check the number of tests and exit status. "
-                     "Compute data transformations in code and check the saved output before claiming success.")
+                     "For data transformations use the standard library to compute and save in the same script. Verify the saved data.")
     if scope == "loopback" and {"pty_start", "pty_stop", "shell"} <= tools:
         notes.append("For a local server start once with `pty_start`, keep its id, use `shell` for loopback requests, "
-                     "then `pty_stop` with that id. A running server does not exit on startup.")
+                     "save exact downloads via direct file output to preserve newlines, then `pty_stop` with that id.")
     return "\n" + "\n".join(notes)
 
 
