@@ -3,6 +3,7 @@
 import json
 import socket
 import sys
+import time
 
 import pytest
 from jaeger_gateway import ModularGatewayRuntime
@@ -88,7 +89,17 @@ def test_end_private_turn_reaps_managed_local_server(terminal):
         command=f"python3 -m http.server {address[1]} --bind 127.0.0.1",
         initial_wait_s=1,
     )
-    with socket.create_connection(address, timeout=2) as client:
+    # The PTY may return before http.server has bound its socket under load.
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            connection = socket.create_connection(address, timeout=2)
+            break
+        except ConnectionRefusedError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+    with connection as client:
         client.sendall(b"GET / HTTP/1.0\r\n\r\n")
         assert b"200 OK" in client.recv(256)
     close_offline_terminal(tools)
