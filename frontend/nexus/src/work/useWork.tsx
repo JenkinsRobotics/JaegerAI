@@ -44,8 +44,30 @@ function useBoardState({session, canJump, onJump, onCoachDraft}: WorkProps) {
   const [queueing, setQueueing] = useState(false);
   const [jobNotice, setJobNotice] = useState('');
   const [jobsPath, setJobsPath] = useState('');
-  const [disabledBoard, setDisabledBoard] = useState(false);
+  const [boardStatus, setBoardStatus] = useState<'loading' | 'ready' | 'disabled' | 'error'>('loading');
   const [refresh, setRefresh] = useState(0);
+
+  // Workspace cards have their own lifecycle. A slow workflow, jobs or
+  // telemetry request must not block a settled board response or its refresh.
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const board = await workRequest<{ columns: Record<string, BoardCard[]> }>('/v1/board', { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setCards(Object.values(board.columns).flat());
+        setBoardStatus('ready');
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setCards([]);
+        setBoardStatus(error instanceof BoardDisabled ? 'disabled' : 'error');
+      }
+      timer = setTimeout(poll, 4000);
+    };
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [refresh]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -53,12 +75,11 @@ function useBoardState({session, canJump, onJump, onCoachDraft}: WorkProps) {
     const init = { signal: controller.signal };
     const query = session ? '?session_id=' + encodeURIComponent(session) : '';
     const poll = async () => {
-      const [g, t, w, j, board, cog, dream, subs, eff, dig, dagBoard] = await Promise.allSettled([
+      const [g, t, w, j, cog, dream, subs, eff, dig, dagBoard] = await Promise.allSettled([
         workRequest<{ goals: Goal[] }>(workSources.goals, init),
         workRequest<{ running: Task[]; recent: Task[] }>('/v1/live/tasks' + query, init),
         workRequest<{ workflows: Workflow[] }>('/v1/workflows', init),
         dispatcherJobs(init).then(async path => ({path, ...await workRequest<{jobs: Job[]}>(path, init)})),
-        workRequest<{ columns: Record<string, BoardCard[]> }>('/v1/board', init),
         workRequest<CognitionState>('/v1/cognition/state', init),
         workRequest<AutoDreamState>('/v1/cognition/autodream', init),
         workRequest<SubagentsState>(workSources.agents, init),
@@ -70,9 +91,6 @@ function useBoardState({session, canJump, onJump, onCoachDraft}: WorkProps) {
       if (g.status === 'fulfilled') setGoals(g.value.goals);
       if (t.status === 'fulfilled') setTasks([...t.value.running, ...t.value.recent].filter(task => !task.goal_id));
       if (w.status === 'fulfilled') setWorkflows(w.value.workflows);
-      const disabled = board.status === 'rejected' && board.reason instanceof BoardDisabled;
-      setDisabledBoard(disabled);
-      setCards(board.status === 'fulfilled' ? Object.values(board.value.columns).flat() : []);
       setJobsPath(j.status === 'fulfilled' ? j.value.path : '');
       setJobs(j.status === 'fulfilled' ? j.value.jobs.slice().reverse() : []);
       if (cog.status === 'fulfilled') setAutonomy(cog.value.autonomy ?? null);
@@ -82,7 +100,6 @@ function useBoardState({session, canJump, onJump, onCoachDraft}: WorkProps) {
       if (dig.status === 'fulfilled') setDigest(dig.value);
       setBoardState(dagBoard.status === 'fulfilled' ? dagBoard.value : null);
       setFailures([
-        board.status === 'rejected' && !disabled ? 'Task board' : '',
         dagBoard.status === 'rejected' ? 'Specialist queue' : '',
         subs.status === 'rejected' ? 'Worker status' : '',
         g.status === 'rejected' ? 'Goals' : '',
@@ -99,7 +116,8 @@ function useBoardState({session, canJump, onJump, onCoachDraft}: WorkProps) {
 
   return {
     section, setSection, goals, setGoals, goalFilter, setGoalFilter,
-    tasks, setTasks, workflows, setWorkflows, failures, setFailures,
+    tasks, setTasks, workflows, setWorkflows,
+    failures: boardStatus === 'error' ? [...failures, 'Task board'] : failures,
     loaded, setLoaded, title, setTitle, domain, setDomain,
     priority, setPriority, saving, setSaving, saveError, setSaveError,
     cards, setCards, jobs, setJobs, autonomy, setAutonomy,
@@ -110,7 +128,7 @@ function useBoardState({session, canJump, onJump, onCoachDraft}: WorkProps) {
     dispatchTask, setDispatchTask, dispatchRole, setDispatchRole, dispatchBusy, setDispatchBusy,
     steerDrafts, setSteerDrafts, project, setProject, sources, setSources,
     instruction, setInstruction, jobMode, setJobMode, queueing, setQueueing,
-    jobNotice, setJobNotice, jobsPath, setJobsPath, disabledBoard, setDisabledBoard,
+    jobNotice, setJobNotice, jobsPath, setJobsPath, disabledBoard: boardStatus === 'disabled', boardLoaded: boardStatus === 'ready',
     refresh, setRefresh, canJump, onJump, onCoachDraft, session,
   };
 }

@@ -316,7 +316,7 @@ export function Objectives({view}: {view: BoardView}) {
   const {
     section, goals, goalFilter, setGoalFilter, tasks, workflows,
     failures, loaded, title, setTitle, domain, setDomain,
-    priority, setPriority, saving, saveError, dispatchBusy, disabledBoard,
+    priority, setPriority, saving, saveError, dispatchBusy, disabledBoard, boardLoaded,
     addGoal, setGoalStatus, dispatchWorker, moveCard, chatLink, activeGoalCount,
     pausedGoalCount, completedGoalCount, visibleGoals, activeCards, standalone, dossiers,
   } = view;
@@ -411,7 +411,7 @@ export function Objectives({view}: {view: BoardView}) {
         </section>
 
         <section aria-labelledby="work-tasks">
-          <h2 id="work-tasks"><ListChecks size={18} aria-hidden="true" /> Work Board {disabledBoard ? '· Disabled in Extensions' : failures.includes('Task board') ? '· Unavailable' : loaded ? '(' + activeCards.length + ' open)' : '· Loading'}</h2>
+          <h2 id="work-tasks"><ListChecks size={18} aria-hidden="true" /> Work Board {disabledBoard ? '· Disabled in Extensions' : failures.includes('Task board') ? '· Unavailable' : boardLoaded ? '(' + activeCards.length + ' open)' : '· Loading'}</h2>
           {activeCards.map(card => <details key={card.card_id} className="work-card">
             <summary className="work-card-sum">
               {card.priority ? <span className="work-prio" data-prio={card.priority}>P{card.priority}</span> : null}
@@ -437,7 +437,7 @@ export function Objectives({view}: {view: BoardView}) {
               </button>
             </div>
           </details>)}
-          {loaded && !disabledBoard && !activeCards.length && !tasks.length && !standalone.length && failures.length === 0 && (
+          {loaded && boardLoaded && !activeCards.length && !tasks.length && !standalone.length && failures.length === 0 && (
             <p className="work-empty">No open tasks or workflows yet.</p>
           )}
           {tasks.slice(0, 8).map(task => <article className="work-card work-task" key={task.request_id}>

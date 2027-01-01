@@ -1,4 +1,4 @@
-.work-view { max-width: 1180px; margin-inline: auto; padding: clamp(16px, 3.5vw, 36px); }
+.work-view { container: nexus-main / inline-size; max-width: 1180px; margin-inline: auto; padding: clamp(16px, 3.5vw, 36px); }
 
 /* Hero header */
 .work-hero { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
