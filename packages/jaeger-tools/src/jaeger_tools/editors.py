@@ -126,7 +126,7 @@ class SearchReplaceEditor:
             if val is not None and str(val) != "":
                 target = str(val)
                 break
-        replacement = ""
+        replacement = None
         for key in ("replacement", "new_string", "new_text", "replace", "new"):
             if key in payload and payload.get(key) is not None:
                 replacement = str(payload.get(key))
@@ -134,8 +134,13 @@ class SearchReplaceEditor:
         replace_all = payload.get("replace_all", False)
         if not isinstance(replace_all, bool):
             return EditOutcome(False, self.name, str(path), "Use a boolean for replace_all (true or false).")
-        if not target:
-            return EditOutcome(False, self.name, str(path), "Empty search target.")
+        if not target or replacement is None:
+            missing = "target" if not target else "replacement"
+            return EditOutcome(
+                False, self.name, str(path),
+                f"Missing {missing}. No edit applied. Read the file, then provide target (exact existing "
+                "text without line numbers) and replacement (new text). Use an explicit empty string only to delete.",
+            )
         if target == replacement:
             return EditOutcome(False, self.name, str(path), "old and new are identical")
         if not path.is_file():

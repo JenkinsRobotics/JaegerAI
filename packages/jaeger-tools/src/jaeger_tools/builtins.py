@@ -262,7 +262,7 @@ def register_builtin_tools(
 
     _add(ToolSpec(
         name="edit_file",
-        description="Edit a file using fault-tolerant search/replace (`target` -> `replacement`) with automatic syntax/lint rollback. Works on workspace files and any non-secret host repo in full_access mode.",
+        description="Supply path, target (exact existing text) and replacement (new text), or path and edits with both fields per edit. Rejected edits leave the original intact.",
         schema=SearchReplaceEditor.schema(),
         handler=_edit_file,
         tier="write_local",
