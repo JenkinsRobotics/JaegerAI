@@ -122,7 +122,21 @@ const post = (url: string, body: object) =>
 
 export const loadConfig = (): Promise<Config> => fetch('ui/config').then(r => r.json());
 export const health = (): Promise<Health | null> => fetch('health').then(r => (r.ok ? r.json() : null), () => null);
-export const shellStatus = (): Promise<ShellStatus | null> => fetch('shell/status').then(r => (r.ok ? r.json() : null), () => null);
+// A WebUI-only Gateway also answers this route. Its minimal health response
+// has no native permissions, task lists or Mac controls.
+export async function shellStatus(): Promise<ShellStatus | null> {
+  try {
+    const response = await fetch('shell/status')
+    if (!response.ok) return null
+    const status = await response.json()
+    if (!status?.permissions || typeof status.permissions !== 'object' || Array.isArray(status.permissions)
+        || typeof status.hotkey !== 'string' || typeof status.login !== 'boolean'
+        || !Array.isArray(status.tasks?.running) || !Array.isArray(status.tasks?.recent)) return null
+    return status
+  } catch {
+    return null
+  }
+}
 export const pending = (): Promise<{ destination: { target: string; session_id?: string } | null }> => fetch('shell/pending').then(r => r.json());
 
 /**

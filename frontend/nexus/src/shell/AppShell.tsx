@@ -26,12 +26,14 @@ import {
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   ADDON_DESTINATIONS,
+  phoneMenu,
   CORE_DESTINATIONS,
   FOOTER_DESTINATIONS,
   SECONDARY_DESTINATIONS,
   type DestinationDef,
   type DestinationIconId,
 } from '../registry/destinations.ts';
+import { usePhoneTabs } from '../registry/PhoneTabs.tsx';
 import { countLabel, visibleCount } from '../app-shell/sidebar.ts';
 import { SearchPalette } from '../app-shell/SearchPalette.tsx';
 import { FooterIcon } from '../status/FooterIcon.tsx';
@@ -284,7 +286,10 @@ export function AppShell({
     window.dispatchEvent(new CustomEvent('jaeger:cover-rail-action', { detail: { action } }));
   };
 
-  const pinnedAddons = ADDON_DESTINATIONS.filter((d) => pinnedAddonIds.includes(d.id));
+  const [phoneTabs] = usePhoneTabs();
+  const primary = drawerOpen ? phoneMenu(phoneTabs) : CORE_DESTINATIONS;
+  const pinnedAddons = ADDON_DESTINATIONS.filter(d =>
+    pinnedAddonIds.includes(d.id) && !primary.some(row => row.id === d.id));
   const notifVisible = visibleCount(notificationsCount);
   const inboxVisible = visibleCount(inboxUnread);
 
@@ -368,7 +373,7 @@ export function AppShell({
 
         <div className="jg-sidebar-scroll">
           <nav className="jg-nav-group" aria-label="Primary navigation">
-            {CORE_DESTINATIONS.map(renderNavRow)}
+            {primary.map(renderNavRow)}
           </nav>
 
           {SECONDARY_DESTINATIONS.length > 0 && (

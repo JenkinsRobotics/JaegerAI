@@ -1,27 +1,10 @@
 import { useRef, useState } from 'react'
 import type { TabProps } from './shared'
-import { SqliteBackupsSection } from './sqlite-backups'
+import { validBackup } from '../gateway/settings.ts'
 
 type Preferences = Record<string, Record<string, unknown>>
-const allowed: Record<string, Record<string, unknown[]>> = {
-  appearance: {
-    theme: ['dark', 'light', 'system'], font_size: [12, 13, 14, 15, 16, 17, 18, 19, 20],
-    reduced_motion: [true, false],
-  },
-  sessions: { archive_days: [0, 30, 60, 90], start_view: ['new', 'last'] },
-  notifications: { sound: [true, false], desktop: [true, false] },
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-// Reject unknown fields locally, before any file contents reach the gateway.
-function validPreferences(value: unknown): value is Preferences {
-  return record(value) && Object.keys(value).length > 0 && Object.entries(value).every(([tab, fields]) =>
-    Object.hasOwn(allowed, tab) && record(fields) && Object.keys(fields).length > 0 &&
-    Object.entries(fields).every(([key, item]) =>
-      Object.hasOwn(allowed[tab], key) && allowed[tab][key].includes(item)))
+function isBackup(value: unknown): value is {preferences: Preferences} {
+  return validBackup(value)
 }
 
 export default function Page({ gateway, open }: TabProps) {
@@ -38,7 +21,7 @@ export default function Page({ gateway, open }: TabProps) {
     try {
       if (file.size > 65536) throw new Error()
       const data: unknown = JSON.parse(await file.text())
-      if (!record(data) || Object.keys(data).length !== 1 || !validPreferences(data.preferences)) throw new Error()
+      if (!isBackup(data)) throw new Error()
       setPending(data.preferences)
     } catch {
       setNotice('Choose a Jaeger preferences JSON backup under 64 KB with only supported settings.')
@@ -57,8 +40,8 @@ export default function Page({ gateway, open }: TabProps) {
         if (!result || result.error || result.ok === false || result.success === false) throw new Error()
       }
       const snapshot = await client.action('backup', 'export')
+      if (!isBackup(snapshot)) throw new Error()
       const saved = snapshot.preferences
-      if (snapshot.error || snapshot.ok === false || snapshot.success === false || !validPreferences(saved)) throw new Error()
       if (preferences) {
         const matches = Object.entries(preferences).every(([tab, fields]) =>
           Object.entries(fields).every(([key, value]) => saved[tab]?.[key] === value))
@@ -111,6 +94,6 @@ export default function Page({ gateway, open }: TabProps) {
     </div>
     <p role="status">{unavailable ? 'Backup and restore are unavailable without a settings connection.' : notice}</p>
   </section>
-    <SqliteBackupsSection gateway={gateway} />
+    <button className="ns-row" onClick={() => open('sqlite-backups')}>Manage database snapshots</button>
   </>
 }

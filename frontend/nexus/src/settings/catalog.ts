@@ -6,7 +6,7 @@ export const groups = [
     rows: [
       { id: 'agents', label: 'Agent Profiles & Persona', icon: 'robot', description: 'Edit agent identity, instructions, model, and role settings' },
       { id: 'approvals', label: 'Approvals & Auto-Review', icon: 'zap', description: 'Auto-review policy, approval history, and unattended rules' },
-      { id: 'permissions', label: 'Permission Rules', icon: 'settings-cog', description: 'Fine-grained allow, ask, and deny rules for agent tools' },
+      { id: 'permissions', label: 'Permission Rules', icon: 'settings-cog', description: 'Allow and block rules for agent tools' },
       { id: 'tools', label: 'Tools & Execution Mode', icon: 'settings-cog', description: 'Inspect registered tools and govern tool permissions' },
       { id: 'skills', label: 'Skills & Importers', icon: 'book-open', description: 'Browse installed agent skills and import external skill packs' },
       { id: 'subagent-resume', label: 'Resumable Subagents', icon: 'robot', description: 'Checkpoint, continue, and inspect background subagent runs' },
@@ -45,8 +45,8 @@ export const groups = [
     title: 'Your Account & Data',
     description: 'Workspace defaults, account plan, AI usage, chat history, and backups.',
     rows: [
-      { id: 'general', label: 'General & Workspace', icon: 'settings-cog', description: 'Default working directory, execution mode, authorized runs, and phone tabs' },
-      { id: 'billing', label: 'Account & Plan', icon: 'users', description: 'Your Jaeger account, plan and billing' },
+      { id: 'general', label: 'General & Workspace', icon: 'settings-cog', description: 'Default working directory, execution mode, authorized runs, and phone menu shortcuts' },
+      { id: 'billing', label: 'Account & Plan', icon: 'users', description: 'Connected subscriptions and remaining provider allowances' },
       { id: 'usage', label: 'Usage', icon: 'coins', description: 'How much AI you have used, by model and by agent' },
       { id: 'sessions', label: 'Chats & History', icon: 'archive', description: 'Archiving old chats, and where new chats start' },
       { id: 'backup', label: 'Backup & Transfer', icon: 'upload', description: 'Back up your settings, or move them to another computer' },
@@ -57,7 +57,7 @@ export const groups = [
     title: 'Look and Feel',
     description: 'How Jaeger looks, and how it gets your attention.',
     rows: [
-      { id: 'appearance', label: 'Appearance', icon: 'colors-swatch', description: 'Light or dark, text size, language and background' },
+      { id: 'appearance', label: 'Appearance', icon: 'colors-swatch', description: 'Color mode, text size and reduced motion' },
       { id: 'notifications', label: 'Notifications', icon: 'bell', description: 'Alerts when Jaeger needs you, and its sounds' },
       { id: 'keybinds', label: 'Keyboard Shortcuts', icon: 'keyboard', description: 'Keys for common actions, and how to change them' },
     ],
@@ -66,7 +66,7 @@ export const groups = [
     title: 'Your Computers',
     description: 'Where your agents run, live status, and whether Jaeger is running well there.',
     rows: [
-      { id: 'gateway', label: 'Machines & Hosts', icon: 'server', description: 'Computers your agents run on, and connecting more of them' },
+      { id: 'gateway', label: 'Machines & Hosts', icon: 'server', description: 'Gateway connection, runs and peer links' },
       { id: 'system', label: 'System & Diagnostics', icon: 'chart-line', description: 'Check that Jaeger is running well on this computer, and fix problems' },
       { id: 'reliability', label: 'Gateway Reliability', icon: 'chart-line', description: 'Delivery ledger, idle restart drain, and runtime lock status' },
     ],
@@ -78,7 +78,7 @@ export const groups = [
       { id: 'about', label: 'About & Updates', icon: 'circle-info', description: 'Your version, and getting the latest one' },
       { id: 'documentation', label: 'Documentation', icon: 'book-open', description: 'Guides and answers on the Jaeger website' },
       { id: 'plugins', label: 'Plugins', icon: 'plug', description: 'Settings pages added by your installed plugins' },
-      { id: 'advanced', label: 'Advanced', icon: 'settings-cog', description: 'Startup, limits, import and export, and other technical options' },
+      { id: 'advanced', label: 'Advanced', icon: 'settings-cog', description: 'Setup checklist, device controls and Gateway configuration' },
     ],
   },
 ];

@@ -114,3 +114,9 @@ export function phoneTabs(value: unknown) {
 export function sidebarKey(id: string) {
   return id === 'machine' ? 'mac' : id;
 }
+
+/** The cover drawer has a dedicated Settings footer and a separate menu button. */
+export function phoneMenu(tabs: readonly DestinationDef[]): DestinationDef[] {
+  const chosen = tabs.filter(d => d.tier !== 'footer')
+  return [...chosen, ...CORE_DESTINATIONS.filter(d => !chosen.some(t => t.id === d.id))]
+}

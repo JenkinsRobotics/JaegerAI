@@ -17,7 +17,7 @@ import './styles/destinations.css';
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, Bot, Building2, Briefcase, Laptop, ScrollText, Server, SlidersHorizontal, Cpu, Plug, Brain, Wrench, Sparkles, Workflow, Clock, Inbox as InboxIcon } from 'lucide-react';
+import { Activity, Bot, Building2, Briefcase, ScrollText, Server, Workflow, Clock, Inbox as InboxIcon } from 'lucide-react';
 
 import { createGateway } from './gateway/index.ts';
 import { JaegerAppRuntime } from './runtime/appRuntime.ts';
@@ -65,6 +65,7 @@ import { ShortcutHelpModal } from './ui/ShortcutHelpModal.tsx';
 import { matchNavigationShortcut } from './ui/keyboardShortcuts.ts';
 import type { Target } from './status/FooterMenu.tsx';
 import { useMarketTabs } from './app-shell/useMarketTabs.ts';
+import { useDesktopAlerts } from './settings/desktop-alerts.ts';
 import { useSettingsAppearance } from './settings/preferences.ts';
 
 import { getSharedSpeaker } from './voice.ts';
@@ -96,15 +97,6 @@ import {NavIcon} from './registry/NavIcon.tsx';
 const Home = lazy(()=>import('./overview/Home.tsx'));
 const MARKET_ITEMS = ADDON_DESTINATIONS.map(d=>({id:d.id,label:d.label,icon:<NavIcon id={d.icon}/>}));
 
-const SETTINGS_TABS = [
-  { id: 'workspace', label: 'General', icon: <SlidersHorizontal size={14} strokeWidth={1.8} /> },
-  { id: 'mac', label: 'Mac App', icon: <Laptop size={14} strokeWidth={1.8} /> },
-  { id: 'models', label: 'Models', icon: <Cpu size={14} strokeWidth={1.8} /> },
-  { id: 'integrations', label: 'Integrations', icon: <Plug size={14} strokeWidth={1.8} /> },
-  { id: 'memory', label: 'Memory', icon: <Brain size={14} strokeWidth={1.8} /> },
-  { id: 'tools', label: 'Tools', icon: <Wrench size={14} strokeWidth={1.8} /> },
-  { id: 'skills', label: 'Skills', icon: <Sparkles size={14} strokeWidth={1.8} /> },
-];
 
 const MAC_TABS = [
   { id: 'monitor', label: 'Monitor & Controls', icon: <Activity size={14} strokeWidth={1.8} /> },
@@ -197,11 +189,10 @@ function App() {
     });
   }, [snap.browserRequestSeq, snap.browserUrl]);
 
-  const applyTheme = useCallback(() => {
-    applyDocumentTheme();
-  }, []);
+  const applyTheme = useCallback(() => applyDocumentTheme(), []);
 
   useSettingsAppearance(gateway, applyTheme);
+  useDesktopAlerts(gateway);
 
   // Boot runtime, apply initial theme & hash route, and react to live OS theme changes + browser postMessage.
   useEffect(() => {
@@ -352,9 +343,9 @@ function App() {
     });
   }, []);
 
-  // Global keyboard shortcuts driven by src/registry/commands.ts + discoverable navigation/help shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const cmd = matchCommand(e);
       if (!cmd) {
         const nav = matchNavigationShortcut(e, { helpOpen: shortcutsOpen });
@@ -481,7 +472,6 @@ function App() {
         <SettingsHome
           request={settingsRequest}
           gateway={gateway}
-          legacy={SETTINGS_TABS}
           mac={
             <Suspense fallback={<p className="nx-zone-empty">Loading Mac settings…</p>}>
               <LazyShellSettings />

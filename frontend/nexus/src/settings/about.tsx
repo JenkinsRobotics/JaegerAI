@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TabProps } from './shared';
 
-type Info = Record<string, unknown>;
+import { UI_VERSION } from '../status/model.ts';
 type Target = 'client' | 'backend';
 const text = (value: unknown) => typeof value === 'string' && value.trim() !== 'unknown' ? value.trim() : '';
 
@@ -71,79 +71,15 @@ function VersionRow({gateway, target, version}: Pick<TabProps, 'gateway'> & {tar
 }
 
 export default function Page({gateway,open}:TabProps) {
-  const settings = gateway?.settings;
-  const [info, setInfo] = useState<Info>({});
-  const [version, setVersion] = useState('');
-  const [feedback, setFeedback] = useState('');
-  const [busy, setBusy] = useState(false);
-  const generation = useRef(0);
+  const [version,setVersion] = useState('')
   useEffect(() => {
-    let active = true;
-    setVersion(''); setInfo({}); setFeedback(''); setBusy(false);
-    async function refresh() {
-      try {
-        const health = await gateway?.health();
-        if (active) setVersion(text(health?.version));
-      } catch { /* Keep the unavailable label. */ }
-    }
-    async function read() {
-      try {
-        const data = await settings?.read('about');
-        if (active && data && data.ok !== false && !data.error) setInfo(data);
-      } catch { /* Gateway health remains independent of settings. */ }
-    }
-    void refresh(); void read();
-    return () => { active = false; generation.current++; };
-  }, [gateway, settings]);
-
-  async function action(name: string, input?: Info) {
-    const id = generation.current;
-    setBusy(true); setFeedback('');
-    try {
-      const result = await settings?.action('about', name, input);
-      if (id !== generation.current) return;
-      if (!result || result.ok === false || result.error || result.available === false) throw Error();
-      if (name === 'uninstall_summary') {
-        const summary = text(result.summary);
-        if (!summary) throw Error();
-        setFeedback(summary);
-      } else {
-        const data = await settings?.read('about');
-        if (id !== generation.current) return;
-        if (!data || data.ok === false || data.available === false || data.error || data[name] !== input?.[name]) throw Error();
-        setInfo(data);
-      }
-    } catch {
-      if (id === generation.current) setFeedback(name === 'uninstall_summary' ? 'Uninstall options unavailable.' : 'Update preference not confirmed.');
-    } finally {
-      if (id === generation.current) setBusy(false);
-    }
-  }
-
-  const channel = text(info.channel);
-  const choices = Array.isArray(info.channels) ? info.channels.map(text).filter(Boolean) : [];
-  const details = [['Build', info.build], ['Commit', info.commit], ['Platform', info.platform], ['Architecture', info.arch]] as const;
-  return <>
-    <section><h2>Version</h2><div className="ns-card">
-      <VersionRow gateway={gateway} target="client" version={text(info.appVersion)} />
-      <VersionRow gateway={gateway} target="backend" version={version || text(info.backendVersion)} />
-      {channel && <div className="ns-line"><div><strong>Update channel</strong><p>{channel}</p></div>
-        {choices.includes(channel) && choices.length > 1 && <select aria-label="Update channel" disabled={busy} value={channel} onChange={event => {
-          const next = event.target.value;
-          if (window.confirm(`Switch JaegerAI Nexus to ${next}?`)) void action('channel', {channel: next});
-        }}>{choices.map(choice => <option key={choice}>{choice}</option>)}</select>}
-      </div>}
-      {typeof info.prestage === 'boolean' && <div className="ns-line"><div><strong>Prepare updates in the background</strong><p>Download updates before you install them.</p></div>
-        <input type="checkbox" aria-label="Prepare updates in the background" disabled={busy} checked={info.prestage} onChange={event => void action('prestage', {prestage: event.target.checked})} />
-      </div>}
-    </div></section>
-    {details.some(([,value]) => text(value)) && <details><summary>Advanced</summary><div className="ns-card">
-      {details.map(([label,value]) => text(value) && <div key={label} className="ns-line"><div><strong>{label}</strong><p>{text(value)}</p></div></div>)}
-    </div></details>}
-    <section><h2>Uninstall</h2><div className="ns-card"><div className="ns-line">
-      <div><strong>Uninstall JaegerAI</strong><p>Review removal options for this installation.</p></div>
-      <button type="button" disabled={busy} onClick={() => void action('uninstall_summary')}>Review options</button>
-    </div></div></section>
-    <p role="status">{busy ? 'Checking…' : feedback}</p>
-  </>;
+    let live=true
+    gateway.health().then(result=>{ if(live)setVersion(text(result?.version)) }).catch(()=>{if(live)setVersion('')})
+    return ()=>{live=false}
+  },[gateway])
+  return <section><h2>Installed versions</h2><div className="ns-card">
+    <VersionRow gateway={gateway} target="client" version={UI_VERSION}/>
+    <VersionRow gateway={gateway} target="backend" version={version}/>
+    <button className="ns-row" onClick={()=>open('system')}>System diagnostics</button>
+  </div></section>
 }
