@@ -328,37 +328,10 @@ class TaskConvergenceController:
         """Whether repeated untested edits require a verification-only next step."""
         return self._edit_alarm_fired and self.edits_since_verify >= self._max_untested_edits
 
-    def record_tool_result(
-        self,
-        tool_name: str,
-        arguments: Mapping[str, Any] | None = None,
-        *,
-        ok: bool = True,
-        returncode: int | None = None,
-        read_only: bool | None = None,
-        unchanged: bool = False,
-        verified_write: bool = False,
-        has_edit_tool: bool = True,
-        has_verify_tool: bool = True,
-        verify_edits: bool = True,
-        has_check_back: bool = False,
-        missing_python: bool = False,
-        shell_receipt: ToolResult | None = None,
-        count_read_stall: bool = True,
+    def _inspection_hint(
+        self, name: str, arguments: Mapping[str, Any] | None, *, ok: bool, verify_edits: bool, has_verify_tool: bool,
     ) -> str | None:
-        """Record one tool execution and return a strategy-shift hint if a stall alarm trips."""
-        if unchanged:
-            # Keep the call and authorization in the transcript, without
-            # invalidating an earlier check or counting an additional edit.
-            return None
-        # The loop opts in explicitly. In ordinary chat a successful test is just
-        # another tool result, so subsequent edits and follow-up steps stay available.
-        if verify_edits:
-            self._verify_guard.record_tool_result(
-                tool_name, arguments, ok=ok, returncode=returncode, missing_python=missing_python,
-                shell_receipt=shell_receipt, allow_runner_change=self._allow_runner_change,
-            )
-        name = (tool_name or "").strip().lower()
+        """Track explicit test requests and detect repeated manual probes."""
         if name == "read_file" and ok:
             self._inspected_source = True
         if name in _VERIFY_TOOLS or name.startswith("pty_") or name == "remote_exec":
@@ -392,7 +365,44 @@ class TaskConvergenceController:
                 )
         else:
             self._print_probes = 0
+        return None
 
+    def record_tool_result(
+        self,
+        tool_name: str,
+        arguments: Mapping[str, Any] | None = None,
+        *,
+        ok: bool = True,
+        returncode: int | None = None,
+        read_only: bool | None = None,
+        unchanged: bool = False,
+        verified_write: bool = False,
+        has_edit_tool: bool = True,
+        has_verify_tool: bool = True,
+        verify_edits: bool = True,
+        has_check_back: bool = False,
+        missing_python: bool = False,
+        shell_receipt: ToolResult | None = None,
+        count_read_stall: bool = True,
+    ) -> str | None:
+        """Record one tool execution and return a strategy-shift hint if a stall alarm trips."""
+        if unchanged:
+            # Keep the call and authorization in the transcript, without
+            # invalidating an earlier check or counting an additional edit.
+            return None
+        # The loop opts in explicitly. In ordinary chat a successful test is just
+        # another tool result, so subsequent edits and follow-up steps stay available.
+        if verify_edits:
+            self._verify_guard.record_tool_result(
+                tool_name, arguments, ok=ok, returncode=returncode, missing_python=missing_python,
+                shell_receipt=shell_receipt, allow_runner_change=self._allow_runner_change,
+            )
+        name = (tool_name or "").strip().lower()
+        hint = self._inspection_hint(
+            name, arguments, ok=ok, verify_edits=verify_edits, has_verify_tool=has_verify_tool,
+        )
+        if hint:
+            return hint
         if not ok or name not in _VERIFY_TOOLS | {"remote_exec"}:
             self._last_poll = None
             self.poll_calls_in_row = 0
