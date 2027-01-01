@@ -49,3 +49,16 @@ def test_does_not_turn_observation_or_background_tasks_into_input(tmp_path, prom
     observe(proof, "pty_start")
     assert not proof.assessment().get("error")
     assert not proof.repair_hint(tmp_path, True, True)
+
+
+def test_prompt_guidance_once_per_new_exchange_not_every_read(tmp_path):
+    proof = TaskEvidence(REQUEST, tmp_path)
+    observe(proof, "pty_start")
+    assert "pty_send" in proof.interaction.next_hint()
+    assert not proof.interaction.next_hint()
+    observe(proof, "pty_read")
+    assert not proof.interaction.next_hint()
+    observe(proof, "pty_send")
+    assert "pty_send" in proof.interaction.next_hint()
+    observe(proof, "pty_send", running=False)
+    assert not proof.interaction.next_hint()

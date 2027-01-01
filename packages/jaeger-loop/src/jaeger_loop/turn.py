@@ -784,7 +784,7 @@ def execute_turn(
             if stopped := state.halted():
                 return stopped
             strategy_hint = strategy_hint or _repeated_failure_hint(ctx)
-
+            strategy_hint = strategy_hint or (proof.interaction and proof.interaction.next_hint())
             if strategy_hint and step < total_steps:
                 loop._emit("turn.strategy_shift", {"step": step, "hint": strategy_hint})
                 ctx.messages.append({"role": "user", "content": strategy_hint, "_synthetic_nudge": True})

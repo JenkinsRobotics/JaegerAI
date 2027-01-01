@@ -14,6 +14,7 @@ class InteractiveEvidence:
         self.sent = False
         self.running = False
         self.complete = False
+        self._fresh = False
 
     @classmethod
     def parse(cls, request: str) -> InteractiveEvidence | None:
@@ -49,17 +50,25 @@ class InteractiveEvidence:
             self.pid, self.sent = pid, False
         if pid != self.pid:
             return
+        self._fresh = tool in {"pty_start", "pty_send"}
         self.sent |= tool == "pty_send"
         self.running = row.get("running") is True
         self.complete = (self.sent and row.get("running") is False
                          and type(row.get("exit_code")) is int and row["exit_code"] == 0)
 
+    def next_hint(self) -> str | None:
+        """Prompt before the next generation, only after a new start or delivered input."""
+        if not self._fresh:
+            return None
+        self._fresh = False
+        return self.hint()
+
     def hint(self) -> str | None:
         if not self.running:
             return None
         return (
-            f"The terminal {self.pid} is still running. Describing input in chat does not deliver it. "
-            "Use pty_send only for a currently requested answer explicitly supplied by the user. "
-            "Use pty_read to check for output or exit. Never resend an answer, restart the process or guess input. "
-            "If you need anything else, stop and explain the blocker."
+            f"Terminal {self.pid} is running. If the current prompt asks for a user-supplied answer, "
+            f"call pty_send now with pty_id={self.pid} and data set to that answer only. "
+            "Do not describe typing, resend prior input, restart or guess. "
+            "If waiting for output use pty_read. If blocked ask the user."
         )
