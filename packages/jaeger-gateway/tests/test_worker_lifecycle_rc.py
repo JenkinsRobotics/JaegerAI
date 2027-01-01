@@ -170,3 +170,29 @@ def test_worker_detail_shows_only_safe_execution_events(runtime):
     detail = worker_detail(runtime, aid)["subagent"]
     assert detail["planner_model"] == "planner" and "Checked" in detail["report"]
     assert "private" not in str(detail) and "secret prompt" not in str(detail)
+
+
+def test_shutdown_signals_and_drains_cooperative_turns(tmp_path):
+    from jaeger_gateway import RunCoordinator, SessionEventHub
+    store = GatewayStore(tmp_path / "shutdown.sqlite3")
+    sid = store.main_chat_session()["session_id"]
+    started = threading.Event()
+    stopped = threading.Event()
+
+    def execute(*args):
+        mailbox = coordinator.get_active_mailbox(sid)
+        started.set()
+        if mailbox.abort_event.wait(4):
+            stopped.set()
+        return {"content": "late completion"}
+
+    coordinator = RunCoordinator(store=store, hub=SessionEventHub(), executor=execute)
+    try:
+        _, turn = coordinator.submit(sid, "Check shutdown")
+        assert started.wait(2)
+        coordinator.close()
+        assert stopped.is_set() and not coordinator.active_runs()
+        outcome = turn.result(timeout=1)
+        assert outcome["verdict"] == "interrupted" and "shutdown" in outcome["content"].lower()
+    finally:
+        coordinator.close()

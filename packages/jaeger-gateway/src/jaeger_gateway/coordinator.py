@@ -8,13 +8,14 @@ import uuid
 from collections import deque
 from concurrent.futures import Future
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 if TYPE_CHECKING:
     from .idle_restart import IdleRestartController
 from jaeger_authority import redact_text
 from jaeger_loop.primitives import MailPriority, TurnMailbox
 from .event_journal_repo import unknown_tool_outcome
+from .queued_run import QueuedRun as _QueuedRun
 from .store import GatewayStore
 from .stream import SessionEventHub, StaleWriterError
 from .visuals import extract_reply_visuals, merge_reply_media
@@ -28,27 +29,6 @@ class SubmissionMaterializationError(RuntimeError):
     def __init__(self, message: str, *, replayed: bool = False) -> None:
         super().__init__(message)
         self.replayed = bool(replayed)
-
-@dataclass
-class _QueuedRun:
-    session_id: str
-    request_id: str
-    prompt: str
-    future: Future[Mapping[str, Any]]
-    enqueued_at: float = field(default_factory=time.time)
-    start_guard: Callable[[], bool] | None = None
-    owner_schedule_proposal_allowed: bool = False
-    owner_authenticated: bool = False
-    images: list[str] = field(default_factory=list)   # base64 JPEG/PNG for the vision model
-    image_attachments: list[dict[str, Any]] = field(default_factory=list)  # persisted upload metadata
-    character_id: str | None = None
-    agent_id: str | None = None
-    embodiment: str | None = None
-    client_controls: dict[str, Any] = field(default_factory=dict)
-    voice_mode: bool = False
-    system_wake: bool = False
-    mailbox: TurnMailbox | None = None
-
 
 class RunCoordinator:
     """Single-fiber per-session run scheduler with doorbell wake and generation-fenced publishing."""
@@ -638,7 +618,7 @@ class RunCoordinator:
                 saved = (self._store.get_request(item.request_id) or {}).get("result") or {}
                 kept = ("usage", "tool_calls", "worktree", "agent_id", "model_id", "model_receipt", "group_messages_persisted", "group_replies", "group_id")
                 result = {k: result[k] for k in kept if k in result}
-                result.update(ok=False, verdict="interrupted", content="Aborted: Stopped by owner",
+                result.update(ok=False, verdict="interrupted", content="Aborted: Gateway shutdown" if self._closed else "Aborted: Stopped by owner",
                               tool_receipts=saved.get("tool_receipts", []))
                 run_ctx_data["outbound_media"] = []
             outbound_media = merge_reply_media(run_ctx_data.get("outbound_media"), result.get("media"))
@@ -787,10 +767,20 @@ class RunCoordinator:
             threading.Thread(target=self._run_item, args=(item,), daemon=True).start()
 
     def close(self) -> None:
+        """Stop admission and drain active turns within the existing shutdown budget."""
+        deadline = time.monotonic() + 2.0
         with self._doorbell:
             self._closed = True
+            for sid, mailbox in self._mailboxes.items():
+                if request := self._active_requests.get(sid):
+                    self._stop_requests.add(request)
+                    mailbox.abort("Gateway shutdown")
             self._doorbell.notify_all()
-        self._fiber.join(timeout=2.0)
+        self._fiber.join(timeout=max(0.0, deadline - time.monotonic()))
+        with self._doorbell:
+            if not self._doorbell.wait_for(lambda: not self._active_sessions,
+                                          timeout=max(0.0, deadline - time.monotonic())):
+                logger.warning("Gateway shutdown timed out waiting for %s active turns", len(self._active_sessions))
 
 
 __all__ = ["OWNER_SCHEDULE_PROPOSAL_ALLOWED", "RunCoordinator", "RunExecutor", "SubmissionMaterializationError"]

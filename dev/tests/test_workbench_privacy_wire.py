@@ -114,7 +114,19 @@ def block_external(monkeypatch):
         if host != "127.0.0.1" or port not in ports:
             import traceback
 
-            source = " > ".join(f"{Path(f.filename).name}.{f.name}" for f in traceback.extract_stack(limit=50))
+            # Attribute leaked background work without recording prompts, URLs or home paths.
+            import sys
+
+            frame = sys._getframe()
+            fixture = ""
+            while frame is not None:
+                if frame.f_code.co_name == "_execute_turn":
+                    state = getattr(frame.f_locals.get("self"), "state_dir", "")
+                    fixture = next((part for part in Path(state).parts if part.startswith("test_")), "")
+                    break
+                frame = frame.f_back
+            del frame
+            source = fixture + " " + " > ".join(f"{Path(f.filename).name}.{f.name}" for f in traceback.extract_stack(limit=50))
             endpoint = f"other loopback port {port}" if host == "127.0.0.1" else "outside fixture"
             blocked.append(f"{endpoint} from {source}")
             raise OSError("Only the isolated test endpoints may be contacted.")
