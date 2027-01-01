@@ -256,6 +256,8 @@ export function AvatarSlate({
   const [loopId, setLoopId] = useState<string | null>(null);
   const [loopStateOverride, setLoopStateOverride] = useState<VoiceState | null>(null);
   const [caption, setCaption] = useState<string>('');
+  const voiceAttempt = useRef(0);
+  const runningLoop = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const pickerTriggerRef = useRef<HTMLButtonElement>(null);
@@ -366,6 +368,7 @@ export function AvatarSlate({
     async (activeLoopId: string | null) => {
       unsubscribeEventsRef.current?.();
       unsubscribeEventsRef.current = null;
+      runningLoop.current = null;
       setLoopId(null);
       setLoopStateOverride(null);
       if (activeLoopId) {
@@ -377,10 +380,17 @@ export function AvatarSlate({
 
   useEffect(() => {
     return () => {
+      voiceAttempt.current += 1;
+      if (runningLoop.current) void stopAvatarLoop(runningLoop.current).catch(() => undefined);
+      runningLoop.current = null;
       unsubscribeEventsRef.current?.();
       unsubscribeEventsRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!voiceActive && runningLoop.current) void stopLoopResources(runningLoop.current);
+  }, [voiceActive, stopLoopResources]);
 
   const handleLoopEvent = useCallback((event: AvatarLoopEvent) => {
     if (event.type === 'avatar.loop.state' && event.state) {
@@ -394,7 +404,8 @@ export function AvatarSlate({
   }, []);
 
   const handleToggleTalk = useCallback(async () => {
-    if (busy) return;
+    if (busy && !voiceActive) return;
+    const attempt = ++voiceAttempt.current;
     setBusy(true);
     try {
       if (voiceActive) {
@@ -406,11 +417,12 @@ export function AvatarSlate({
       }
 
       if (gateway) {
-        await liveVoice.toggle();
+        if (!(await liveVoice.toggle())) return;
       } else {
-        await voiceStore.openDoor('composer');
+        if (!(await voiceStore.openDoor('composer'))) return;
       }
 
+      if (attempt !== voiceAttempt.current) return;
       const activeVoiceId = voiceStore.getSnapshot().session?.voice_session_id;
       const started = await startAvatarLoop({
         characterId: selected.id,
@@ -419,6 +431,11 @@ export function AvatarSlate({
 
       if (started.ok && started.data.loop_id) {
         const nextLoopId = started.data.loop_id;
+        if (attempt !== voiceAttempt.current || !voiceStore.getSnapshot().active) {
+          await stopAvatarLoop(nextLoopId).catch(() => undefined);
+          return;
+        }
+        runningLoop.current = nextLoopId;
         setLoopId(nextLoopId);
         unsubscribeEventsRef.current?.();
         unsubscribeEventsRef.current = subscribeAvatarLoopEvents(
@@ -430,7 +447,7 @@ export function AvatarSlate({
         );
       }
     } finally {
-      setBusy(false);
+      if (attempt === voiceAttempt.current) setBusy(false);
     }
   }, [busy, gateway, handleLoopEvent, liveVoice, loopId, selected.id, stopLoopResources, voiceActive, voiceStore]);
 
@@ -557,7 +574,7 @@ export function AvatarSlate({
       </header>
 
       {droidMode && <div className="jg-exit-face">
-        {voiceActive && <button type="button" disabled={busy} onClick={() => void handleToggleTalk()}>Stop voice</button>}
+        {voiceActive && <button type="button" disabled={busy && !voiceActive} onClick={() => void handleToggleTalk()}>Stop voice</button>}
         <button type="button" onClick={() => setDroidMode(false)}>Exit Droid Face</button>
       </div>}
       <div className="jg-avatar-slate-stage">
@@ -622,7 +639,7 @@ export function AvatarSlate({
             type="button"
             autoFocus={focusVoice} className="jg-avatar-talk-btn"
             data-active={voiceActive ? 'true' : 'false'}
-            disabled={busy}
+            disabled={busy && !voiceActive}
             aria-pressed={voiceActive}
             onClick={() => void handleToggleTalk()}
           >

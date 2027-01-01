@@ -55,6 +55,8 @@ export class VoiceSessionStore {
     lastDoor: null,
     error: null,
   };
+  private connection = 0;
+  private closed = true;
   private voicePhase = '';
   private turnState = '';
   private activeWorkers = 0;
@@ -94,8 +96,15 @@ export class VoiceSessionStore {
   }
 
   async openDoor(door: VoiceDoor, sessionId?: string): Promise<VoiceSessionRecord | null> {
+    const connection = ++this.connection;
+    this.closed = false;
     try {
       const rec = await this.transport.openSession(door, sessionId);
+      if (connection !== this.connection) {
+        // Multiple doors may share one backend session. A new open owns it now.
+        if (this.closed) await this.transport.closeSession(rec.voice_session_id).catch(() => undefined);
+        return null;
+      }
       this.emit({
         active: true,
         duplex: rec.duplex,
@@ -105,6 +114,7 @@ export class VoiceSessionStore {
       });
       return rec;
     } catch (err) {
+      if (connection !== this.connection) return null;
       const message = err instanceof Error ? err.message : 'Unable to open voice session';
       this.emit({ error: message });
       return null;
@@ -115,11 +125,14 @@ export class VoiceSessionStore {
     const cur = this.snap.session;
     if (!cur) return null;
     const rec = await this.transport.addressTeammate(cur.voice_session_id, teammateId);
+    if (this.snap.session !== cur) return null;
     this.emit({ session: rec, error: null });
     return rec;
   }
 
   async close(): Promise<void> {
+    this.connection += 1;
+    this.closed = true;
     const cur = this.snap.session;
     this.voicePhase = '';
     this.emit({ active: false, session: null, state: 'off', error: null });

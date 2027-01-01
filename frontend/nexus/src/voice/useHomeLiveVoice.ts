@@ -22,7 +22,7 @@ export interface HomeLiveVoiceState {
   lastHeard: string;
   lastReply: string;
   error: string;
-  toggle: () => Promise<void>;
+  toggle: () => Promise<boolean>;
   stop: () => void;
   interrupt: () => void;
   speakProactive: (text: string) => boolean;
@@ -110,7 +110,7 @@ export function useHomeLiveVoice(opts: {
     const api = gateway?.composer;
     if (!gateway || !api || typeof navigator === 'undefined' || !navigator.mediaDevices) {
       setError('Live microphone capture is unavailable in this browser.');
-      return;
+      return false;
     }
 
     // Unlock Web Audio synchronously inside the user tap gesture so iOS WKWebView never mutes TTS playback
@@ -127,31 +127,34 @@ export function useHomeLiveVoice(opts: {
       if (api.microphoneEnabled && !(await api.microphoneEnabled())) {
         throw new Error('Enable the microphone in Jaeger AI setup before starting live voice.');
       }
-      if (signal.aborted) return;
+      if (signal.aborted) return false;
 
       // Resolve or create the primary dispatcher (Ares / jaeger) home session so SI voice pulls Ares by default
       let targetSid = activeSessionRef.current;
       if (!targetSid) {
         const sessions = await gateway.listSessions().catch(() => []);
+        if (signal.aborted) return false;
         const primarySession =
           sessions.find((s) => s.isHome || s.agentId === 'jaeger' || s.agentId === 'ares') ?? sessions[0];
         targetSid = primarySession?.sessionId ?? null;
         if (!targetSid) {
           const created = await gateway.createSession();
+          if (signal.aborted) return false;
           targetSid = created.sessionId;
         }
         activeSessionRef.current = targetSid;
       }
 
       const rec = await voiceSessionStore.openDoor('composer', targetSid ?? undefined);
-      if (rec?.session_id) activeSessionRef.current = rec.session_id;
-      if (signal.aborted) return;
+      if (signal.aborted) return false;
+      if (!rec) throw new Error(voiceSessionStore.getSnapshot().error || 'Could not open the voice session.');
+      if (rec.session_id) activeSessionRef.current = rec.session_id;
 
       // Subscribe the gateway WebSocket to the active session so Ares's streaming deltas reach TTS
       if (activeSessionRef.current) {
         await gateway.openSession(activeSessionRef.current).catch(() => undefined);
       }
-      if (signal.aborted) return;
+      if (signal.aborted) return false;
 
       const speaker = getSharedSpeaker();
       ttsRef.current = createSpeakStreamPlayer({
@@ -275,23 +278,26 @@ export function useHomeLiveVoice(opts: {
 
       if (signal.aborted) {
         await handle.stop();
-        return;
+        return false;
       }
       convRef.current = handle;
       setPhase('listening');
       voiceSessionStore.updateSignals({ voicePhase: 'listening' });
+      return true;
     } catch (err) {
+      if (signal.aborted) return false;
       setError(err instanceof Error ? err.message : 'Could not start live voice.');
       stop();
+      return false;
     }
   }, [gateway, interrupt, stop]);
 
   const toggle = useCallback(async () => {
     if (active) {
       stop();
-      return;
+      return false;
     }
-    await start();
+    return start();
   }, [active, start, stop]);
 
   const speakProactive = useCallback((text: string): boolean => {

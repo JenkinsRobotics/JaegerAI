@@ -92,3 +92,29 @@ test('jaeger:ios-open-voice and jaeger:mac-open-voice open the shared session wi
 
   dispose();
 });
+
+test('Stop while connecting closes a late voice session without returning to listening', async () => {
+  const { transport } = makeTransport();
+  const closed: string[] = [];
+  transport.closeSession = async (id) => { closed.push(id); };
+  const store = new VoiceSessionStore(transport);
+  const opening = store.openDoor('composer');
+  await store.close();
+  assert.equal(await opening, null);
+  assert.equal(store.getSnapshot().active, false);
+  assert.deepEqual(closed, ['vs_shared_1']);
+});
+
+test('a late open cannot close a newer connection to the same session', async () => {
+  const { transport } = makeTransport();
+  const closed: string[] = [];
+  transport.closeSession = async (id) => { closed.push(id); };
+  const store = new VoiceSessionStore(transport);
+  const first = store.openDoor('composer');
+  void store.close();
+  const second = store.openDoor('mac_hotkey');
+  await Promise.all([first, second]);
+  assert.equal(store.getSnapshot().active, true);
+  assert.equal(store.getSnapshot().lastDoor, 'mac_hotkey');
+  assert.deepEqual(closed, []);
+});
