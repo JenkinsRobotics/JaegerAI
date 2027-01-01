@@ -90,6 +90,9 @@ async def test_gateway_boots_fast_and_chat_stays_under_50ms_under_optional_worke
 
             # Wait for fast timeout/crash detection in the isolated supervisor threads
             sup.wait_settled(timeout_s=1.0)
+            health = await (await client.get("/v1/health")).json()
+            assert health["all_green"] is (fault_mode == "disabled")
+            assert all(item["enabled"] is (fault_mode != "disabled") for item in health["subsystems"])
             details_res = await client.get("/v1/system/subsystems")
             assert details_res.status == 200
             details_body = await details_res.json()
@@ -114,6 +117,7 @@ async def test_gateway_boots_fast_and_chat_stays_under_50ms_under_optional_worke
                 for name in OPTIONAL_SUBSYSTEMS:
                     assert sub_map[name]["isolated"] is True
                     assert sub_map[name]["healthy"] is False
+                    assert sub_map[name]["enabled"] is (fault_mode != "disabled")
 
                 created = await _rpc_call(ws, "r_create", "session.create", {"title": f"Stage3-{fault_mode}"})
                 sid = created["result"]["handle"]["session_id"]

@@ -443,6 +443,7 @@ export interface StoredMessageRecord {
 export interface SubsystemStatus {
   name: string;
   healthy: boolean;
+  enabled?: boolean;
   isolated?: boolean;
   detail?: string;
 }

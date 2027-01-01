@@ -288,6 +288,7 @@ class SubsystemSupervisor:
                 {
                     "name": rec.spec.name,
                     "healthy": healthy,
+                    "enabled": rec.spec.enabled,
                     "isolated": True,
                     "detail": detail,
                 }
