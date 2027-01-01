@@ -36,6 +36,7 @@ def compile_layered_system_prompt(
     agent: SpecialistAgent | None = None,
     prompt_text: str = "",
     embodiment_kind: str | None = None,
+    include_embodiment: bool = True,
 ) -> str:
     """Assemble the 4 non-contradictory prompt layers for a run.
 
@@ -157,6 +158,8 @@ def compile_layered_system_prompt(
         )
 
     # Layer D: Live Embodiment Context
+    if not include_embodiment:
+        return "\n".join(lines)
     body_kind = embodiment_kind or (character.avatar_kind if character is not None else "flat")
     if body_kind in ("vrm", "droid"):
         lines.append(

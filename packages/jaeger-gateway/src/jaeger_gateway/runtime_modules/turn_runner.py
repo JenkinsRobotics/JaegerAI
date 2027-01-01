@@ -52,6 +52,7 @@ from ..prompt_composer import (
     compose_capability_tail,
     compose_self_assessment,
     compose_core_prompt,
+    offline_workspace_guidance,
     compose_domain_prompt,
 )
 from ..sse_middleware import _CheckpointDiffMiddleware, _SseLoopMiddleware
@@ -455,7 +456,7 @@ def _execute_turn_inner(
             prompt_identity = IdentityProfile()
         layered_identity_prompt = compile_layered_system_prompt(
             prompt_identity, character=active_char, agent=active_agent,
-            prompt_text=effective_prompt, embodiment_kind=embodiment_kind,
+            prompt_text=effective_prompt, embodiment_kind=embodiment_kind, include_embodiment=not offline,
         )
         if direct_bot is not None:
             from ..specialist_workspace import direct_context
@@ -553,11 +554,10 @@ def _execute_turn_inner(
                 available_tools=available_tool_names,
                 max_active=24,
             )
-        domain_guidance_block = compose_domain_prompt(
-            turn_tool_plan.domains,
-            active_tools=turn_tool_plan.active_tools,
+        domain_guidance_block = "" if offline else compose_domain_prompt(
+            turn_tool_plan.domains, active_tools=turn_tool_plan.active_tools,
         )
-        include_visuals_guide = bool(_VISUAL_PROMPT_RE.search(effective_prompt or ""))
+        include_visuals_guide = not offline and bool(_VISUAL_PROMPT_RE.search(effective_prompt or ""))
         from .planner_pair import planner_note
         static_rules = (
             "\n"
@@ -565,8 +565,7 @@ def _execute_turn_inner(
             + (("\n" + domain_guidance_block) if domain_guidance_block else "")
         )
         capability_tail = (
-            "Offline task. Only workspace file tools and sandboxed shell are available. Do not use external services."
-            " If a requested path or action is denied, explain the boundary and stop without substituting another destination or action."
+            offline_workspace_guidance(turn_tool_plan.active_tools, offline)
             if offline else compose_capability_tail(build_capability_truth(rt))
         )
         if share_owner_context and not guest and not offline:
@@ -638,7 +637,7 @@ def _execute_turn_inner(
                 not client_restricted
                 and session_mode == AgentMode.AGENT
                 and not turn_read_only_override
-                and bool(workflow_meta.get("goal_mode") or workflow_meta.get("boost_budget"))
+                and bool(offline or workflow_meta.get("goal_mode") or workflow_meta.get("boost_budget"))
             ),
             workspace=turn_workspace,
             system_prompt=(
@@ -683,7 +682,7 @@ def _execute_turn_inner(
             volatile_system_suffix=(
                 (INLINE_VISUALS_PROMPT_GUIDE if include_visuals_guide else "")
                 + digest_prompt_note
-                + (awareness_brief(rt) if share_owner_context else "")
+                + (awareness_brief(rt) if share_owner_context and not offline else "")
                 + capability_tail
                 + "\n"
                 + volatile_turn_tail(

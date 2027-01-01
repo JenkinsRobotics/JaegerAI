@@ -431,3 +431,18 @@ def test_scope_keeps_ordinary_requests(prompt):
     controls = ClientControls(max_iterations=2)
     assert controls.for_scope(prompt, "offline") == controls
     assert controls.for_scope("Create ../notes.txt", "") == controls
+
+
+@pytest.mark.parametrize("text", [
+    "Fix the parser and run tests.", "Implement a function in utils.py.", "Compute totals from sales.csv.",
+])
+def test_offline_context_does_not_offer_host_access_or_avatar(runtime, text):
+    runtime.model = ReplayModel([{"content": "Need more information."}], model_id="local/proof")
+    sid = runtime.store.create_session(workspace=str(runtime.workspace / "project"))["session_id"]
+    _, future = runtime.coordinator.submit(sid, PREAMBLE + text, client_controls={"offline_only": True})
+    result = future.result(timeout=10)
+    instructions = " ".join(str(m["content"]) for m in result["messages"][:2])
+    assert "unsandboxed: true" not in instructions
+    assert "avatar_perform" not in instructions
+    assert "python3" in instructions and "unittest" in instructions
+    assert "Inline visuals" not in instructions

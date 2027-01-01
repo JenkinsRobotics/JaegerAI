@@ -168,6 +168,23 @@ def compose_direct_prompt(
     )
 
 
+def offline_workspace_guidance(active_tools: Iterable[str], scope: str) -> str:
+    """Restrict advice to actions actually supported by this turn's sandbox."""
+    tools = set(active_tools)
+    notes = ["Offline workspace only. Decline paths outside it. Never substitute another destination or install dependencies."]
+    if tools.intersection({"edit_file", "write_file"}):
+        notes.append("Inspect source and existing tests first. Preserve unrelated files and existing assertions. "
+                     "Match exact text without line numbers. After a failed edit, read the current text before retrying.")
+    if "shell" in tools:
+        notes.append("Use the project's test command after the last edit. For standard Python unittest projects "
+                     "use python3 -m unittest discover. Check the number of tests and exit status. "
+                     "Compute data transformations in code and check the saved output before claiming success.")
+    if scope == "loopback" and {"pty_start", "pty_stop", "shell"} <= tools:
+        notes.append("For a local server start once with `pty_start`, keep its id, use `shell` for loopback requests, "
+                     "then `pty_stop` with that id. A running server does not exit on startup.")
+    return "\n" + "\n".join(notes)
+
+
 def compose_domain_prompt(
     domains: Sequence[str],
     *,
