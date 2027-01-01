@@ -89,3 +89,12 @@ shares one dedicated group with the widget and a different group with Share.
 The installer checks the actual signed groups and team prefix on each target.
 An older build without these groups cannot serve as a renewal source.
 A successful build alone does not extend an Apple provisioning deadline.
+
+### Saved sign-in and app lock
+
+WebKit retains the Gateway session on this device. The password is never copied
+into native preferences. Long-press with three fingers to see the local device
+code and enable app lock. On the Mac, open `/web/devices` on the signed-in
+Gateway to revoke a session. Existing logins without a label appear as Browser
+until the next sign-in. Codes are for recognition only. Gateway sign-in and
+expiry remain independent of Apple's development provisioning.

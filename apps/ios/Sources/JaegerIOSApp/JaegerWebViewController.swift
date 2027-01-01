@@ -41,6 +41,8 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
         root.backgroundColor = JaegerShellChrome.background
 
         let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        configuration.applicationNameForUserAgent = "JaegerIOS/" + DeviceAccess.label
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
         let content = configuration.userContentController
@@ -194,8 +196,14 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
         switch host {
         case "connect":
             if let raw = query.first(where: { $0.name == "url" })?.value,
-               let saved = try? config.saveGateway(raw) {
-                switchGateway(to: saved)
+               let server = try? GatewayURL.configuredServer(raw), let host = server.host,
+               presentedViewController == nil {
+                let prompt = UIAlertController(title: "Switch Gateway?", message: server.absoluteString, preferredStyle: .alert)
+                prompt.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+                prompt.addAction(UIAlertAction(title: "Connect to " + host, style: .default) { [weak self] _ in
+                    if let saved = try? self?.config.saveGateway(raw) { self?.switchGateway(to: saved) }
+                })
+                present(prompt, animated: true)
             }
         case "share":
             deliverPendingSharedCapture()

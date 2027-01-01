@@ -102,7 +102,7 @@ final class GatewayConnectViewController: UIViewController, UITextFieldDelegate 
         refreshIconButtons()
 
         let stack = UIStackView(arrangedSubviews: [
-            titleLabel, subtitleLabel, urlField, statusLabel, buttons, iconHeader, iconStack,
+            titleLabel, subtitleLabel, urlField, statusLabel, buttons, DeviceAccess.controls(self), iconHeader, iconStack,
         ])
         stack.axis = .vertical
         stack.spacing = 14
