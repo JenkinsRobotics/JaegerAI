@@ -1,0 +1,136 @@
+/* Only the Artifacts destination owns this frame. Office also uses jg-work-shell. */
+.jg-artifacts {
+  container: artifacts / inline-size;
+  background: var(--workspace-background);
+  --jg-surface-canvas: var(--workspace-background);
+  --jg-surface-elevated: var(--inspector-background);
+  --jg-surface-sunken: var(--recessed-background);
+  --jg-surface-subtle: var(--control-background);
+  --jg-border-default: var(--border-subtle);
+  --jg-border-subtle: var(--border-hairline);
+  --aether-color-bg-panel: var(--control-background);
+  --aether-color-bg-rail: var(--inspector-background);
+  --aether-color-border-control: var(--border-subtle);
+  --aether-color-border-subtle: var(--border-hairline);
+  --aether-color-text-dim: var(--ink-secondary);
+  --work-gutter: max(var(--page-gutter), (100% - 72rem) / 2);
+  --work-top: 16px;
+}
+
+.jg-work-header {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.jg-work-header .jg-tab-bar {
+  flex: 1;
+  padding-inline: max(4px, var(--work-gutter) - 12px);
+  border: none;
+  background: transparent;
+}
+
+.jg-work-header .jg-tab-btn {
+  min-height: 46px;
+  font-size: .875rem;
+  max-width: none;
+}
+
+.jg-work-header .jg-tab-btn svg {
+  width: 1rem;
+  height: 1rem;
+  stroke-width: 1.8;
+}
+
+.jg-work-header .jg-tab-btn[aria-selected="true"] { color: var(--accent-text); }
+.jg-work-jump { display: none; }
+
+@container artifacts (width < 56rem) {
+  .jg-work-jump {
+    display: grid;
+    place-items: center;
+    position: relative;
+    flex: 0 0 44px;
+    border-inline-start: 1px solid var(--border-hairline);
+    color: var(--ink-secondary);
+  }
+
+  .jg-work-jump select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .jg-work-jump:focus-within { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+}
+
+.jg-main .jg-artifacts :is(.jg-art-hub, .jg-plans-wrap, .jg-live-host, .work-view,
+    .work-profiles, .nd-routines .stage, .nd-inbox .inbox-stage, .nd-library .library-stage) {
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
+  padding: var(--work-top) var(--work-gutter) 2rem;
+  margin: 0;
+  scrollbar-gutter: auto;
+}
+
+.jg-artifacts .nd-routines header { margin-top: 0; }
+.jg-artifacts .nd-library .portal-page-sticky-bar { padding-top: 0; border-bottom: none; }
+.jg-artifacts .nd-library .library-search {
+  flex: 1 1 16rem;
+  min-width: 0;
+  max-width: 30rem;
+  margin-inline-end: auto;
+  background: var(--recessed-background);
+}
+.jg-artifacts .nd-library .library-refresh { width: var(--page-control); }
+.jg-artifacts .nd-library .library-search input { width: 0; }
+@container artifacts (width < 40rem) {
+  .jg-artifacts .nd-library .library-search { flex-basis: 100%; max-width: none; }
+  .jg-artifacts :is(.work-feed-filter, .portal-page-sticky-bar select) { flex: 1; min-width: 0; }
+}
+.jg-artifacts .nd-inbox header .jg-tab-bar { grid-column: 1 / -1; }
+.jg-artifacts .jg-work-body .jg-tab-bar {
+  padding-inline: 0;
+  margin-block: 8px 16px;
+  background: transparent;
+}
+
+.jg-artifacts :is(.work-view .ghost, .jg-plans-btn, .jg-live-action-btn) {
+  min-height: var(--page-control);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--ink-primary);
+  background: var(--control-background);
+  padding: 6px 10px;
+  font: 500 .875rem/1.35 var(--font-sans);
+  cursor: pointer;
+}
+
+.jg-artifacts .jg-plans-btn--primary {
+  background: var(--accent-primary);
+  color: var(--jg-on-accent);
+}
+
+.jg-artifacts :is(.work-view .ghost, .jg-plans-btn, .jg-live-action-btn):enabled:hover {
+  border-color: var(--border-strong);
+}
+
+.jg-artifacts :is(.work-profiles, .jg-plans-wrap) { overflow-wrap: anywhere; }
+.jg-artifacts .work-profiles summary { cursor: pointer; font-weight: 600; }
+.jg-artifacts .work-profiles label { display: grid; gap: 6px; }
+.jg-artifacts .work-profiles :is(input, textarea, select) { width: 100%; min-width: 0; }
+.jg-artifacts .work-profiles code { white-space: pre-wrap; }
+.jg-artifacts .work-fleet-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
+
+@media (pointer: coarse) {
+  .jg-artifacts .jg-work-body :is(button, select, input:not([type=checkbox], [type=radio])) {
+    min-height: 44px;
+    min-width: 44px;
+    touch-action: manipulation;
+  }
+}

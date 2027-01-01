@@ -54,8 +54,8 @@ import { StatusBar } from './status/StatusBar.tsx';
 import { StatusSheet, type StatusSheetSection } from './status/StatusSheet.tsx';
 import { onOpenStatusSheet } from './status/statusEvents.ts';
 import { openStatusSheetView } from './status/status-sheet-state.ts';
-import { WorkView, type WorkTabId } from './work/WorkView.tsx';
-import { PageHeader } from './ui/PageHeader.tsx';
+import { WorkView, workTabFromHash, type WorkTabId } from './work/WorkView.tsx';
+import type { ArtifactFilters } from './work/ArtifactsHub.tsx';
 import { TabBar } from './ui/TabBar.tsx';
 import { ShortcutHelpModal } from './ui/ShortcutHelpModal.tsx';
 import { matchNavigationShortcut } from './ui/keyboardShortcuts.ts';
@@ -165,7 +165,8 @@ function App() {
   const [chatRequest, setChatRequest] = useState<{ sid?: string } | undefined>(undefined);
   const [settingsRequest, setSettingsRequest] = useState<{ tab: string }>({ tab: '' });
   const [footerTarget, setFooterTarget] = useState<Target | null>(null);
-    const [workTab, setWorkTab] = useState<WorkTabId>('artifacts');
+  const [workTab, setWorkTab] = useState<WorkTabId>(() => workTabFromHash(location.hash) ?? 'artifacts');
+  const [artifactFilters, setArtifactFilters] = useState<ArtifactFilters>({ filter: 'all', query: '' });
   const [statusSheetOpen, setStatusSheetOpen] = useState(false);
   const [statusSheetSection, setStatusSheetSection] = useState<StatusSheetSection>('overview');
   const [macTab, setMacTab] = useState<'monitor' | 'droid' | 'stack'>('monitor');
@@ -200,6 +201,7 @@ function App() {
     const disposeSizeClass = installViewportSizeClass();
     const disposeObstruction = installHardwareObstructionSensor();
     runtime.start();
+    if (workTabFromHash(location.hash)) runtime.navigate('work');
     if (location.hash.startsWith('#/settings')) {
       const tab = location.hash.slice('#/settings'.length).replace(/^\//, '');
       setSettingsRequest({ tab });
@@ -448,6 +450,11 @@ function App() {
     runtime.navigate(target);
   }, []);
 
+  const openBoard = useCallback(() => {
+    setWorkTab('board');
+    navigate('work');
+  }, [navigate]);
+
   const handleSessionChange = useCallback((sid: string | null) => {
     runtime.setSession(sid);
     setFooterTarget(null);
@@ -459,6 +466,14 @@ function App() {
 
   const navProps = { gateway, go: navigate, back: () => navigate('chat') };
   const page = snap.activePage;
+  useEffect(() => {
+    if (page === 'work') {
+      history.replaceState(history.state, '', '#/work/' + workTab);
+    } else if (workTabFromHash(location.hash)) {
+      history.replaceState(history.state, '', location.pathname + location.search);
+    }
+  }, [page, workTab]);
+
   const Popup = footerTarget?.panel === 'account' ? NavAccount : footerTarget?.panel === 'notifications' ? NavNotifications : null;
 
   function renderSecondaryPage() {
@@ -500,21 +515,6 @@ function App() {
     if (page === 'agents') {
       return <div className="nd-view" key="agents"><NavAgents {...navProps} /></div>;
     }
-    if (page === 'library') {
-      return (
-        <div className="jg-work-shell">
-          <PageHeader
-            title="Library"
-            actions={
-              <button type="button" className="jg-plans-btn" onClick={() => navigate('settings:memory')}>
-                Memory settings →
-              </button>
-            }
-          />
-          <div className="nd-view" style={{ flex: 1, minHeight: 0 }} key="library"><NavLibrary {...navProps} /></div>
-        </div>
-      );
-    }
     if (page === 'market') {
       return (
         <div className="nd-view">
@@ -535,9 +535,11 @@ function App() {
         <WorkView
           tab={workTab}
           onTabChange={setWorkTab}
+          filters={artifactFilters}
+          onFiltersChange={setArtifactFilters}
           gateway={gateway}
           sessionId={snap.activeSessionId ?? undefined}
-          onOpenChat={() => navigate('chat')}
+          onOpenChat={(sid) => navigate('chat', sid)}
           onNavigate={navigate}
         />
       );
@@ -546,7 +548,7 @@ function App() {
     if (page === 'office') {
       return (
         <Suspense fallback={<p className="nx-zone-empty">Loading Live Office…</p>}>
-          <LazyLiveOffice onOpenChat={() => navigate('chat')} onOpenWork={() => navigate('work')} onOpenLogs={() => navigate('logs')} />
+          <LazyLiveOffice onOpenChat={() => navigate('chat')} onOpenWork={openBoard} onOpenLogs={() => navigate('logs')} />
         </Suspense>
       );
     }
@@ -579,7 +581,7 @@ function App() {
       return (
         <div className="jg-page-scroll">
           <Suspense fallback={<p className="nx-zone-empty">Loading Logs…</p>}>
-            <LazyLogs onOpenOfficeWork={() => navigate('work')} />
+            <LazyLogs onOpenOfficeWork={openBoard} />
           </Suspense>
         </div>
       );
@@ -722,7 +724,7 @@ function App() {
               }
               office={
                 <Suspense fallback={<p className="nx-zone-empty">Loading Live Office…</p>}>
-                  <LazyLiveOffice onOpenChat={() => navigate('chat')} onOpenWork={() => navigate('work')} onOpenLogs={() => navigate('logs')} />
+                  <LazyLiveOffice onOpenChat={() => navigate('chat')} onOpenWork={openBoard} onOpenLogs={() => navigate('logs')} />
                 </Suspense>
               }
               work={

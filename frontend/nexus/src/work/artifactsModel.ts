@@ -57,6 +57,7 @@ export interface ArtifactsRelationshipSummary {
   beingCreatedCount: number;
   createdCount: number;
   knowledgeCount: number;
+  knowledge: KnowledgeEntryItem[];
   linkedGroupsCount: number;
   groups: ArtifactLineageGroup[];
 }
@@ -241,10 +242,15 @@ export function buildArtifactRelationships(input: {
         .filter((g) => g.inFlight.length > 0 || g.created.length > 0 || matchesFilter(g.title, query))
     : groups;
 
+  const filteredKnowledge = knowledge.filter((entry) =>
+    matchesFilter(`${entry.title} ${entry.summary} ${entry.tags.join(' ')}`, query),
+  );
+
   return {
-    beingCreatedCount: inFlightItems.length,
-    createdCount: created.length,
-    knowledgeCount: knowledge.length,
+    beingCreatedCount: filteredGroups.reduce((count, group) => count + group.inFlight.length, 0),
+    createdCount: filteredGroups.reduce((count, group) => count + group.created.length, 0),
+    knowledgeCount: filteredKnowledge.length,
+    knowledge: filteredKnowledge,
     linkedGroupsCount: filteredGroups.length,
     groups: filteredGroups,
   };

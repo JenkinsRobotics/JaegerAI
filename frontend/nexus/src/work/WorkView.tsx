@@ -1,7 +1,8 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import {
   Activity,
   Briefcase,
+  ChevronDown,
   Clock,
   FileText,
   Inbox as InboxIcon,
@@ -10,9 +11,9 @@ import {
   Radio,
 } from 'lucide-react';
 import type { Gateway } from '../gateway/index.ts';
-import { PageHeader } from '../ui/PageHeader.tsx';
+import { ErrorBoundary } from '../shell/ErrorBoundary.tsx';
 import { TabBar, type TabItem } from '../ui/TabBar.tsx';
-import { ArtifactsHub } from './ArtifactsHub.tsx';
+import { ArtifactsHub, type ArtifactFilters } from './ArtifactsHub.tsx';
 import { ProjectsPlansTab } from './ProjectsPlansTab.tsx';
 import { LiveWorkHost } from './LiveWorkHost.tsx';
 import { WorkReviewBridge } from './WorkReviewBridge.tsx';
@@ -23,45 +24,26 @@ import NavLibrary from '../destinations/library.tsx';
 import NavRoutines from '../destinations/routines.tsx';
 import NavInbox from '../destinations/inbox.tsx';
 import './work-tabs.css';
+import './work-layout.css';
 
 const LazyBoard = lazy(() => import('../Work.tsx').then((m) => ({ default: m.Work })));
 const LazyActivity = lazy(() => import('../Logs.tsx').then((m) => ({ default: m.Logs })));
 
-export type WorkTabId =
-  | 'artifacts'
-  | 'library'
-  | 'live'
-  | 'board'
-  | 'plans'
-  | 'routines'
-  | 'inbox'
-  | 'activity';
+const WORK_TABS = [
+  { id: 'artifacts', label: 'Overview', icon: <Layers /> },
+  { id: 'library', label: 'Library', icon: <FileText />, title: 'Files, images, links, pages and learning' },
+  { id: 'plans', label: 'Plans', icon: <ListChecks />, title: 'Projects and plans' },
+  { id: 'board', label: 'Board', icon: <Briefcase />, title: 'Task board, autonomy and reviews' },
+  { id: 'live', label: 'Live runs', icon: <Radio /> },
+  { id: 'routines', label: 'Routines', icon: <Clock /> },
+  { id: 'inbox', label: 'Inbox', icon: <InboxIcon /> },
+  { id: 'activity', label: 'Activity', icon: <Activity /> },
+] as const satisfies readonly TabItem[];
 
-type PrimaryArtifactsTab = 'artifacts' | 'in_progress' | 'library' | 'automations' | 'inbox';
+export type WorkTabId = typeof WORK_TABS[number]['id'];
 
-const PRIMARY_TABS: readonly TabItem<PrimaryArtifactsTab>[] = [
-  { id: 'artifacts', label: 'Overview', icon: <Layers size={14} strokeWidth={1.8} /> },
-  { id: 'in_progress', label: 'In Progress', icon: <Briefcase size={14} strokeWidth={1.8} /> },
-  { id: 'library', label: 'Assets & Docs', icon: <FileText size={14} strokeWidth={1.8} /> },
-  { id: 'automations', label: 'Automations', icon: <Clock size={14} strokeWidth={1.8} /> },
-  { id: 'inbox', label: 'Inbox', icon: <InboxIcon size={14} strokeWidth={1.8} /> },
-];
-
-const IN_PROGRESS_SUBTABS: readonly TabItem<'board' | 'live' | 'plans'>[] = [
-  { id: 'board', label: 'Board', icon: <Briefcase size={13} strokeWidth={1.8} /> },
-  { id: 'live', label: 'Live Runs', icon: <Radio size={13} strokeWidth={1.8} /> },
-  { id: 'plans', label: 'Projects & Plans', icon: <ListChecks size={13} strokeWidth={1.8} /> },
-];
-
-const AUTOMATIONS_SUBTABS: readonly TabItem<'routines' | 'activity'>[] = [
-  { id: 'routines', label: 'Routines', icon: <Clock size={13} strokeWidth={1.8} /> },
-  { id: 'activity', label: 'Activity Log', icon: <Activity size={13} strokeWidth={1.8} /> },
-];
-
-function resolvePrimaryTab(tab: WorkTabId): PrimaryArtifactsTab {
-  if (tab === 'live' || tab === 'board' || tab === 'plans') return 'in_progress';
-  if (tab === 'routines' || tab === 'activity') return 'automations';
-  return tab;
+export function workTabFromHash(hash: string) {
+  return WORK_TABS.find(({ id }) => hash === '#/work/' + id)?.id;
 }
 
 export interface WorkViewProps {
@@ -70,7 +52,9 @@ export interface WorkViewProps {
   gateway: Gateway;
   sessionId?: string;
   onOpenChat: (sessionId?: string) => void;
-  onNavigate: (dest: string) => void;
+  onNavigate: (dest: string, sid?: string) => void;
+  filters: ArtifactFilters;
+  onFiltersChange: (filters: ArtifactFilters) => void;
 }
 
 export function WorkView({
@@ -80,102 +64,74 @@ export function WorkView({
   sessionId,
   onOpenChat,
   onNavigate,
+  filters,
+  onFiltersChange,
 }: WorkViewProps) {
-  const primary = resolvePrimaryTab(tab);
-
-  function handlePrimarySelect(next: PrimaryArtifactsTab) {
-    if (next === 'in_progress') {
-      onTabChange(tab === 'live' || tab === 'plans' ? tab : 'board');
-      return;
-    }
-    if (next === 'automations') {
-      onTabChange(tab === 'activity' ? 'activity' : 'routines');
-      return;
-    }
+  const [librarySearch, setLibrarySearch] = useState('');
+  function selectView(next: WorkTabId) {
+    setLibrarySearch('');
     onTabChange(next);
   }
 
   return (
-    <div className="jg-work-shell">
-      <PageHeader
-        title="Artifacts"
-        actions={
-          primary === 'library' || primary === 'artifacts' ? (
-            <button
-              type="button"
-              className="jg-plans-btn"
-              onClick={() => onNavigate('settings:memory')}
-            >
-              Memory settings →
-            </button>
-          ) : undefined
-        }
-      />
-      <TabBar
-        tabs={PRIMARY_TABS}
-        active={primary}
-        onSelect={handlePrimarySelect}
-        ariaLabel="Artifacts sections"
-      />
-
-      {primary === 'in_progress' && (
-        <TabBar
-          tabs={IN_PROGRESS_SUBTABS}
-          active={tab === 'live' || tab === 'plans' ? tab : 'board'}
-          onSelect={(next) => onTabChange(next)}
-          ariaLabel="In progress views"
-          className="jg-work-subbar"
-        />
-      )}
-
-      {primary === 'automations' && (
-        <TabBar
-          tabs={AUTOMATIONS_SUBTABS}
-          active={tab === 'activity' ? 'activity' : 'routines'}
-          onSelect={(next) => onTabChange(next)}
-          ariaLabel="Automations views"
-          className="jg-work-subbar"
-        />
-      )}
-
-      <div className="jg-work-body" data-work-view={tab}>
-        <Suspense fallback={<div className="jg-plans-muted" style={{ padding: 20 }}>Loading…</div>}>
-          {tab === 'artifacts' ? (
-            <ArtifactsHub
-              gateway={gateway}
-              onOpenTab={(next) => onTabChange(next)}
-              onOpenChat={onOpenChat}
-              onNavigate={onNavigate}
-            />
-          ) : tab === 'library' ? (
-            <div className="nd-view" style={{ flex: 1, minHeight: 0 }} key="library">
-              <NavLibrary gateway={gateway} go={onNavigate} back={() => onTabChange('artifacts')} />
-            </div>
-          ) : tab === 'live' ? (
-            <LiveWorkHost onOpenChat={(sid) => onOpenChat(sid)} />
-          ) : tab === 'board' ? (
-            <WorkReviewBridge sessionId={sessionId} openChat={() => onOpenChat()}>
-              <LazyBoard
-                session={sessionId}
-                canJump={() => false}
-                onCoachDraft={(text) => {
-                  appendReviewDraft(composerDraftStore, sessionId, text);
-                  onOpenChat();
+    <div className="jg-work-shell jg-artifacts">
+      <div className="jg-work-header">
+        <TabBar revealActive tabs={WORK_TABS} active={tab} onSelect={selectView} ariaLabel="Artifacts sections" />
+        <label className="jg-work-jump">
+          <ChevronDown size={16} aria-hidden="true" />
+          <select aria-label="All artifact views" value={tab}
+            onChange={event => selectView(event.target.value as WorkTabId)}>
+            {WORK_TABS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="jg-work-body" data-work-view={tab} key={tab} role="tabpanel"
+        aria-label={WORK_TABS.find(item => item.id === tab)?.label}>
+        <ErrorBoundary scope="Artifacts">
+          <Suspense fallback={<p className="jg-plans-muted" role="status">Loading…</p>}>
+            {tab === 'artifacts' ? (
+              <ArtifactsHub
+                gateway={gateway}
+                onOpenTab={selectView}
+                onFindAsset={label => {
+                  setLibrarySearch(label);
+                  onTabChange('library');
                 }}
-                onJump={() => onOpenChat()}
+                filters={filters}
+                onFiltersChange={onFiltersChange}
+                onOpenChat={onOpenChat}
+                onNavigate={onNavigate}
               />
-              {gateway.workProfiles ? <WorkProfiles request={gateway.workProfiles} /> : null}
-            </WorkReviewBridge>
-          ) : tab === 'plans' ? (
-            <ProjectsPlansTab />
-          ) : tab === 'routines' ? (
-            <NavRoutines gateway={gateway} go={onNavigate} back={() => onTabChange('artifacts')} />
-          ) : tab === 'inbox' ? (
-            <NavInbox gateway={gateway} go={onNavigate} back={() => onTabChange('artifacts')} />
-          ) : (
-            <LazyActivity onOpenOfficeWork={() => onTabChange('board')} />
-          )}
-        </Suspense>
+            ) : tab === 'library' ? (
+              <div className="nd-view">
+                <NavLibrary gateway={gateway} go={onNavigate} initialQuery={librarySearch} />
+              </div>
+            ) : tab === 'live' ? (
+              <LiveWorkHost onOpenChat={onOpenChat} />
+            ) : tab === 'board' ? (
+              <WorkReviewBridge sessionId={sessionId} openChat={() => onOpenChat()}>
+                <LazyBoard
+                  session={sessionId}
+                  canJump={() => false}
+                  onCoachDraft={(text) => {
+                    appendReviewDraft(composerDraftStore, sessionId, text);
+                    onOpenChat();
+                  }}
+                  onJump={() => onOpenChat()}
+                />
+                {gateway.workProfiles ? <WorkProfiles request={gateway.workProfiles} /> : null}
+              </WorkReviewBridge>
+            ) : tab === 'plans' ? (
+              <ProjectsPlansTab />
+            ) : tab === 'routines' ? (
+              <NavRoutines gateway={gateway} go={onNavigate} back={() => onTabChange('artifacts')} />
+            ) : tab === 'inbox' ? (
+              <NavInbox gateway={gateway} go={onNavigate} back={() => onTabChange('artifacts')} />
+            ) : (
+              <LazyActivity onOpenOfficeWork={() => onTabChange('board')} />
+            )}
+          </Suspense>
+        </ErrorBoundary>
       </div>
     </div>
   );

@@ -1,8 +1,7 @@
 // Independent Agent-to-Agent Feed & Work Execution Logs (kept strictly out of Main Chat).
 import { useEffect, useState } from 'react';
-import { Bot, Clock, RefreshCw, ScrollText, Terminal } from 'lucide-react';
+import { Bot, Clock, RefreshCw, ScrollText, Search, Terminal } from 'lucide-react';
 import './work.css';
-import { TabBar } from './ui/TabBar.tsx';
 
 type AgentSessionMsg = {
   id?: number;
@@ -123,33 +122,28 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
 
   return (
     <div className="work-view">
-      <div className="work-hero">
-        <div>
-          <h1>Runtime activity</h1>
-          <input type="search" aria-label="Filter runtime activity" placeholder="Filter events" value={query} onChange={e=>setQuery(e.target.value)}/>
-        </div>
-        <div className="work-actions">
-          <button type="button" className="ghost" onClick={onOpenOfficeWork}>
-            <Bot size={14} aria-hidden="true" /> Open Office &amp; Queue
-          </button>
-          <button type="button" className="ghost" onClick={() => setRefresh(n => n + 1)}>
-            <RefreshCw size={14} aria-hidden="true" /> Refresh
-          </button>
-        </div>
+      <div className="work-actions work-log-toolbar">
+        <label className="jg-art-search">
+          <Search size={16} aria-hidden="true" />
+          <input type="search" aria-label="Filter runtime activity" placeholder="Search activity"
+            value={query} onChange={e => setQuery(e.target.value)} />
+        </label>
+        <select className="work-feed-filter" aria-label="Log feeds" value={filter}
+          onChange={e => setFilter(e.target.value as LogFilter)}>
+          <option value="all">All feeds</option>
+          <option value="agent_bus">Agent messages ({agentMsgs.length})</option>
+          <option value="workers">Worker runs ({runningCount} live · {workers.length})</option>
+          <option value="journal">Autonomy journal ({journal.length})</option>
+          <option value="check_backs">Check-backs ({checkBacks.length})</option>
+        </select>
+        <button type="button" className="ghost" onClick={onOpenOfficeWork}>
+          <Bot size={14} aria-hidden="true" /> Open board
+        </button>
+        <button type="button" className="ghost" aria-label="Refresh activity" title="Refresh activity"
+          onClick={() => setRefresh(n => n + 1)}>
+          <RefreshCw size={14} aria-hidden="true" />
+        </button>
       </div>
-
-      <TabBar
-        tabs={[
-          { id: 'all', label: 'All Feeds' },
-          { id: 'agent_bus', label: `Agent-to-Agent (${agentMsgs.length})` },
-          { id: 'workers', label: `Worker Runs (${runningCount} live · ${workers.length})` },
-          { id: 'journal', label: `Autonomy Journal (${journal.length})` },
-          { id: 'check_backs', label: `Check-Backs (${checkBacks.length})` },
-        ]}
-        active={filter}
-        onSelect={(id) => setFilter(id as typeof filter)}
-        ariaLabel="Log feeds"
-      />
 
       {stale && <p role="status">Some feeds are unavailable. Displayed events may be out of date.</p>}
       {cancelError && <p role="alert">Cancellation failed. Refresh to check the current state.</p>}

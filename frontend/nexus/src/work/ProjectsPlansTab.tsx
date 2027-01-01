@@ -345,7 +345,7 @@ export function ProjectsPlansTab() {
         {loading && !plansData ? (
           <p className="jg-plans-muted">Loading plans…</p>
         ) : !selectedProject ? (
-          <p className="jg-plans-muted">Select a project on the left to inspect or create multi-step plans.</p>
+          <p className="jg-plans-muted">Select a project to view or create a plan.</p>
         ) : plans.length === 0 ? (
           <p className="jg-plans-muted">No plans for this project yet. Click &ldquo;New Plan&rdquo; to create one.</p>
         ) : (

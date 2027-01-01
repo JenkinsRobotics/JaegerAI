@@ -19,7 +19,6 @@ import {
 } from 'lucide-react';
 import { WorkReview } from './WorkReview.tsx';
 import './work.css';
-import { TabBar } from './ui/TabBar.tsx';
 
 export type Goal = {
   goal_id: string;
@@ -696,7 +695,12 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
   const standingGrants = digest?.standing_grants || [];
 
   return <div className="work-view">
-    <div className="work-actions" style={{ display: "flex", gap: 8, padding: "10px 16px 0", justifyContent: "flex-end" }}>
+    <div className="work-actions work-board-toolbar">
+      <select aria-label="Board view" value={section} onChange={e => setSection(e.target.value as typeof section)}>
+        <option value="mission">Mission control ({runningWorkers} running)</option>
+        <option value="autonomy">Autonomy &amp; grants ({needsDecisionCount} pending)</option>
+        <option value="jobs">Jobs &amp; review ({pendingJobs.length} pending)</option>
+      </select>
       {cfg && (
         <button type="button" className="ghost" disabled={autoBusy} onClick={() => void updateAutonomy({ enabled: !cfg.enabled }, cfg.enabled ? "Autonomy paused." : "Autonomy enabled.")}>
           {cfg.enabled ? <><Pause size={13} aria-hidden="true" /> Pause Engine</> : <><Play size={13} aria-hidden="true" /> Resume Engine</>}
@@ -707,24 +711,11 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
       </button>
     </div>
 
-    
-
     {autoNotice && <p className="work-banner" role="status">{autoNotice}</p>}
     {!loaded && <p role="status">Loading live workspace…</p>}
     {!!failures.length && <div className="work-notice" role="status">
       {failures.join(', ')} unavailable. <button className="ghost" onClick={() => setRefresh(n => n + 1)}>Refresh</button>
     </div>}
-
-    <TabBar
-      tabs={[
-        { id: 'mission', label: 'Mission Control', icon: <Rocket size={14} aria-hidden="true" />, count: runningWorkers },
-        { id: 'autonomy', label: 'Autonomy & Grants', icon: <ShieldCheck size={14} aria-hidden="true" />, count: needsDecisionCount },
-        { id: 'jobs', label: 'Jobs & Review', icon: <ListChecks size={14} aria-hidden="true" />, count: pendingJobs.length },
-      ]}
-      active={section}
-      onSelect={(id) => setSection(id as 'mission' | 'autonomy' | 'jobs')}
-      ariaLabel="Work sections"
-    />
 
     {section === 'mission' && <>
       <section className="work-card work-fleet" aria-labelledby="work-board-title">

@@ -916,8 +916,6 @@ const ALL_ROWS = 6
 /** All's table strips, each the head of its own tab. */
 const TABLE_KINDS = ['file', 'link'] as const
 
-// Filter tabs now render horizontally via Foundations 03.1 PageTabs (HADESK-265 §6).
-
 function matches(item: ArtifactRecord, query: string): boolean {
   return (
     !query ||
@@ -1473,7 +1471,10 @@ function LivePageDetailView({ page, gateway, onBack, onUpdated, onDeleted }: Liv
   )
 }
 
-export default function Page({gateway,go,back}:PageProps) {
+export default function Page({gateway,go,back,initialQuery = ''}: Omit<PageProps, 'back'> & {
+  back?: () => void
+  initialQuery?: string
+}) {
   const copy = en
   const api = gateway.destinations
   const index = useItemIndex(api)
@@ -1481,7 +1482,7 @@ export default function Page({gateway,go,back}:PageProps) {
   const learning = useLearningKnowledge(gateway)
   const [notice,setNotice] = useState('')
   const [tab,setTab] = useState<LibraryTab>('all')
-  const [queries, setQueries] = useState<Record<LibraryTab, string>>({ all: '', image: '', file: '', link: '', pages: '', learning: '' })
+  const [queries, setQueries] = useState<Record<LibraryTab, string>>({ all: initialQuery, image: '', file: '', link: '', pages: '', learning: '' })
   const [pages, setPages] = useState<Record<ArtifactFilter, number>>({ all: 1, image: 1, file: 1, link: 1 })
   const [preview, setPreview] = useState<null | string>(null)
   const [activePageSlug, setActivePageSlug] = useState<null | string>(null)
@@ -1490,7 +1491,6 @@ export default function Page({gateway,go,back}:PageProps) {
   const [createError, setCreateError] = useState('')
   const [lightbox, setLightbox] = useState(false)
   const [scrollNode, setScrollNode] = useState<HTMLDivElement | null>(null)
-  const [stickyPinned,setPinned] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const enlargeRef = useRef<HTMLButtonElement>(null)
   // What opened the preview: its focus returns there when the preview closes.
@@ -1621,7 +1621,7 @@ export default function Page({gateway,go,back}:PageProps) {
   const openFileExternal = (item:ArtifactRecord) => void perform('open',item)
   const openItem = (item:ArtifactRecord) => isMarkdownItem(item) ? openPreview(item) : openFileExternal(item)
   const loading = items.length === 0 && index.refreshing && !index.error
-  const isRefreshing = tab === 'pages' ? livePages.refreshing : index.refreshing
+  const isRefreshing = tab === 'pages' ? livePages.refreshing : tab === 'learning' ? learning.refreshing : index.refreshing
   const refresh = (
 
       <Button
@@ -1629,7 +1629,7 @@ export default function Page({gateway,go,back}:PageProps) {
         className="library-refresh"
         data-busy={isRefreshing || undefined}
         disabled={isRefreshing}
-        onClick={() => void (tab === 'pages' ? livePages.refresh() : index.refresh())}
+        onClick={() => void (tab === 'pages' ? livePages.refresh() : tab === 'learning' ? learning.refresh() : index.refresh())}
         size="icon"
         variant="secondary"
       >
@@ -1708,7 +1708,7 @@ export default function Page({gateway,go,back}:PageProps) {
     <LibraryAPI.Provider value={api}>
     <section aria-label="Library" className="nd-library library-page">
       {notice && <div className="lib-alert" role="alert">{notice}<Button variant="ghost" aria-label="Dismiss" onClick={()=>setNotice('')}><X/></Button></div>}
-      <div className="library-stage page-stage" ref={setScrollNode} onScroll={e=>setPinned(e.currentTarget.scrollTop>100)}>
+      <div className="library-stage page-stage" ref={setScrollNode}>
         {activeLivePage ? (
           <LivePageDetailView
             page={activeLivePage}
@@ -1743,16 +1743,16 @@ export default function Page({gateway,go,back}:PageProps) {
           />
         ) : (
           <>
-            <header className="portal-page-header">
+            {back && <header className="portal-page-header">
               <Button variant="ghost" aria-label="Back" onClick={back}><ChevronLeft/>Back</Button>
-            </header>
+            </header>}
             <div className="portal-page-sticky-bar">
-              {stickyPinned && <strong>Library</strong>}
-              <nav aria-label="Library">
-                {tabItems.map(({id,label,meta})=><button key={id} aria-pressed={id===tab} onClick={()=>selectTab(id)}>
-                  {label} {meta !== null && <span>{meta}</span>}
-                </button>)}
-              </nav>
+              {search}
+              <select aria-label="Library type" value={tab} onChange={event => selectTab(event.target.value as LibraryTab)}>
+                {tabItems.map(({id,label,meta}) => (
+                  <option key={id} value={id}>{label}{meta !== null ? ' (' + meta + ')' : ''}</option>
+                ))}
+              </select>
               <div className="lib-tools">
                 {tab === 'pages' && gateway.savePage && (
                   <Button
@@ -1763,7 +1763,6 @@ export default function Page({gateway,go,back}:PageProps) {
                     <Plus size={14} /> {creatingPage ? 'Close' : 'New page'}
                   </Button>
                 )}
-                {search}
                 {refresh}
               </div>
             </div>

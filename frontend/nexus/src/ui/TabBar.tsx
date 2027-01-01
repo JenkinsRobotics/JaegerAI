@@ -1,4 +1,4 @@
-import type { HTMLAttributes, MouseEvent, ReactNode } from 'react';
+import { useLayoutEffect, useRef, type HTMLAttributes, type MouseEvent, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import './tab-bar.css';
 
@@ -24,6 +24,7 @@ export interface TabBarProps<T extends string = string> {
   ariaLabel?: string;
   className?: string;
   trailing?: ReactNode;
+  revealActive?: boolean;
 }
 
 export function TabBar<T extends string = string>({
@@ -34,9 +35,29 @@ export function TabBar<T extends string = string>({
   ariaLabel = 'Section tabs',
   className,
   trailing,
+  revealActive = false,
 }: TabBarProps<T>) {
+  const nav = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const bar = nav.current;
+    if (!revealActive || !bar) return;
+    const reveal = () => {
+      const selected = bar.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!selected || bar.scrollWidth <= bar.clientWidth) return;
+      const bounds = bar.getBoundingClientRect();
+      const item = selected.getBoundingClientRect();
+      if (item.left < bounds.left || item.right > bounds.right) {
+        bar.scrollLeft += item.left - bounds.left - (bounds.width - item.width) / 2;
+      }
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [active, revealActive]);
+
   return (
-    <nav className={className ? 'jg-tab-bar ' + className : 'jg-tab-bar'} role="tablist" aria-label={ariaLabel}>
+    <nav ref={nav} className={className ? 'jg-tab-bar ' + className : 'jg-tab-bar'} role="tablist" aria-label={ariaLabel}>
       {tabs.map((tab, index) => {
         const selected = tab.id === active;
         const showClose = Boolean(onClose && tab.canClose);

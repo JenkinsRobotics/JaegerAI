@@ -69,7 +69,7 @@ export function LiveWorkHost({
         <ViewErrorState compact title="Live feed connection issue" message={error} onRetry={refresh} />
       ) : null}
 
-      {ActiveComponent ? (
+      {error && !snapshot ? null : ActiveComponent ? (
         <Suspense fallback={<ViewLoadingState title="Loading live work view…" />}>
           <ActiveComponent
             snapshot={snapshot}

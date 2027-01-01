@@ -119,3 +119,15 @@ test('buildArtifactRelationships prefers explicit goalId and projectId foreign k
   assert.equal(goalGroup.created.length, 1);
   assert.equal(goalGroup.created[0].id, 'a-fk');
 });
+
+test('overview counts reflect the same search as the visible rows', () => {
+  const result = buildArtifactRelationships({
+    query: 'references',
+    boardItems: [{ item_id: '1', title: 'Check references', state: 'working', brief: '' }],
+    created: [{ id: 'a', kind: 'file', label: 'notes.md', sessionTitle: 'Draft', sessionId: 's', value: 'notes.md', timestamp: 1 }],
+    knowledge: [{ id: 'k', kind: 'wiki', title: 'Design', summary: '', tags: ['layout'], updatedAt: 1 }],
+  });
+  assert.equal(result.beingCreatedCount, 1);
+  assert.equal(result.createdCount, 0);
+  assert.equal(result.knowledgeCount, 0);
+});

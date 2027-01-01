@@ -12,7 +12,7 @@ import {
   MessageSquare,
   RefreshCw,
   Search,
-  Sparkles,
+  Settings2,
   Target,
 } from 'lucide-react';
 import type { Gateway } from '../gateway/index.ts';
@@ -27,6 +27,8 @@ import {
 import './artifacts-hub.css';
 
 type HubFilter = 'all' | 'creating' | 'created' | 'knowledge';
+
+export type ArtifactFilters = { filter: HubFilter; query: string };
 
 function isArtifactRow(x: unknown): x is CreatedArtifactItem {
   const row = x as CreatedArtifactItem;
@@ -61,16 +63,22 @@ function groupKindLabel(kind: 'goal' | 'project' | 'session' | 'unlinked'): stri
 export function ArtifactsHub({
   gateway,
   onOpenTab,
+  onFindAsset,
+  filters: { filter, query },
+  onFiltersChange,
   onOpenChat,
   onNavigate,
 }: {
   gateway: Gateway;
+  filters: ArtifactFilters;
+  onFiltersChange: (next: ArtifactFilters) => void;
   onOpenTab: (tab: 'library' | 'live' | 'board' | 'plans') => void;
   onOpenChat: (sessionId?: string) => void;
+  onFindAsset: (label: string) => void;
   onNavigate: (dest: string) => void;
 }) {
-  const [filter, setFilter] = useState<HubFilter>('all');
-  const [query, setQuery] = useState('');
+  const [revision, setRevision] = useState(0);
+  const [unavailable, setUnavailable] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [goals, setGoals] = useState<Goal[]>([]);
   const [board, setBoard] = useState<AutonomyBoardState | undefined>(undefined);
@@ -90,6 +98,11 @@ export function ArtifactsHub({
           gateway.listLearningKnowledge?.().catch(() => [] as KnowledgeEntryItem[]) ?? Promise.resolve([]),
         ]);
         if (signal?.aborted) return;
+        const missing = [];
+        if (!goalsRes) missing.push('goals');
+        if (!boardRes) missing.push('board');
+        if (!Array.isArray(libRes?.items)) missing.push('library');
+        setUnavailable(missing);
         setGoals(goalsRes?.goals ?? []);
         setBoard(boardRes);
         setProjects(Array.isArray(projectsRes) ? projectsRes : []);
@@ -107,7 +120,7 @@ export function ArtifactsHub({
     const controller = new AbortController();
     void refresh(controller.signal);
     return () => controller.abort();
-  }, [refresh]);
+  }, [refresh, revision]);
 
   const summary = useMemo(
     () =>
@@ -129,214 +142,170 @@ export function ArtifactsHub({
     return summary.groups;
   }, [summary.groups, filter]);
 
-  const visibleKnowledge = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return knowledge;
-    return knowledge.filter((k) =>
-      `${k.title} ${k.summary} ${k.tags.join(' ')}`.toLowerCase().includes(q),
-    );
-  }, [knowledge, query]);
+  const visibleKnowledge = summary.knowledge;
+  const showKnowledge = filter === 'all' || filter === 'knowledge';
+  const empty = !visibleGroups.length && !(showKnowledge && visibleKnowledge.length);
+  const filtered = !!query.trim() || filter !== 'all';
 
   return (
     <div className="jg-art-hub">
-      {/* Top metrics & relationship filter strip */}
       <div className="jg-art-controls">
-        <div className="jg-art-filters" role="group" aria-label="Artifact lifecycle filter">
-          <button
-            type="button"
-            aria-pressed={filter === 'all'}
-            className={`jg-art-filter-btn ${filter === 'all' ? 'is-active' : ''}`}
-            onClick={() => setFilter('all')}
-          >
-            <Layers size={14} />
-            <span>All Relationships</span>
-            <span className="jg-art-count">{summary.linkedGroupsCount}</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={filter === 'creating'}
-            className={`jg-art-filter-btn ${filter === 'creating' ? 'is-active' : ''}`}
-            onClick={() => setFilter('creating')}
-          >
-            <Sparkles size={14} />
-            <span>Being Created</span>
-            <span className="jg-art-count">{summary.beingCreatedCount}</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={filter === 'created'}
-            className={`jg-art-filter-btn ${filter === 'created' ? 'is-active' : ''}`}
-            onClick={() => setFilter('created')}
-          >
-            <FileText size={14} />
-            <span>Created</span>
-            <span className="jg-art-count">{summary.createdCount}</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={filter === 'knowledge'}
-            className={`jg-art-filter-btn ${filter === 'knowledge' ? 'is-active' : ''}`}
-            onClick={() => setFilter('knowledge')}
-          >
-            <BookOpen size={14} />
-            <span>Knowledge</span>
-            <span className="jg-art-count">{summary.knowledgeCount}</span>
-          </button>
-        </div>
-
-        <div className="jg-art-search-wrap">
-          <label className="jg-art-search">
-            <Search size={14} aria-hidden="true" />
-            <input
-              type="search"
-              placeholder="Filter objectives, work, files, or knowledge…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
-          <button
-            type="button"
-            className="jg-art-refresh-btn"
-            onClick={() => void refresh()}
-            disabled={loading}
-            title="Refresh artifacts and work"
-          >
-            <RefreshCw size={14} />
-          </button>
-        </div>
+        <label className="jg-art-search">
+          <Search size={16} aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Search artifacts"
+            placeholder="Search work, files and knowledge"
+            value={query}
+            onChange={event => onFiltersChange({ filter, query: event.target.value })}
+          />
+        </label>
+        <select className="jg-art-filter" aria-label="Show artifacts" value={filter}
+          onChange={event => onFiltersChange({ query, filter: event.target.value as HubFilter })}>
+          <option value="all">All items</option>
+          <option value="creating">In progress ({summary.beingCreatedCount})</option>
+          <option value="created">Created ({summary.createdCount})</option>
+          <option value="knowledge">Knowledge ({summary.knowledgeCount})</option>
+        </select>
+        <button type="button" className="jg-art-refresh-btn" disabled={loading}
+          onClick={() => setRevision(n => n + 1)} aria-label="Refresh artifacts" title="Refresh artifacts">
+          <RefreshCw size={16} />
+        </button>
+        <button type="button" className="jg-art-refresh-btn" onClick={() => onNavigate('settings:memory')}
+          aria-label="Memory settings" title="Memory settings">
+          <Settings2 size={16} />
+        </button>
       </div>
 
-      {/* Lineage Groups: Objective / Project / Session -> Being Created -> Created */}
-      {filter !== 'knowledge' && (
+      {!loading && unavailable.length > 0 && (
+        <p className="jg-plans-notice" role="status">Couldn’t load {unavailable.join(', ')}. Refresh to retry.</p>
+      )}
+      {empty && (loading ? (
+        <p className="jg-art-empty" role="status">Loading artifacts…</p>
+      ) : (
+        <div className="jg-art-empty-card">
+          <Layers size={24} aria-hidden="true" />
+          <strong role="status">{filtered
+            ? filter === 'knowledge' ? 'No matching knowledge' : 'No matching items'
+            : unavailable.length ? 'No items to display' : 'No artifacts yet'}</strong>
+          <p>{filtered ? 'Try another search or clear the filters.'
+            : 'Track work here and find the files, images and links it produces.'}</p>
+          <div className="jg-art-empty-actions">
+            {filtered ? (
+              <button type="button" className="jg-art-link-btn"
+                onClick={() => onFiltersChange({ filter: 'all', query: '' })}>Clear filters</button>
+            ) : (
+              <>
+                <button type="button" className="jg-art-link-btn" onClick={() => onOpenTab('plans')}>View plans</button>
+                <button type="button" className="jg-art-link-btn" onClick={() => onOpenTab('library')}>Open library</button>
+              </>
+            )}
+          </div>
+        </div>
+      ))}
+
+      {visibleGroups.length > 0 && (
         <section className="jg-art-section" aria-label="Artifact relationships">
-          {loading && visibleGroups.length === 0 ? (
-            <p className="jg-art-empty" role="status">
-              Mapping objectives, in-flight work, and created artifacts…
-            </p>
-          ) : visibleGroups.length === 0 ? (
-            <div className="jg-art-empty-card">
-              <Layers size={18} />
-              <div>
-                <strong>No matching artifacts or active work yet.</strong>
-                <p>
-                  Everything Jaeger builds — plans, files, images, pages, and research — links here so you can see
-                  what is being created and what has already shipped.
-                </p>
-                <div className="jg-art-empty-actions">
-                  <button type="button" className="jg-art-link-btn" onClick={() => onOpenTab('plans')}>
-                    Create a Project Plan
-                  </button>
-                  <button type="button" className="jg-art-link-btn" onClick={() => onOpenTab('library')}>
-                    Open Asset Browser
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="jg-art-grid">
-              {visibleGroups.map((group) => (
-                <article key={group.id} className="jg-art-card">
-                  <header className="jg-art-card-head">
-                    <div className="jg-art-card-title">
-                      <span className={`jg-art-kind-badge is-${group.kind}`}>
-                        {groupIcon(group.kind)}
-                        <span>{groupKindLabel(group.kind)}</span>
-                      </span>
-                      <h3>{group.title}</h3>
-                    </div>
-                    <div className="jg-art-card-meta">
-                      {group.domain && <span className="jg-art-meta-pill">{group.domain}</span>}
-                      {group.sessionId && (
-                        <button
-                          type="button"
-                          className="jg-art-inline-btn"
-                          onClick={() => onOpenChat(group.sessionId)}
-                        >
-                          Open Chat <ExternalLink size={12} />
-                        </button>
-                      )}
-                    </div>
-                  </header>
-
-                  <div className="jg-art-tracks">
-                    {group.inFlight.length > 0 && (
-                      <div className="jg-art-track is-creating">
-                        <div className="jg-art-track-head">
-                          <span>Being Created ({group.inFlight.length})</span>
-                          <button type="button" className="jg-art-inline-btn" onClick={() => onOpenTab('board')}>
-                            Board →
-                          </button>
-                        </div>
-                        <ul>
-                          {group.inFlight.slice(0, 4).map((w) => (
-                            <li key={w.id}>
-                              <button type="button" className="jg-art-row-btn" onClick={() => onOpenTab('live')}>
-                                <span className="jg-art-row-title">{w.title}</span>
-                                <span className="jg-art-row-tags">
-                                  <span className="jg-art-state-pill">{w.state.replaceAll('_', ' ')}</span>
-                                  <span className="jg-art-owner-pill">{w.owner}</span>
-                                </span>
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-
-                    {group.inFlight.length > 0 && group.created.length > 0 && (
-                      <div className="jg-art-connector" aria-hidden="true">
-                        <ArrowRight size={15} />
-                      </div>
-                    )}
-
-                    {group.created.length > 0 && (
-                      <div className="jg-art-track is-created">
-                        <div className="jg-art-track-head">
-                          <span>Created ({group.created.length})</span>
-                          <button type="button" className="jg-art-inline-btn" onClick={() => onOpenTab('library')}>
-                            Inspect all →
-                          </button>
-                        </div>
-                        <ul>
-                          {group.created.slice(0, 4).map((asset) => (
-                            <li key={asset.id}>
-                              <button
-                                type="button"
-                                className="jg-art-row-btn"
-                                onClick={() => onOpenTab('library')}
-                              >
-                                <span className="jg-art-asset-label">
-                                  {assetIcon(asset.kind)}
-                                  <span>{asset.label}</span>
-                                </span>
-                                <span className="jg-art-owner-pill">{asset.kind}</span>
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+          <div className="jg-art-grid">
+            {visibleGroups.map((group) => (
+              <article key={group.id} className="jg-art-card">
+                <header className="jg-art-card-head">
+                  <div className="jg-art-card-title">
+                    <span className={`jg-art-kind-badge is-${group.kind}`}>
+                      {groupIcon(group.kind)}
+                      <span>{groupKindLabel(group.kind)}</span>
+                    </span>
+                    <h3>{group.title}</h3>
+                  </div>
+                  <div className="jg-art-card-meta">
+                    {group.domain && <span className="jg-art-meta-pill">{group.domain}</span>}
+                    {group.sessionId && (
+                      <button
+                        type="button"
+                        className="jg-art-inline-btn"
+                        onClick={() => onOpenChat(group.sessionId)}
+                      >
+                        Open chat <ExternalLink size={12} />
+                      </button>
                     )}
                   </div>
-                </article>
-              ))}
-            </div>
-          )}
+                </header>
+
+                <div className="jg-art-tracks">
+                  {filter !== 'created' && group.inFlight.length > 0 && (
+                    <div className="jg-art-track is-creating">
+                      <div className="jg-art-track-head">
+                        <span>In progress ({group.inFlight.length})</span>
+                        <button type="button" className="jg-art-inline-btn" onClick={() => onOpenTab('board')}>
+                          Board →
+                        </button>
+                      </div>
+                      <ul>
+                        {group.inFlight.slice(0, 4).map((w) => (
+                          <li key={w.id}>
+                            <button type="button" className="jg-art-row-btn" onClick={() => onOpenTab('live')}>
+                              <span className="jg-art-row-title">{w.title}</span>
+                              <span className="jg-art-row-tags">
+                                <span className="jg-art-state-pill">{w.state.replaceAll('_', ' ')}</span>
+                                <span className="jg-art-owner-pill">{w.owner}</span>
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {filter === 'all' && group.inFlight.length > 0 && group.created.length > 0 && (
+                    <div className="jg-art-connector" aria-hidden="true">
+                      <ArrowRight size={15} />
+                    </div>
+                  )}
+
+                  {filter !== 'creating' && group.created.length > 0 && (
+                    <div className="jg-art-track is-created">
+                      <div className="jg-art-track-head">
+                        <span>Created ({group.created.length})</span>
+                        <button type="button" className="jg-art-inline-btn" onClick={() => onOpenTab('library')}>
+                          Library →
+                        </button>
+                      </div>
+                      <ul>
+                        {group.created.slice(0, 4).map((asset) => (
+                          <li key={asset.id}>
+                            <button
+                              type="button"
+                              className="jg-art-row-btn"
+                              onClick={() => onFindAsset(asset.label)}
+                            >
+                              <span className="jg-art-asset-label">
+                                {assetIcon(asset.kind)}
+                                <span>{asset.label}</span>
+                              </span>
+                              <span className="jg-art-owner-pill">{asset.kind}</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
         </section>
       )}
 
       {/* Knowledge & Wiki section */}
-      {(filter === 'all' || filter === 'knowledge') && visibleKnowledge.length > 0 && (
+      {showKnowledge && visibleKnowledge.length > 0 && (
         <section className="jg-art-knowledge" aria-label="Knowledge and Wiki">
           <div className="jg-art-section-head">
             <h3>
-              <BookOpen size={15} /> Knowledge &amp; Learned Context ({visibleKnowledge.length})
+              <BookOpen size={15} /> Knowledge ({visibleKnowledge.length})
             </h3>
             <div className="jg-art-section-actions">
               <button type="button" className="jg-art-inline-btn" onClick={() => onOpenTab('library')}>
-                Browse Library →
-              </button>
-              <button type="button" className="jg-art-inline-btn" onClick={() => onNavigate('settings:memory')}>
-                Memory Settings →
+                Library →
               </button>
             </div>
           </div>
