@@ -1,3 +1,4 @@
+import { workflowActive } from '../gateway/plugin-pages.ts';
 /* Adapted from Hermes Desktop capabilities/index.tsx and catalog/catalog-browser.tsx.
 MIT License
 
@@ -97,6 +98,7 @@ function Catalog({gateway, kind, matches, clear}: Pick<MarketProps,'gateway'> & 
 }
 
 function AutomatedEmailAddon({gateway, go, matches}: Pick<MarketProps, 'gateway' | 'go'> & {matches:(text:string)=>boolean}) {
+  const [inactive, setInactive] = useState(false);
   const [snapshot, setSnapshot] = useState<MailStewardStatusSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -112,6 +114,13 @@ function AutomatedEmailAddon({gateway, go, matches}: Pick<MarketProps, 'gateway'
     setLoading(true);
     setError('');
     try {
+      const catalog = await gateway.listPlugins?.();
+      if (!workflowActive(catalog?.plugins, 'mail-manager')) {
+        setSnapshot(null);
+        setInactive(true);
+        return;
+      }
+      setInactive(false);
       const next = await gateway.getMailStewardStatus();
       setSnapshot(next);
     } catch (err) {
@@ -128,6 +137,7 @@ function AutomatedEmailAddon({gateway, go, matches}: Pick<MarketProps, 'gateway'
   const summary = 'Gateway-owned Apple Mail organization, filing rules, recoverable Trash routing, and read-only preview. Enabling runs under Jaeger without an open chat; disabling stops the worker and preserves saved settings.';
   if (!matches(`${title} ${summary} mail steward apple mail email addon`)) return null;
 
+  if (inactive) return null;
   const view = deriveMarketAddonState(snapshot, loading, error);
 
   async function onToggle() {

@@ -1,3 +1,4 @@
+import { workflowActive } from './plugin-pages.ts';
 // Typed Gateway client for Character personality & embodiment profiles (/v1/characters*).
 // Characters are reusable personality, voice, and visual profiles (Droid visor, 3D VRM, 2D portrait)
 // kept cleanly separate from Agents (which own tools, memory, permissions, and work).
@@ -97,6 +98,8 @@ export interface AvatarPackRecord {
 }
 
 export async function listAvatarPacks(signal?: AbortSignal): Promise<AvatarPackRecord[]> {
+  const catalog = await jsonRequest<{ok?: boolean; plugins?: unknown}>('/v1/plugins', { signal });
+  if (!catalog.ok || !workflowActive(catalog.plugins, 'avatar-production')) return [];
   const res = await jsonRequest<{ ok?: boolean; packs?: AvatarPackRecord[] }>('/v1/avatars/packs', { signal });
   return Array.isArray(res.packs) ? res.packs : [];
 }

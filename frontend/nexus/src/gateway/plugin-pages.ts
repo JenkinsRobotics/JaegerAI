@@ -5,3 +5,9 @@ export function pluginOwnerPage(id: string, page: string, loaded: boolean): stri
   if (id === 'youtube-publisher' && page === 'studio') return '/v1/plugins/youtube-publisher/studio';
   return undefined;
 }
+
+/** Feature cards must not call a workflow endpoint until its service is available. */
+export function workflowActive(plugins: unknown, id: string): boolean {
+  return Array.isArray(plugins) && plugins.some(row =>
+    row?.id === id && row.installed !== false && row.enabled === true && row.loaded === true);
+}
