@@ -510,12 +510,11 @@ def _dispatch_jaeger_task(
             time.sleep(2.0)
 
         timed_out_run = True
+        try:
+            _http_json(f"{base}/v1/sessions/{sid}/cancel", method="POST", headers=headers, payload={"reason": "benchmark_timeout"}, timeout_s=10.0)
+        except (urllib.error.URLError, OSError, ValueError):
+            logger.warning("Cancel failed after timeout for %s", sid, exc_info=True)
         sse = _fetch_sse_telemetry(base, sid, headers) if capture_sse else {}
-        if capture_sse:
-            try:
-                _http_json(f"{base}/v1/sessions/{sid}/cancel", method="POST", headers=headers, payload={"reason": "benchmark_timeout"}, timeout_s=10.0)
-            except (urllib.error.URLError, OSError, ValueError):
-                logger.debug("Cancel failed after timeout for %s", sid, exc_info=True)
         session_msgs = _fetch_session_messages(base, sid, headers)
         sse_tc = int(sse.get("sse_tool_calls") or 0)
         partial_tool_calls = max(_extract_tool_call_count(last_row, session_msgs), sse_tc)
@@ -525,7 +524,7 @@ def _dispatch_jaeger_task(
             tuple(sse.get("loaded_skills") or ()), dict(sse.get("tool_counts") or {}), sse_tc,
         )
     finally:
-        if cleanup_session and not (capture_sse and timed_out_run):
+        if cleanup_session and not timed_out_run:
             try:
                 _http_json(f"{base}/v1/sessions/{sid}", method="DELETE", headers=headers, timeout_s=15.0)
             except (urllib.error.URLError, OSError, ValueError):
@@ -786,7 +785,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"[creative-bench] Exported sanitized bundle: {bundle_out} (receipts={manifest['receipt_count']})")
 
-    return 0
+    return 0 if report.total and report.passed_count == report.total else 1
 
 
 if __name__ == "__main__":

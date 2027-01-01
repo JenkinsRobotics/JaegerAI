@@ -319,6 +319,7 @@ def test_dispatch_jaeger_task_preserves_partial_timeout_telemetry_and_statuses(
     task = default_creative_benchmark_tasks()[0]
 
     # Case 1: Timeout mid-run preserves partial tool calls from last_row & /messages
+    cancellations = []
     clock = {"t": 0.0}
 
     def fake_monotonic() -> float:
@@ -335,6 +336,9 @@ def test_dispatch_jaeger_task_preserves_partial_timeout_telemetry_and_statuses(
         if url.endswith("/v1/sessions/sess-timeout-1/runs/req-timeout-1"):
             clock["t"] += 2.0
             return {"status": "running", "progress": {"tool_calls": 2}}
+        if url.endswith("/v1/sessions/sess-timeout-1/cancel") and method == "POST":
+            cancellations.append(payload["reason"])
+            return {"ok": True}
         if url.endswith("/v1/sessions/sess-timeout-1/messages"):
             return {
                 "messages": [
@@ -362,6 +366,7 @@ def test_dispatch_jaeger_task_preserves_partial_timeout_telemetry_and_statuses(
     assert outcome.execution_status == "timed_out"
     assert outcome.tool_calls == 4
     assert "partial_tool_calls=4" in outcome.summary
+    assert cancellations == ["benchmark_timeout"]
 
     # Case 2: Distinguish incomplete vs failed vs completed terminal states
     for raw_status, expected_exec, expected_ok in (
