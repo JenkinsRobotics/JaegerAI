@@ -15,7 +15,7 @@ from jaeger_contracts import ToolResult
 
 from .inline_checks import inline_check
 from .read_budget import ReadBudget
-from .request_scope import after_scope
+from .request_scope import requests_test_run
 from .task_evidence import TaskEvidence
 from .verification_commands import (
     missing_pytest,
@@ -80,12 +80,6 @@ _CODE_EXTENSIONS = frozenset({
 _TEST_REQUEST = re.compile(
     r"\b(?:verify|run (?:the |these |its |your |all |unit |targeted )*(?:tests?|checks?|them)\b"
     r"|test (?:it|both|the (?:change|fix|result)))\b", re.IGNORECASE,
-)
-# A request for actual execution may involve inspection without any edits.
-_RUN_SUITE = re.compile(
-    r"(?:^|[.!?;]\s+|\band\s+)(?:(?:can|could|would) you )?(?:please )?run "
-    r"(?:(?:the|these|all|focused|targeted|unit|regression|integration) ){0,4}tests?\b",
-    re.IGNORECASE,
 )
 _SKIP_TESTS = re.compile(
     r"\b(?:(?:do not|don't|never) (?:run|test|verify)|(?:skip|without running) (?:the )?(?:tests?|checks?))\b",
@@ -271,7 +265,7 @@ class TaskConvergenceController:
     def reset(self, prompt: str = "") -> None:
         self._verify_guard.reset()
         self._skip_tests = bool(_SKIP_TESTS.search(prompt))
-        self._inspect_run_pending = not self._skip_tests and bool(_RUN_SUITE.search(after_scope(prompt)))
+        self._inspect_run_pending = requests_test_run(prompt)
         self._inspected_source = False
         self._check_requested = not self._skip_tests and bool(_TEST_REQUEST.search(prompt))
         self._individual_checks = bool(re.search(

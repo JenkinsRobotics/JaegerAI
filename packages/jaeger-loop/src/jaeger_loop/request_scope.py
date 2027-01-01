@@ -38,3 +38,21 @@ def after_scope(request: str) -> str:
             break
         start = end.end()
     return request[start:].lstrip()
+
+
+# A request for actual execution may involve inspection without any edits.
+_RUN_SUITE = re.compile(
+    r"(?:^|[.!?;]\s+|\band\s+)(?:(?:can|could|would) you )?(?:please )?run "
+    r"(?:(?:the|these|all|focused|targeted|unit|regression|integration) ){0,4}tests?\b",
+    re.IGNORECASE,
+)
+
+_NO_RUN = re.compile(
+    r"\b(?:read[- ]only|plan only|no execution|without running|skip (?:the )?tests?|"
+    r"(?:do not|don't|never) (?:run|execute|test|verify))\b", re.IGNORECASE,
+)
+
+
+def requests_test_run(prompt: str) -> bool:
+    """Recognize a direct request without inferring permission from a symptom."""
+    return not _NO_RUN.search(prompt) and bool(_RUN_SUITE.search(after_scope(prompt)))

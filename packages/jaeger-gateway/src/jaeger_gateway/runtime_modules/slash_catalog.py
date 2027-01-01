@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any
+
+from jaeger_loop.request_scope import requests_test_run
 
 logger = logging.getLogger(__name__)
 
@@ -35,24 +38,24 @@ _ENGINEERING = {
 
 _ENGINEERING_REQUEST = re.compile(
     r"^(?:please\s+)?(?:(?:can|could|would)\s+(?:you|u)\s+)?(?:please\s+)?"
-    r"(fix|ship|deploy|audit|debug|qa|test)\s+(.+)", re.I,
+    r"(fix|ship|deploy|audit|debug|qa|test)\s+(.+)", re.IGNORECASE,
 )
 _ENGINEERING_TARGET = re.compile(
     r"\b(?:nexus|jaegerai|gateway|frontend|backend|app|ui|api|build|patch|repo|code|tests?|"
-    r"scroll(?:ing|bar)?|chat|streaming|sessions?|bug|crash|regression|deployment|server|dashboard|website)\b", re.I,
+    r"scroll(?:ing|bar)?|chat|streaming|sessions?|bug|crash|regression|deployment|server|dashboard|website)\b", re.IGNORECASE,
 )
 _NEGATED_LOCAL_DEPLOY = re.compile(
-    r"\b(?:not|never|don'?t|do\s+not|without)\s+(?:local|locally|localhost|deploy|ship)\b", re.I,
+    r"\b(?:not|never|don'?t|do\s+not|without)\s+(?:local|locally|localhost|deploy|ship)\b", re.IGNORECASE,
 )
-_REPAIR_CONJUNCTION = re.compile(r"\b(?:and|then)\s+(?:fix|repair|patch|resolve)\b", re.I)
+_REPAIR_CONJUNCTION = re.compile(r"\b(?:and|then)\s+(?:fix|repair|patch|resolve)\b", re.IGNORECASE)
 _SYMPTOM_DIAGNOSTIC = re.compile(
     r"\b(?:teleports?|jumps?|freezes?|crashes?|stalls?|broken|"
-    r"(?:doesn'?t|do\s+not|don'?t|won'?t)\s+(?:scroll|align|sync|load|work)|out\s+of\s+sync)\b", re.I,
+    r"(?:doesn'?t|do\s+not|don'?t|won'?t)\s+(?:scroll|align|sync|load|work)|out\s+of\s+sync)\b", re.IGNORECASE,
 )
 _META_SLASH_QUESTION = re.compile(
     r"^(?:please\s+)?(?:(?:can|could|would)\s+(?:you|u)\s+)?(?:please\s+)?"
     r"(?:explain|describe|compare|summarize|document|"
-    r"what\s+(?:is|are|does|do)|how\s+(?:does|do)|tell\s+me\s+about|difference\s+between)\b", re.I,
+    r"what\s+(?:is|are|does|do)|how\s+(?:does|do)|tell\s+me\s+about|difference\s+between)\b", re.IGNORECASE,
 )
 
 
@@ -66,14 +69,16 @@ def infer_engineering_workflow(prompt: str) -> str | None:
         if not _ENGINEERING_TARGET.search(tail):
             return None
         if action in ('ship', 'deploy'):
-            if _NEGATED_LOCAL_DEPLOY.search(tail) or not re.search(r'\b(?:local|locally|localhost)\b', tail, re.I):
+            if _NEGATED_LOCAL_DEPLOY.search(tail) or not re.search(r'\b(?:local|locally|localhost)\b', tail, re.IGNORECASE):
                 return None
             return '/ship'
         if action in ('test', 'qa'):
             return '/fix' if _REPAIR_CONJUNCTION.search(tail) else '/qa'
         return '/' + action
     if not text.endswith('?') and _ENGINEERING_TARGET.search(text) and _SYMPTOM_DIAGNOSTIC.search(text):
-        return '/debug'
+        # A symptom alone implies investigation. An explicit test request
+        # stays in the existing mode, including owner-selected PLAN or CHAT.
+        return None if requests_test_run(text) else '/debug'
     return None
 
 
