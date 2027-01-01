@@ -165,16 +165,11 @@ export class ChatController {
     }, interval);
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.syncVisibleSessions);
     if (typeof window !== 'undefined') window.addEventListener('focus', this.syncVisibleSessions);
-
   }
 
   private async restoreInitialSession() {
     if ((this.options.startBlank && !this.state.sessionId) || this.userNavigated) return;
-    if (this.state.sessionId) {
-      const current = this.state.sessionId;
-      if (current) await this.selectSession(current);
-      return;
-    }
+    if (this.state.sessionId) return this.selectSession(this.state.sessionId);
     const sid = await chooseStartupSession(this.gateway, this.state.sessions, this.options.resumeSessionId ?? reloadSessionId());
     if (!this.started || this.userNavigated || this.state.sessionId) return;
     if (sid) await this.selectSession(sid);
@@ -303,12 +298,8 @@ export class ChatController {
     }
   }
 
-  async listArchivedSessions(): Promise<SessionSummary[]> {
-    try {
-      return await this.gateway.listSessions({ archived: 'only' });
-    } catch {
-      return [];
-    }
+  listArchivedSessions(): Promise<SessionSummary[]> {
+    return this.gateway.listSessions({ archived: 'only', limit: 500 });
   }
 
   async refreshModels(strict=false): Promise<void> {
@@ -694,13 +685,18 @@ export class ChatController {
 
   /** Delete a conversation. If it was the open one, the most recent remaining conversation opens, or a new one starts. */
   async deleteSession(sessionId: string): Promise<void> {
-    const wasOpen = this.state.sessionId === sessionId;
     try {
       await this.gateway.deleteSession(sessionId);
     } catch (e) {
       this.dispatch({ type: 'error', message: `Could not delete: ${errorMessage(e)}` });
       return;
     }
+    await this.removeFromActiveList(sessionId);
+  }
+
+  async removeFromActiveList(sessionId: string): Promise<void> {
+    this.sessionListSeq++;
+    const wasOpen = this.state.sessionId === sessionId;
     openChatTabs.close(sessionId);
     this.dispatch({ type: 'session.removed', sessionId });
     if (!wasOpen) return;

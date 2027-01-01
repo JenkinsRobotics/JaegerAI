@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { buildContextActions } from './roster-context-model.ts';
 import {
   archiveSession,
+  onArchiveChange,
+  unarchiveSession,
   buildAssignmentsUrl,
   getAssignmentHistory,
   listAssignments,
@@ -123,4 +125,19 @@ test('rosterClient parses C assignments contract and degrades gracefully on 404'
   if (!archRes.ok) assert.equal(archRes.unavailable, true);
   const pinRes = await pinSession('s1', true, missingFetch);
   assert.equal(pinRes.ok, false);
+});
+
+test('only successful archive changes refresh open panes and the archive', async () => {
+  const updates:string[] = [];
+  const stop = onArchiveChange((id, archived) => updates.push(id + ':' + archived));
+  const success = async () => Response.json({ok:true});
+  try {
+    await archiveSession('room', async () => Response.json({ok:false}, {status:403}));
+    await archiveSession('room', success);
+    await unarchiveSession('room', success);
+  } finally {
+    stop();
+  }
+  await archiveSession('other', success);
+  assert.deepEqual(updates, ['room:true','room:false']);
 });

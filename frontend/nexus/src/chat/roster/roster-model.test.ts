@@ -192,3 +192,17 @@ test('Project filter uses liveWork project_id with fallback to session workspace
   });
   assert.ok(roster.active.some((i) => i.projectId === 'jaeger-ui'));
 });
+
+test('archive wins over a stale room listing and restore keeps one group with its members', () => {
+  const room = {sessionId:'sess_group_demo', title:'Design', updatedAt:NOW};
+  const session = makeSession({...room, isGroup:true, agentIds:['jaeger','alpha']});
+  const build = (archived:boolean) => buildChatRoster({
+    sessions:[{...session, archived}], agents:[], groups:[room], now:NOW,
+  });
+  const before = build(true);
+  assert.equal(before.groups.length, 0);
+  assert.deepEqual(before.footer.archived.map(t => t.sessionId), [room.sessionId]);
+  const after = build(false);
+  assert.equal(after.footer.archived.length, 0);
+  assert.deepEqual(after.groups.map(g => g.memberIds), [session.agentIds]);
+});

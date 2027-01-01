@@ -382,10 +382,8 @@ def _register_session_group_routes(app: web.Application, *, store: Any) -> None:
                 "status": str(formatted.get("status") or "ready"),
                 "updated_at": float(rec.get("updated_at") or rec.get("created_at") or 0.0),
                 "session_id": str(rec.get("session_id") or f"group:{gid}"),
-                "is_cross_gateway": any(
-                    isinstance(m, dict) and str(m.get("kind") or "") == "peer"
-                    for m in (formatted.get("members") or [])
-                ),
+                "is_cross_gateway": any(isinstance(m, dict) and m.get("kind") == "peer"
+                                        for m in formatted.get("members") or []),
             }
         core_store = _core_group_store()
         if core_store is not None:
@@ -418,7 +416,9 @@ def _register_session_group_routes(app: web.Application, *, store: Any) -> None:
                     }
             except Exception:
                 logger.debug("Failed reading CoreGroupStore in /v1/sessions/groups", exc_info=True)
-        groups = sorted(by_id.values(), key=lambda g: g["updated_at"], reverse=True)
+        hidden = await asyncio.to_thread(store.inactive_session_ids, [g["session_id"] for g in by_id.values()]) if by_id else set()
+        visible = (g for g in by_id.values() if g["session_id"] not in hidden)
+        groups = sorted(visible, key=lambda g: g["updated_at"], reverse=True)
         return web.json_response({"ok": True, "groups": groups})
 
     async def create_group(request: web.Request) -> web.Response:

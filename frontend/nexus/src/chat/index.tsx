@@ -23,7 +23,7 @@ import { SetupChecklist } from './SetupChecklist.tsx';
 import type { ChatState } from './state.ts';
 import './chat.css';
 import './conversation.css';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { workerKeys } from './handoffs.ts';
 import { useChatPane } from './useChatPane.tsx';
 import { PaneHeader } from './PaneHeader.tsx';
@@ -70,6 +70,7 @@ export function ChatModule(props: ChatModuleProps) {
     onOpenLayouts, onRoutines, setHelp, openSetup, onTogglePane, suggestions, suggest, onOpenSettings,
     estopActive, rewindOpen, rewindCheckpointId, setRewindOpen, setRewindCheckpointId, reviewOpen,
     setReviewOpen, tasksOpen, setTasksOpen, help, empty } = pane;
+  const loadArchived = useCallback(() => controller.listArchivedSessions(), [controller]);
   const { machineName, idleHideHours, workers } = pane.services;
   const { showSetup, setupSteps, handleCompleteSetup, handleDismissSetup } = pane.setup;
   const { snapshot: liveWork } = useLiveWorkFeed();
@@ -122,7 +123,7 @@ export function ChatModule(props: ChatModuleProps) {
           if (next) closeCoverTree();
           return next;
         }}
-        onLoadArchived={() => controller.listArchivedSessions()}
+        onLoadArchived={loadArchived}
       />
   );
   return (

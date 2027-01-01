@@ -353,7 +353,7 @@ export function ConversationRail({
           onSelect={onSelect}
           onOpenPersistent={onOpenPersistent}
           onPin={onPin}
-          onLoadArchived={onLoadArchived ? () => onLoadArchived() as Promise<RosterSessionSummary[]> : undefined}
+          onLoadArchived={onLoadArchived}
           onNewGroup={onStart ? () => setSheetState({ open: true, mode: 'group' }) : undefined}
         />
       </div>

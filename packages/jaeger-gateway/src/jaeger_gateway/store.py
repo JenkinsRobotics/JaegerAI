@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from . import routine_history
 from .awake import AwakeRepository
@@ -403,6 +403,9 @@ class GatewayStore:
 
     def rename_session(self, session_id: str, title: str) -> dict[str, Any] | None:
         return self._sessions.rename_session(session_id, title)
+
+    def inactive_session_ids(self, ids: list[str]) -> set[str]:
+        return self._sessions.inactive_session_ids(ids)
 
     def list_sessions(self, *, limit: int = 50, visibility: SessionVisibility = FULL_JOURNAL) -> list[dict[str, Any]]:
         return self._sessions.list_sessions(limit=limit, visibility=visibility)

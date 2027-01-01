@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { View } from '../layout-editor/PanelActions.tsx';
 import { chooseSecondarySession, savedSecondarySession } from './splitSession.ts';
+import { onArchiveChange } from '../gateway/rosterClient.ts';
 import { openChatTabs } from './openChatTabs.ts';
 import {FooterIcon} from '../status/FooterIcon.tsx';
 import { usePaneController } from './usePaneController.ts';
@@ -19,6 +20,10 @@ export function useChatPane({ gateway: hostGateway, initialSessionId, controller
   const { controller, state, gateway, ready } = usePaneController(hostGateway, {
     initialSessionId, secondary: isSplitChild, startBlank: !!initialRequest.current || startBlank,
   }, provided, onReady);
+  useEffect(() => onArchiveChange((id, archived) => {
+    if (archived) void controller.removeFromActiveList(id);
+    else void controller.refreshSessions();
+  }), [controller]);
   const [drawer, setDrawer] = useState<'chats'|'agent'|'tour'|'files'|'setup'|null>(null);
   useEffect(()=>{if(tourRequest)setDrawer('tour');},[tourRequest]);
   const closeDrawer = () => setDrawer(null);
