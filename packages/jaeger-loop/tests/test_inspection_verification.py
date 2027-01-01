@@ -51,3 +51,10 @@ def test_direct_execution_promotes_only_available_shell(text, tools, expected):
     attach_proof_hints(loop, ctx, inspected(text).evidence, tools, text)
     assert loop._promote_tools.called == expected
     assert ("no:cacheprovider" in ctx.messages[0]["content"]) == expected
+
+
+def test_edit_after_inspection_keeps_the_grouped_check_plan():
+    controller = inspected("Fix the calculation and run the tests.")
+    hint = controller.record_tool_result("write_file", {"path": "calc.py", "content": "x = 1"})
+    assert hint and "one test run" in hint
+    assert controller.record_tool_result("write_file", {"path": "calc.py", "content": "x = 2"}) is None

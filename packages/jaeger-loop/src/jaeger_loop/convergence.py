@@ -329,7 +329,7 @@ class TaskConvergenceController:
         return self._edit_alarm_fired and self.edits_since_verify >= self._max_untested_edits
 
     def _inspection_hint(
-        self, name: str, arguments: Mapping[str, Any] | None, *, ok: bool, verify_edits: bool, has_verify_tool: bool,
+        self, name: str, arguments: Mapping[str, Any] | None, *, ok: bool, group_checks: bool,
     ) -> str | None:
         """Track explicit test requests and detect repeated manual probes."""
         if name == "read_file" and ok:
@@ -337,10 +337,6 @@ class TaskConvergenceController:
         if name in _VERIFY_TOOLS or name.startswith("pty_") or name == "remote_exec":
             # Even a denied attempt is terminal for this reminder. Never replay it.
             self._inspect_run_pending = False
-        group_checks = (
-            verify_edits and self._check_requested and self.needs_verification
-            and not self._individual_checks and has_verify_tool and not self.evidence.command
-        )
         # Consecutive prints of individual sample values do not establish a test result.
         # A change, new inspection, failed command or real test ends this streak.
         command = str((arguments or {}).get("command") or (arguments or {}).get("cmd") or "")
@@ -398,9 +394,11 @@ class TaskConvergenceController:
                 shell_receipt=shell_receipt, allow_runner_change=self._allow_runner_change,
             )
         name = (tool_name or "").strip().lower()
-        hint = self._inspection_hint(
-            name, arguments, ok=ok, verify_edits=verify_edits, has_verify_tool=has_verify_tool,
+        group_checks = (
+            verify_edits and self._check_requested and self.needs_verification
+            and not self._individual_checks and has_verify_tool and not self.evidence.command
         )
+        hint = self._inspection_hint(name, arguments, ok=ok, group_checks=group_checks)
         if hint:
             return hint
         if not ok or name not in _VERIFY_TOOLS | {"remote_exec"}:
