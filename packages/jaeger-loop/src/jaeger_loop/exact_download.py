@@ -50,7 +50,7 @@ class ExactDownload:
     def hint(self) -> str:
         return (
             f"For the requested exact download use curl -fsS --output {self.path} with the supplied URL. "
-            "Direct file output preserves every byte, including trailing newlines. "
+            "Run that fetch as one standalone command. Do checks separately. Direct output preserves trailing newlines. "
             "Do not copy a terminal preview or use shell command substitution."
         )
 

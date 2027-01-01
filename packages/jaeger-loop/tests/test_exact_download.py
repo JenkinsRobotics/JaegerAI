@@ -201,3 +201,21 @@ def test_real_shell_transfer_and_trimmed_copy(tmp_path, direct, query):
     else:
         assert result["verdict"] == "incomplete"
         assert "exact byte match" in result["error"]
+
+
+@pytest.mark.parametrize("prompt", PROMPTS)
+def test_direct_retry_accepts_new_write_of_identical_bytes_but_never_a_stale_file(tmp_path, prompt):
+    import os
+
+    proof = TaskEvidence(prompt, tmp_path)
+    path = tmp_path / "result.txt"
+    command = f"curl -fsS --output result.txt {URL}"
+    body = b"same bytes\n"
+    report(proof, command + " && wc -c result.txt", save=body)
+    os.utime(path, (10, 10))
+    report(proof, command)
+    assert proof.assessment()["verdict"] == "incomplete"
+    report(proof, command, save=body)
+    assert proof.assessment()["verification"]["issues"] == []
+    path.write_bytes(body.rstrip())
+    assert proof.assessment()["verdict"] == "incomplete"

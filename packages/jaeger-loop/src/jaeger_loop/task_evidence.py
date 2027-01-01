@@ -116,6 +116,15 @@ def _receipt(workspace: Path, name: str, *, json: bool = False) -> dict | None:
         return None
 
 
+def _download_write_stamp(root: Path, name: str) -> tuple[int, int, int] | None:
+    """Detect a fresh overwrite even when a previous attempt produced the same bytes."""
+    try:
+        info = (root / name).lstat()
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino, info.st_mtime_ns
+
+
 def _linked(root: Path, name: str) -> bool:
     if root.is_symlink():
         return True
@@ -415,11 +424,14 @@ class TaskEvidence:
             mode = self.download.capture_mode(arguments, self.root)
             if mode == "file" and _linked(self.root, self.download.path):
                 return ToolResult("shell", False, error="The download destination contains a symbolic link.")
-        prior = _receipt(self.root, self.download.path) if mode == "file" else None
+        prior = _download_write_stamp(self.root, self.download.path) if mode == "file" else None
         result = call_next(tool_name, arguments)
         if mode:
             receipt = _receipt(self.root, self.download.path) if mode == "file" else None
-            if mode != "file" or receipt != prior:
+            if mode != "file" or (
+                receipt and not _linked(self.root, self.download.path)
+                and _download_write_stamp(self.root, self.download.path) != prior
+            ):
                 self.download.observe(mode, result, receipt)
         if direct_run:
             code = (result.metadata or {}).get("returncode")
