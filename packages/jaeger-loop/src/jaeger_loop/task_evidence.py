@@ -120,7 +120,8 @@ def _download_write_stamp(root: Path, name: str) -> tuple[int, int, int] | None:
     """Detect a fresh overwrite even when a previous attempt produced the same bytes."""
     try:
         info = (root / name).lstat()
-    except OSError:
+    except OSError as exc:
+        logger.debug("Download stamp unavailable (%s)", type(exc).__name__)
         return None
     return info.st_dev, info.st_ino, info.st_mtime_ns
 
