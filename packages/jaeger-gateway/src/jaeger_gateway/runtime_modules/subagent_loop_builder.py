@@ -12,7 +12,7 @@ import re
 import sys
 from typing import Any, Mapping
 
-from jaeger_authority import MacOsSeatbeltSandbox
+from jaeger_authority import DisabledProcessSandbox, MacOsSeatbeltSandbox, default_os_sandbox
 from jaeger_cognition import compile_project_context_block
 from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
 from jaeger_loop import AgentLoop
@@ -329,7 +329,7 @@ def _register_confined_child_builtins(
         workspace=child_workspace,
         memory=rt.memory,
         workflows=rt.workflows,
-        extra_read_roots=safe_reads,
+        extra_read_roots=() if child_tools._proposal_context.get("temporary_worker") else safe_reads,
         include_macos=not rt.portable_core,
         include_process_tools=not rt.portable_core,
         allow_network=child_allow_network,
@@ -368,7 +368,14 @@ def _prepare_child_tool_registry(
         child_allow_network
         and (child_mode == AutonomyMode.FULL_ACCESS)
     )
-    child_sandbox = _select_child_sandbox(rt, child_elevated=child_elevated)
+    temporary = bot is None
+    if temporary and not rt.portable_core:
+        try:
+            child_sandbox = default_os_sandbox(workspace_only=True, allow_loopback=child_allow_network)
+        except PermissionError:
+            child_sandbox = DisabledProcessSandbox()
+    else:
+        child_sandbox = _select_child_sandbox(rt, child_elevated=child_elevated)
     child_tools = ToolRegistry(
         workspace=child_workspace,
         allowed_tools=allowed_tools,
@@ -376,7 +383,7 @@ def _prepare_child_tool_registry(
         sandbox=child_sandbox,
         autonomy_mode=child_mode,
         approval_handler=partial(request_tool_approval, rt, worker=worker) if worker else rt._request_tool_approval,
-        proposal_context={"bot_id": bot.bot_id} if bot is not None else None,
+        proposal_context={"bot_id": bot.bot_id} if bot is not None else {"workspace_only": True, "temporary_worker": True},
         extra_writable_roots=extra_writable_roots,
     )
     base_auto_excluded = AUTONOMOUS_EXCLUDED_TOOLS - {"batch_move_mail", "sweep_mail"}
@@ -397,7 +404,7 @@ def _prepare_child_tool_registry(
         )
     )
     rebound_meta_tools = frozenset({"tool_search", "tool_describe", "tool_call"})
-    confined_override = (child_mode != rt._autonomy_mode) or (child_elevated != rt._elevated_mode) or bool(extra_writable_roots)
+    confined_override = temporary or (child_mode != rt._autonomy_mode) or (child_elevated != rt._elevated_mode) or bool(extra_writable_roots)
     if confined_override:
         _register_confined_child_builtins(
             rt,
@@ -550,7 +557,9 @@ def build_subagent_loop(
         )
     if effective_profile is not None and not effective_profile.allow_network and child_mode == AutonomyMode.FULL_ACCESS:
         child_mode = AutonomyMode.WORKSPACE_SANDBOX
-    scratch_dir, extra_writable = _subagent_scratch_and_roots(role, effective_profile)
+    # Anonymous jobs reuse role labels. Only named roles have durable scratch.
+    scratch_key = child_id if meta.get("implicit_role") else role
+    scratch_dir, extra_writable = _subagent_scratch_and_roots(scratch_key, effective_profile)
     origin = meta.get("owner_origin")
     worker = WorkerDecision(rt, origin, child_id, role, child_workspace, bot is not None) if origin else None
     child_tools, excluded, rebound_meta_tools, read_only_child, confined_override = _prepare_child_tool_registry(

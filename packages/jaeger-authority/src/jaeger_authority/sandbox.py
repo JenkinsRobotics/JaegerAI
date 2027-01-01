@@ -92,7 +92,7 @@ class MacOsSeatbeltSandbox:
             roots = ["/System", "/bin", "/sbin", "/usr", "/opt/homebrew", "/Library/Apple",
                      "/Library/Frameworks", "/Library/Developer", "/Applications/Xcode.app",
                      "/private/var/db/timezone", "/private/etc/localtime"]
-            for path in [*roots, *map(str, _all_path_forms(profile.workspace))]:
+            for path in [*roots, *map(str, writable)]:
                 lines.append(f"(allow file-read* (subpath {json.dumps(path, ensure_ascii=True)}))")
             lines.append('(allow file-read* (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random"))')
             # Apple's curl initializes LibreSSL even for plain HTTP on loopback.

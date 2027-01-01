@@ -487,6 +487,8 @@ class ToolRegistry:
             return validation_err
         wants_unsandboxed = spec.name == "shell" and bool(args.get("unsandboxed"))
         effective_sandboxed = self._sandbox is not None and not wants_unsandboxed
+        if wants_unsandboxed and self._proposal_context.get("workspace_only"):
+            return ToolResult(tool_name, False, error="This task requires the workspace sandbox.")
         if wants_unsandboxed and getattr(self._sandbox, "workspace_only", False):
             return ToolResult(tool_name, False, error="Offline shell requires the workspace sandbox.")
         if wants_unsandboxed and self._policy is None and self._autonomy_mode != AutonomyMode.FULL_ACCESS:
@@ -590,7 +592,8 @@ class ToolRegistry:
             cmd = str(args.get("command") or args.get("cmd") or "")
             raw_cwd = args.get("cwd")
             unsandboxed = bool(args.get("unsandboxed"))
-            restricted = getattr(self._sandbox, "workspace_only", False)
+            worker = bool(self._proposal_context.get("temporary_worker"))
+            restricted = worker or getattr(self._sandbox, "workspace_only", False)
             if restricted and unsandboxed:
                 return ToolResult("shell", False, error="Offline shell requires the workspace sandbox.")
             run_cwd = self._workspace
@@ -615,7 +618,7 @@ class ToolRegistry:
                     or is_owner_approved_call()
                     or direct_allowed
                 )
-                in_extra = (not restricted) and any(
+                in_extra = (worker or not restricted) and any(
                     cand == root or cand.is_relative_to(root) for root in self._extra_writable_roots
                 )
                 if not allow_outside and not in_extra and not cand.is_relative_to(self._workspace):
@@ -633,7 +636,7 @@ class ToolRegistry:
             original = tuple(argv)
             backend = ""
             if self._sandbox is not None and not unsandboxed:
-                extra_roots = () if restricted else self._extra_writable_roots
+                extra_roots = self._extra_writable_roots if worker or not restricted else ()
                 if not restricted and run_cwd != self._workspace and self._workspace not in extra_roots:
                     extra_roots = (*extra_roots, self._workspace)
                 profile = SandboxProfile(
@@ -653,6 +656,8 @@ class ToolRegistry:
             }
             if restricted:
                 env = workspace_shell_env(self._workspace)
+                if worker and self._extra_writable_roots:
+                    env["TMPDIR"] = str(self._extra_writable_roots[0])
             elif self._sandbox is not None and not unsandboxed:
                 env["TMPDIR"] = str(self._extra_writable_roots[0] if self._extra_writable_roots else Path("/tmp"))
             env["PYTHONDONTWRITEBYTECODE"] = "1"
