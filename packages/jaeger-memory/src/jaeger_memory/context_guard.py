@@ -139,7 +139,7 @@ class ContextGuard:
     def observed_call(
         self,
         prompt_tokens: int,
-        messages: list[Message],
+        messages: Sequence[Mapping[str, Any]],
         *,
         system_prompt: str,
         tools: Sequence[Any],

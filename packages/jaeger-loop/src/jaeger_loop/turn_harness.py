@@ -195,7 +195,7 @@ def format_budget_exhausted_fallback(ctx: TurnContext, receipt: Any, *, limit_la
         seen_edits: list[str] = []
         for row in history:
             if row.get("ok") is True and str(row.get("tool") or "") in {"edit_file", "write_file", "patch", "apply_patch"}:
-                args = row.get("arguments") if isinstance(row.get("arguments"), Mapping) else {}
+                args = row["arguments"] if isinstance(row.get("arguments"), Mapping) else {}
                 p = str(args.get("path") or args.get("file_path") or "").strip()
                 if p and p not in seen_edits:
                     seen_edits.append(p)
@@ -205,7 +205,17 @@ def format_budget_exhausted_fallback(ctx: TurnContext, receipt: Any, *, limit_la
     passed_cmds = [str(c) for c in (rec_dict.get("passed_commands") or ()) if c]
     if passed_cmds:
         lines.append("Verified commands: " + "; ".join(passed_cmds[:5]))
-    lines.append("Reply `continue` to pick up cleanly from the saved checkpoint.")
+    reads = [
+        str(args["path"]).split("/")[-1][:96] for item in history
+        if item.get("ok") and item.get("tool") == "read_file"
+        and isinstance(args := item.get("arguments"), Mapping) and args.get("path")
+    ]
+    if reads:
+        lines.append("Inspected " + ", ".join(dict.fromkeys(reads[-8:])) + ".")
+    if fail_cnt:
+        failed = [str(item.get("tool") or "tool") for item in history if not item.get("ok")]
+        lines.append("Failed checks included " + ", ".join(dict.fromkeys(failed[-5:])) + ".")
+    lines.append("The requested outcome is unverified. Review remaining checks before deciding.")
     return "\n".join(lines)
 
 
@@ -366,7 +376,7 @@ def _finalize_tool_budget_exhausted(
     content = state.summarize(
         f"The {tool_call_limit}-call turn budget is exhausted. Give a concise progress report for "
         f"the current request ({prompt[:300]}) using existing results only. State what was verified "
-        "and anything incomplete; do not call tools or claim an unverified success."
+        "and anything incomplete, including the next check. Do not call tools or claim unverified success."
     ) or format_budget_exhausted_fallback(ctx, state.receipt, limit_label=f"{tool_call_limit}-call turn budget")
     ctx.messages.append({"role": "assistant", "content": content})
     return state.finish(content, step, budget=True, checkpoint=True)

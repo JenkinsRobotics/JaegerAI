@@ -1,0 +1,49 @@
+"""Group execution receipts. The attributed transcript row is the durable checkpoint."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+
+def progress_for(calls: list[dict[str, Any]]) -> dict[str, Any]:
+    """Only share bounded operation labels. Never copy commands, file bodies or private prompts."""
+    reads: list[str] = []
+    failed: list[str] = []
+    for call in calls:
+        name = str(call.get("tool") or "tool")
+        if call.get("ok") is not True:
+            failed.append(name[:64])
+        elif name == "read_file" and isinstance(args := call.get("arguments"), Mapping):
+            leaf = Path(str(args.get("path") or "")).name
+            if leaf and leaf not in reads:
+                reads.append(leaf[:96])
+    return {"calls": len(calls), "failed": len(failed), "failures": failed[-5:], "reads": reads[-8:]}
+
+
+def member_receipt(result: Mapping[str, Any], text: str) -> tuple[dict[str, Any], str]:
+    verdict = str(result.get("verdict") or ("error" if result.get("ok") is False else "complete"))
+    if not text and verdict == "complete":
+        verdict = "incomplete"
+    receipt: dict[str, Any] = {"verdict": verdict}
+    if result.get("usage"):
+        receipt["model_calls"] = int(result["usage"].get("model_calls") or 1)
+    if verdict == "complete":
+        return receipt, text
+    progress = progress_for(result.get("tool_calls") or [])
+    receipt["progress"] = progress
+    if verdict == "budget_exhausted":
+        receipt["checkpoint_id"] = "room_" + uuid.uuid4().hex
+        text = f"Paused at the turn limit. {text}" if not text.startswith("Paused") else text
+        text += "\n\nReply `continue` to resume this review."
+    return receipt, text or "No verified answer was returned."
+
+
+def group_verdict(replies: list[dict[str, Any]]) -> str:
+    verdicts = {r.get("verdict", "complete") for r in replies}
+    for status in ("outcome_unknown", "error", "failed", "loop_halted", "budget_exhausted", "incomplete"):
+        if status in verdicts:
+            return status
+    return "complete" if verdicts == {"complete"} else "incomplete"

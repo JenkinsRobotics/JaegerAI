@@ -126,8 +126,12 @@ def _build_env(tmp_path: Path, model_fn: Any) -> tuple[Any, StoreCls, CoreGroupS
         _FakeBot("alpha", "Alpha", "Architecture & Operations Peer", "You are Alpha.", aliases=("alpha",)),
         _FakeBot("reliability_auditor", "Vale", "Reliability Auditor", "You are Vale.", aliases=("vale",), approval_level="read_only"),
     ])
+    from jaeger_loop import AgentMode
+
     rt = SimpleNamespace(
         store=store,
+        _agent_mode=AgentMode.AGENT,
+        _session_modes={},
         state_dir=tmp_path,
         workspace=tmp_path,
         governor=_FakeGovernor(),

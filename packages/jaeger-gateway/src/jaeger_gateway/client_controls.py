@@ -242,6 +242,8 @@ _CURRENT_CHAT_TOOLS = frozenset({"session_search", "session_reset"})
 
 
 class ClientToolGate:
+    name = "client_tool_gate"
+
     def __init__(
         self, controls: ClientControls, tools, *, scope: frozenset[str] | None = None,
         offline: str = "", session_id: str = "", owner_recall: bool = False,
@@ -254,18 +256,19 @@ class ClientToolGate:
         self.channel_agent = channel_agent
         self.owner_recall = owner_recall
 
-    def list_tools(self):
+    def list_tools(self, *, query: str | None = None):
         """Expose the same turn-local boundary to routing and execution."""
         list_fn = getattr(self.tools, "list_tools", None)
         if not callable(list_fn):
             return []
-        return [row for row in list_fn() if self._permitted(row["name"])]
+        rows = list_fn(query=query) if query else list_fn()
+        return [row for row in rows if self._permitted(row["name"])]
 
     def get_spec(self, name):
         return self.tools.get_spec(name) if self._permitted(name) else None
 
-    def execute(self, name, arguments):
-        return self.on_tool_call(None, name, arguments, self.tools.execute)
+    def execute(self, tool_name, arguments):
+        return self.on_tool_call(None, tool_name, arguments, self.tools.execute)
 
     def _permitted(self, name):
         # A model cannot authorize access to other chats by supplying an ID.

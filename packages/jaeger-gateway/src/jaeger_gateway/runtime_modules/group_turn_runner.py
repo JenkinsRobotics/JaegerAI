@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 import logging
 import re
 import uuid
@@ -16,7 +15,11 @@ from jaeger_models.invocation import complete_model
 
 from ..client_controls import ClientControls, offline_model, offline_scope
 from ..coordinator import ACTIVE_RUN_CONTEXT
-from ..core_groups_store import CoreGroupStore, GroupRelayGuardError, is_group_estop_active
+from ..core_groups_store import (
+    CoreGroupStore,
+    GroupRelayGuardError,
+    is_group_estop_active,
+)
 from ..group_settings import (
     GroupRoomSettings,
     load_group_room_settings,
@@ -50,6 +53,7 @@ from .group_parallel_modes import (
     strip_self_prefix,
     sync_phone_bridge_group_message,
 )
+from .group_progress import member_receipt
 from .group_tool_executor import (
     build_group_turn_result,
     can_use_group_tools,
@@ -113,7 +117,7 @@ def resolve_group_members(
                         dname = str(m.get("display_name") or "").strip()
                         if mid:
                             raw_entries.append((mid, dname))
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("CoreGroupStore lookup failed for %s", group_id, exc_info=True)
 
     if not raw_entries:
@@ -199,7 +203,7 @@ def _resolve_member_model(
             cfg = rt.routing.load()
             if bool(getattr(cfg, "primary_pinned", False)):
                 pinned_primary = str(getattr(cfg, "primary", "") or "")
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Could not read pinned primary while resolving a group member model", exc_info=True)
         exact = selection_is_exact(pinned_primary, capability_tier=tier)
         turn_model, _ = resolve_turn_model(rt, prompt)
@@ -240,7 +244,7 @@ def _drain_steered_owner_prompt(rt: Any, session_id: str) -> str:
     try:
         items = drain_fn() or []
         return "\n".join(str(getattr(it, "text", it) or "").strip() for it in items if str(getattr(it, "text", it) or "").strip()).strip()
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("drain_steering check skipped in group turn", exc_info=True)
         return ""
 
@@ -269,13 +273,13 @@ def _sync_group_owner_prompt(
                         mentions=user_mentions, idempotency_key=f"user:{request_id}",
                         metadata=meta_payload, is_relay=False,
                     )
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.exception("CoreGroupStore auto-reactivation failed for %s", group_id)
                     return False
             else:
                 logger.warning("CoreGroupStore owner message guard error for %s: %s", group_id, exc)
                 return False
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("CoreGroupStore owner message persistence failed for %s", group_id)
             return False
     sync_phone_bridge_group_message(
@@ -309,12 +313,12 @@ def _persist_attributed_reply(
             cmsg, _ = core_store.append_message(
                 group_id, sender_id=member.member_id, content=reply_text, sender_kind="agent",
                 hop_count=hop_count, idempotency_key=idem,
-                metadata={"session_id": session_id, "sender_name": member.display_name, **dict(extra_meta or {})},
+                metadata={"session_id": session_id, "sender_name": member.display_name, **dict(extra_meta or {}), **receipt},
                 is_relay=False,
             )
             if isinstance(cmsg, Mapping):
                 core_msg_id = str(cmsg.get("message_id") or "")
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.warning("CoreGroupStore reply persistence failed for %s/%s", group_id, member.member_id, exc_info=True)
             return False
 
@@ -322,7 +326,7 @@ def _persist_attributed_reply(
         msg_meta["core_message_id"] = core_msg_id
     try:
         rt.store.append_message(session_id, "assistant", reply_text, metadata=msg_meta)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.exception("Group transcript persistence failed for %s/%s", group_id, member.member_id)
         return False
 
@@ -345,7 +349,7 @@ def _handle_group_directive_or_slash(
 
             if (slash_res := try_slash_command(rt, session_id, stripped, generation, hub)) is not None:
                 return slash_res, settings, prompt, "", ""
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Group slash command fallback", exc_info=True)
 
     directive = parse_conversational_directive(prompt, members)
@@ -486,19 +490,21 @@ def _run_adaptive_discussion_loop(
             usage = (res or {}).get("usage") or {}
             total_p += int(usage.get("prompt_tokens") or 0)
             total_c += int(usage.get("completion_tokens") or 0)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("Group responder %s failed: %s", member.member_id, exc, exc_info=True)
             if not replies and not queue:
                 return provider_failure(exc)
-            raw_reply, res = f"(Could not reply right now: {type(exc).__name__})", {}
+            raw_reply, res = f"(Could not reply right now: {type(exc).__name__})", {"verdict": "error"}
 
         if stopped():
             break
+        receipt, raw_reply = member_receipt(res or {}, raw_reply)
+        complete = receipt["verdict"] == "complete"
         outcome = parse_participation_decision(raw_reply, allow_silence=settings.allow_silence and (can_pass or len(replies) > 0))
-        if outcome.decision == "pass":
+        if complete and outcome.decision == "pass":
             passed_agents.append(member.member_id)
             continue
-        if outcome.decision == "react":
+        if complete and outcome.decision == "react":
             apply_agent_reaction(
                 rt, core_store, group_id=group_id, session_id=session_id,
                 hub=hub, generation=generation, member=member, emoji=outcome.reaction_emoji,
@@ -507,10 +513,10 @@ def _run_adaptive_discussion_loop(
             persisted_any = True
             continue
 
-        reply_text = outcome.text
+        reply_text = outcome.text if complete else raw_reply
         member_tools, mut_cnt, action_line = format_member_action_summary(member, res or {})
         if (
-            settings.suppress_repetitive and replies and not triggered_by
+            complete and settings.suppress_repetitive and replies and not triggered_by
             and plan.speaker_selection != "broadcast_roll_call"
             and is_repetitive_reply(reply_text, replies, has_tool_calls=bool(member_tools), allow_disagreements=settings.allow_disagreements)
         ):
@@ -521,9 +527,13 @@ def _run_adaptive_discussion_loop(
             all_tool_calls.extend(member_tools)
             prior_mutating_calls += mut_cnt
             prior_actions.append(action_line)
-        if settings.token_budget > 0 and (total_p + total_c) > settings.token_budget and replies:
+        over_budget = settings.token_budget > 0 and total_p + total_c >= settings.token_budget
+        if over_budget and queue:
             plan.diagnostics["token_budget_reached"] = True
-            break
+            if complete:
+                receipt, reply_text = member_receipt(
+                    {**res, "verdict": "budget_exhausted"}, reply_text + " Other speakers are still pending."
+                )
 
         member_turn_idx = turns_per_member.get(member.member_id, 0)
         if stopped():
@@ -536,7 +546,7 @@ def _run_adaptive_discussion_loop(
 
         if not _persist_attributed_reply(
             rt, core_store, group_id=group_id, session_id=session_id, request_id=request_id,
-            member=member, reply_text=reply_text, receipt={},
+            member=member, reply_text=reply_text, receipt=receipt,
             hop_count=hop + 1, turn_index=member_turn_idx, extra_meta=extra_meta,
         ):
             return {"ok": False, "verdict": "error", "error": "group_history_write_failed",
@@ -546,6 +556,7 @@ def _run_adaptive_discussion_loop(
             break
         turns_per_member[member.member_id] = member_turn_idx + 1
         replies.append({
+            **receipt,
             "sender_id": member.member_id, "sender_name": member.display_name, "sender_role": member.role,
             "model_id": model_id, "hop_count": hop + 1, "content": reply_text, "tool_calls": member_tools,
         })
@@ -554,12 +565,15 @@ def _run_adaptive_discussion_loop(
         streamed_chunks.append(chunk)
         if not stopped():
             hub.publish(session_id, "group.speaker_completed", {
+                **receipt,
                 "sender_id": member.member_id, "sender_name": member.display_name, "sender_role": member.role,
                 "model_id": model_id, "hop_count": hop + 1, "content": reply_text,
             }, generation=generation)
             hub.publish(session_id, "text.delta", {"delta": delta}, generation=generation)
 
-        if plan.allow_followups and not stopped():
+        if over_budget:
+            break
+        if complete and plan.allow_followups and not stopped():
             enqueue_peer_followups(
                 queue, reply_text=reply_text, member=member, members=members,
                 hop=hop, max_hops=max_hops, turns_per_member=turns_per_member,
@@ -627,7 +641,7 @@ def execute_group_turn(
             if isinstance(g_rec := core_store.get_group(group_id), Mapping):
                 group_description = str(g_rec.get("description") or "")
                 group_name = str(g_rec.get("name") or group_name)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Group description lookup skipped", exc_info=True)
 
     settings = load_group_room_settings(
@@ -746,7 +760,9 @@ def execute_group_turn(
 
 def build_core_group_relay_dispatcher(store: Any, coordinator: Any) -> Any:
     """Build the `/v1/groups` relay dispatcher callback without inflating `server.py`."""
-    from .group_relay_dispatch import build_core_group_relay_dispatcher as build_dispatcher
+    from .group_relay_dispatch import (
+        build_core_group_relay_dispatcher as build_dispatcher,
+    )
 
     return build_dispatcher(store, coordinator)
 

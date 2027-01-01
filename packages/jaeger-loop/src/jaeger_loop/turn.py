@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from collections.abc import Mapping, Sequence
@@ -19,9 +18,12 @@ from .convergence import _CODE_EDIT_TOOLS, _VERIFY_TOOLS, TaskConvergenceControl
 from .liveness import ACTIVE_LIVENESS_WATCHDOG, TurnLivenessWatchdog
 from .skill_hints import attach_request_skill_hints
 from .task_evidence import unchanged_write
-from .tool_calls import maybe_retry_tool_parse_error, normalize_tool_calls, unwrap_bridge_calls
+from .tool_calls import (
+    maybe_retry_tool_parse_error,
+    normalize_tool_calls,
+    unwrap_bridge_calls,
+)
 from .turn_harness import (
-    _GOAL_DEFER_RE,
     _drain_step_mailbox,
     _finalize_step_budget_exhausted,
     _finalize_tool_budget_exhausted,
@@ -131,7 +133,7 @@ class _TurnState:
             "provider_confirmed": bool(self.served_model),
             "context_compactions": int(getattr(loop, "_compactions_in_turn", 0)),
             "verification_receipt": self.receipt.to_dict(),
-            **({"context_receipt": loop.last_context_receipt.to_dict()} if getattr(loop, "last_context_receipt", None) is not None else {}),
+            **({"context_receipt": receipt.to_dict()} if (receipt := getattr(loop, "last_context_receipt", None)) is not None else {}),
             **outcome,
         }
 
@@ -585,7 +587,7 @@ def execute_turn(
             max_read_stall=max_read_stall, workspace=loop._workspace,
         )
         proof = convergence.evidence
-        tool_call_limit = max(4, min(int(max_tool_calls), 400))
+        tool_call_limit = max(1, min(int(max_tool_calls), 400))
         tool_warning_at = max(1, int(tool_call_limit * 0.85))
         available_tool_names = {str(t.get("name") or "").strip().lower() for t in (loop._tools.list_tools() or ()) if isinstance(t, Mapping)}
         has_edit_tool = bool(available_tool_names & _CODE_EDIT_TOOLS)

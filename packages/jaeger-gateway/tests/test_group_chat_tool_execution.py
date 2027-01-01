@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from jaeger_authority import PolicyEngine, UnconfinedSandbox
 from jaeger_cognition import IdentityProfile
 from jaeger_contracts import ToolResult
@@ -17,6 +16,7 @@ from jaeger_gateway.core_groups_store import CoreGroupStore
 from jaeger_gateway.runtime_modules.group_turn_runner import execute_group_turn
 from jaeger_gateway.store import GatewayStore
 from jaeger_gateway.stream import SessionEventHub
+from jaeger_loop import AgentMode
 from jaeger_models import ReplayModel
 from jaeger_tools import ToolRegistry, ToolSpec
 
@@ -109,6 +109,7 @@ def _make_runtime(tmp_path: Path, model: Any, tools: ToolRegistry, *, estop: boo
     roster = _FakeRoster([_FakeBot("alpha", "Alpha", "QA & Release Ops", "You are Alpha.", aliases=("alpha",))])
     rt = SimpleNamespace(
         store=store,
+        _agent_mode=AgentMode.AGENT, _session_modes={},
         state_dir=tmp_path,
         workspace=ws,
         governor=_FakeGovernor(estop=estop),
@@ -259,3 +260,70 @@ def test_group_chat_paired_remote_owner_gets_tools_while_relayed_stays_blocked(t
     assert res["ok"] is True
     assert [name for name, _ in calls] == ["read_file"]
     assert "hello-ios" in res["content"]
+
+
+def _audit_room(tmp_path, monkeypatch, responses):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "notes.txt").write_text("Passed 2 out of 3 checks.")
+    tools, calls = _make_tool_registry(ws)
+    model = ReplayModel(responses)
+    rt, store, groups, _ = _make_runtime(tmp_path, model, tools)
+    for name, fn in (
+        ("resolve_turn_model", lambda _rt, _p: (model, "default")),
+        ("guard_with_preflight", lambda _rt, m, **_kw: m),
+    ):
+        monkeypatch.setattr("jaeger_gateway.runtime_modules.group_turn_runner." + name, fn)
+    return rt, _create_room(store, groups)["session_id"], calls
+
+
+def _ask(rt, sid, prompt, rid, limit=1):
+    hub = SessionEventHub()
+    gen = hub.open_generation(sid)
+    rt.store.append_message(sid, "user", prompt, metadata={"request_id": rid})
+    token = ACTIVE_RUN_CONTEXT.set({
+        "owner_authenticated": True, "owner_local": True, "request_id": rid,
+        "client_controls": {"max_tool_calls": limit},
+    })
+    try:
+        return execute_group_turn(rt, sid, prompt, gen, hub)
+    finally:
+        ACTIVE_RUN_CONTEXT.reset(token)
+
+
+def _read(path="notes.txt", call_id="c1"):
+    return {"content": "", "tool_calls": [{"id": call_id, "name": "read_file", "arguments": {"path": path}}]}
+
+
+def test_paused_member_keeps_checkpoint_and_prevents_false_group_success(tmp_path, monkeypatch):
+    rt, sid, calls = _audit_room(tmp_path, monkeypatch, [
+        _read(), {"content": "Two passed. Review remaining checks."}, {"content": "Independent review complete."},
+    ])
+    result = _ask(rt, sid, "@Ares and @Alpha review the checks", "review")
+    assert result["verdict"] == "budget_exhausted" and not result["ok"]
+    assert len(calls) == 1
+    replies = result["group_replies"]
+    assert [r["verdict"] for r in replies] == ["budget_exhausted", "complete"]
+    rows = rt.store.list_messages(sid, latest=True, limit=3)
+    meta = rows[1]["metadata"]
+    assert meta["verdict"] == "budget_exhausted"
+    assert replies[0]["checkpoint_id"] == meta["checkpoint_id"]
+    assert "notes.txt" in str(meta["progress"])
+    assert "checkpoint_id" not in replies[1]
+
+
+@pytest.mark.parametrize("mode", ["chat", "plan"])
+def test_room_honors_session_execution_mode(tmp_path, monkeypatch, mode):
+    from jaeger_gateway.client_controls import ClientControls
+    from jaeger_gateway.runtime_modules.group_tool_executor import can_use_group_tools
+
+    write = {"id": "edit", "name": "write_file", "arguments": {"path": "notes.txt", "content": "oops"}}
+    rt, sid, calls = _audit_room(tmp_path, monkeypatch, [{"content": "", "tool_calls": [write]}, {"content": "Done."}])
+    rt._agent_mode = AgentMode.AGENT
+    rt._session_modes = {}
+    rt.store.patch_session_metadata(sid, {"session_mode": mode})
+    enabled = can_use_group_tools(rt, {"owner_authenticated": True}, ClientControls(), locks=None, session_id=sid, offline="")
+    assert enabled is (mode == "plan")
+    if enabled:
+        _ask(rt, sid, "@Ares review the file", "plan", 4)
+        assert not calls
