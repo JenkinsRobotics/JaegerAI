@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager
 import pytest
 from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import TestClient, TestServer
-
 from jaeger_gateway import GatewayStore, SessionEventHub, create_gateway_app
 from jaeger_gateway.contracts import CANONICAL_WS_PATH
 
@@ -150,3 +149,34 @@ async def test_web_login_supports_tailscale_serve_https_proxy_and_blocks_http_or
         assert (await client.get("/v1/sessions", headers=auth_hdrs)).status == 200
         # Cross-origin from HTTP scheme MUST still be rejected
         assert (await client.get("/v1/sessions", headers={**auth_hdrs, "Origin": f"http://{ts_host}"})).status == 403
+
+
+@pytest.mark.asyncio
+async def test_owner_can_revoke_one_device_only(tmp_path, monkeypatch):
+    import re
+
+    from jaeger_gateway.web_login import set_web_password
+
+    password = "a disposable test phrase"
+    set_web_password(tmp_path, "sample", password)
+    async with gateway(tmp_path, monkeypatch) as client:
+        origin = str(client.make_url("/")).rstrip("/")
+        path = "/web/devices"
+        assert (await client.get(path, allow_redirects=False)).status in (401, 403)
+        auth = []
+        for label in ("iPhone-12345678", "iPad-ABCDEF12"):
+            response = await client.post("/web/login", headers={"Origin": origin, "User-Agent": f"JaegerIOS/{label}"},
+                                         data={"username": "sample", "password": password}, allow_redirects=False)
+            cookie = response.cookies[f"jaeger_web_session_http_{client.port}"]
+            auth.append({"Cookie": f"{cookie.key}={cookie.value}", "Origin": origin})
+            client.session.cookie_jar.clear()
+        page = await (await client.get(path, headers=auth[0])).text()
+        assert "iPad-ABCDEF12" in page and "iPhone-12345678" in page
+        assert all(header["Cookie"].split("=")[1] not in page for header in auth)
+        form = {"revoke": re.search(r'name="revoke" value="([0-9a-f]+)"', page)[1]}
+        hostile = dict(auth[0], Origin="https://foreign.example")
+        assert (await client.post(path, headers=hostile, data=form, allow_redirects=False)).status == 403
+        assert (await client.get("/v1/sessions", headers=auth[1])).status == 200
+        assert (await client.post(path, headers=auth[0], data=form, allow_redirects=False)).status == 303
+        assert (await client.get("/v1/sessions", headers=auth[1])).status == 401
+        assert (await client.get("/v1/sessions", headers=auth[0])).status == 200

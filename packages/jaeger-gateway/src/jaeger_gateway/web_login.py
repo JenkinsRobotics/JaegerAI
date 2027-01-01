@@ -9,6 +9,7 @@ import html
 import json
 import logging
 import os
+import re
 import secrets
 import tempfile
 import time
@@ -126,7 +127,7 @@ def _load_portal_basic_auth(cfg_path: Path) -> tuple[dict[str, str], bytes]:
     pw_hash = str(basic.get("password_hash") or "").strip()
     if not username or not pw_hash.startswith("scrypt$"):
         return {}, b""
-    rev = hashlib.sha256(f"portal\0{username}\0{pw_hash}".encode("utf-8")).digest()
+    rev = hashlib.sha256(f"portal\0{username}\0{pw_hash}".encode()).digest()
     return {"kind": "portal_scrypt", "username": username, "password_hash": pw_hash}, rev
 
 
@@ -189,6 +190,13 @@ class _Session:
     expires: float
     expiry: asyncio.TimerHandle | None = None
     streams: set[asyncio.Transport] = field(default_factory=set)
+    label: str = "Browser"
+    handle: str = field(default_factory=lambda: secrets.token_hex(16))
+
+
+def _device_label(agent: str) -> str:
+    match = re.search(r"JaegerIOS/((?:iPhone|iPad)-[0-9A-F]{8})(?:$| )", agent)
+    return match[1] if match else "Browser"
 
 
 class WebLogin:
@@ -268,13 +276,15 @@ class WebLogin:
                 continue
             if float(expires_at) <= now or (current_rev and rev_bytes != current_rev):
                 continue
-            self.sessions[digest] = _Session(username, rev_bytes, origin, float(expires_at))
+            self.sessions[digest] = _Session(username, rev_bytes, origin, float(expires_at),
+                                             label=str(rec.get("label") or "Browser")[:32])
 
     def _save_sessions(self) -> None:
         now = time.time()
         payload = {
             digest: {
                 "username": sess.username,
+                "label": sess.label,
                 "revision": sess.revision.hex(),
                 "origin": sess.origin,
                 "expires_at": sess.expires,
@@ -447,7 +457,7 @@ class WebLogin:
             target = _return_path(str(form.get("next", "/")))
             username = str(form.get("username", "")).strip()
             password = str(form.get("password", ""))
-            if members and members.contains(username):
+            if access and members and members.contains(username):
                 try:
                     await access.browser_login(request, username, password)
                 except web.HTTPUnauthorized:
@@ -467,7 +477,10 @@ class WebLogin:
                         self._revoke_digest(next(iter(self.sessions)), persist=False)
                     token = secrets.token_urlsafe(32)
                     digest = _token_digest(token)
-                    self.sessions[digest] = _Session(username, revision, self._origin(request), time.time() + _SESSION_TTL_S)
+                    self.sessions[digest] = _Session(
+                        username, revision, self._origin(request), time.time() + _SESSION_TTL_S,
+                        label=_device_label(request.headers.get("User-Agent", "")),
+                    )
                     self.sessions[digest].expiry = asyncio.get_running_loop().call_later(_SESSION_TTL_S, self._revoke_digest, digest)
                     await asyncio.to_thread(self._save_sessions)
                     response = web.HTTPSeeOther(target, headers=_NO_STORE)
@@ -489,6 +502,43 @@ class WebLogin:
                                 "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
                                 "X-Frame-Options": "DENY",
                             })
+
+    async def devices(self, request: web.Request) -> web.Response:
+        """Owner sessions only. Labels aid recognition and never establish trust."""
+        if not self._trusted_transport(request) or not self._same_origin(request):
+            raise web.HTTPForbidden(headers=_NO_STORE)
+        current = self._session(request)
+        if not current:
+            raise web.HTTPUnauthorized(headers=_NO_STORE)
+        if request.method == "POST":
+            target = (await request.post()).get("revoke")
+            # Check again after reading the form, including concurrent logout.
+            if not isinstance(target, str) or self._session(request) is not current:
+                raise web.HTTPForbidden(headers=_NO_STORE)
+            for digest, item in list(self.sessions.items()):
+                if item is not current and item.username == current.username and item.handle == target:
+                    self._revoke_digest(digest)
+                    raise web.HTTPSeeOther("/web/devices", headers=_NO_STORE)
+            raise web.HTTPNotFound(headers=_NO_STORE)
+        rows = []
+        for item in self.sessions.values():
+            if item.username != current.username:
+                continue
+            action = ("This device" if item is current else
+                      f'<button name="revoke" value="{item.handle}">Sign out</button>')
+            date = time.strftime("%b %d, %H:%M UTC", time.gmtime(item.expires))
+            rows.append(f"<li><strong>{html.escape(item.label)}</strong> · expires {date} {action}</li>")
+        body = ('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">'
+                '<title>Signed-in devices</title><style>body{font:17px system-ui;color-scheme:light dark;'
+                'max-width:42rem;margin:2rem auto;padding:1rem}li{padding:1rem 0}button{padding:.7rem}</style>'
+                '<a href="/">Back to Jaeger</a><h1>Signed-in devices</h1>'
+                '<p>Match the code in the Jaeger app. Each sign-out ends one session.</p>'
+                '<form method="post"><ul>' + "".join(rows) + '</ul></form>')
+        return web.Response(text=body, content_type="text/html", headers={
+            **_NO_STORE, "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
+                                       "frame-ancestors 'none'; base-uri 'none'",
+        })
 
     async def logout(self, request: web.Request) -> web.Response:
         if not self._same_origin(request):
@@ -537,11 +587,11 @@ class WebLogin:
         name = self.cookie_name(request)
         cookies = SimpleCookie()
         cookies[name] = token
-        cookies[name].update({"httponly": True, "secure": self._is_https(request), "path": "/",
-                              "samesite": "Strict", "max-age": max(1, int(session.expires - time.time()))})
+        cookies[name].update({"httponly": "True", "secure": "True" if self._is_https(request) else "", "path": "/",
+                              "samesite": "Strict", "max-age": str(max(1, int(session.expires - time.time())))})
         if old == LEGACY_WEB_COOKIE:
             cookies[old] = ""
-            cookies[old].update({"path": "/", "max-age": 0, "secure": self._is_https(request)})
+            cookies[old].update({"path": "/", "max-age": "0", "secure": "True" if self._is_https(request) else ""})
         for cookie in cookies.values():
             response.headers.add("Set-Cookie", cookie.OutputString())
 
@@ -570,6 +620,8 @@ class WebLogin:
         app[WEB_LOGIN] = self
         app.router.add_get("/web/login", self.login)
         app.router.add_post("/web/login", self.login)
+        app.router.add_get("/web/devices", self.devices)
+        app.router.add_post("/web/devices", self.devices)
         app.router.add_post("/web/logout", self.logout)
         app.on_response_prepare.append(self.track_stream)
         app.on_shutdown.append(self.shutdown)
