@@ -199,3 +199,18 @@ def test_antigravity_acp_suppresses_tool_xml_and_reuses_warm_session() -> None:
     assert len(prompt_calls) == 2
     assert "Inspect x.py" not in prompt_calls[1]["prompt"][0]["text"]
     assert "x = 1" in prompt_calls[1]["prompt"][0]["text"]
+
+
+def test_grok_hosted_turn_preserves_jaeger_protocol_and_disables_cli_tools(monkeypatch):
+    monkeypatch.setattr("jaeger_models.cli_subscription._find_binary", lambda name: f"/usr/bin/{name}")
+    command = CliSubscriptionModel("grok:grok-4.7")._build_command("Read the project")
+    assert "--disable-web-search" in command
+    excluded = command[command.index("--disallowed-tools") + 1].split(",")
+    assert {"glob", "search_tool", "read_file", "shell", "write_file"} <= set(excluded)
+    assert command[command.index("--tools") + 1] == ""
+    assert command[command.index("--max-turns") + 1] == "1"
+    assert command[command.index("--permission-mode") + 1] == "plan"
+    assert "--no-memory" in command and "--no-subagents" in command
+    instructions = command[command.index("--system-prompt-override") + 1]
+    assert "JAEGER TOOL PROTOCOL" in instructions and "completed history" in instructions
+    assert "Read the project" not in instructions

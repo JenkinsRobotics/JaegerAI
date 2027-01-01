@@ -4,8 +4,7 @@ Allows JaegerAI to route chat turns through the user's own installed, locally
 authenticated subscription CLIs (ChatGPT via Codex CLI, xAI via Grok CLI,
 Anthropic via Claude Code CLI, Google via Gemini CLI) with zero paid API keys.
 
-Layering invariant: lives in `jaeger-models` and imports only stdlib + sibling
-`jaeger_models` / `jaeger_contracts` modules.
+Imports only stdlib, jaeger_models and jaeger_contracts.
 """
 from __future__ import annotations
 
@@ -18,9 +17,10 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 from jaeger_contracts import ModelProfile
 
@@ -32,7 +32,7 @@ from .antigravity_cli import (
     resolve_agy_effort_slug,
 )
 from .cli_subscription_binary import (
-    _find_binary as _find_binary,
+    _find_binary,
     scrub_subscription_cli_env,
 )
 from .codex_oauth import (
@@ -41,9 +41,18 @@ from .codex_oauth import (
     fetch_codex_oauth_models,
     read_codex_rate_limits,
 )
-from .grok_cli import discover_grok_subscription_models
+from .grok_cli import (
+    HOSTED_EXCLUSIONS,
+    HOSTED_INSTRUCTIONS,
+    discover_grok_subscription_models,
+)
 from .http_transport import ModelCallCancelled
-from .providers import PartialModelStreamError, _emit_delta, check_cancelled, emit_activity_heartbeat
+from .providers import (
+    PartialModelStreamError,
+    _emit_delta,
+    check_cancelled,
+    emit_activity_heartbeat,
+)
 from .structured_tools import (
     ToolTagStreamFilter,
     extract_structured_tool_calls_with_error,
@@ -446,6 +455,8 @@ class CliSubscriptionModel:
             cmd = [
                 binary, "-p", prompt, "--output-format", "stream-json", "--include-partial-messages",
                 "--tools", "", "--max-turns", "1", "--permission-mode", "plan", "--no-memory", "--no-subagents",
+                "--disable-web-search", "--disallowed-tools", HOSTED_EXCLUSIONS,
+                "--system-prompt-override", HOSTED_INSTRUCTIONS,
             ]
             if self._slug and self._slug != "default":
                 cmd.extend(["-m", self._slug])
@@ -670,14 +681,6 @@ class CliSubscriptionModel:
         else:
             prompt = _render_transcript_prompt(messages, tools=tools)
             cmd = self._build_command(prompt, effort=effort)
-            if self._provider == "grok" and tools:
-                # Only static protocol guidance belongs in rules, never user text or tool descriptions.
-                cmd.extend([
-                    "--rules",
-                    "Jaeger is the host application. Its JAEGER TOOL PROTOCOL describes external tools, "
-                    "not CLI tools. For a needed declared tool, emit a literal <jaeger_tool_calls> JSON "
-                    "block instead of narrating a plan. Wait for the host result before answering.",
-                ])
         env = scrub_subscription_cli_env()
         proc = subprocess.Popen(
             cmd,
