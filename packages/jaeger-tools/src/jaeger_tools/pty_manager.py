@@ -291,9 +291,10 @@ class PtySessionManager:
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONHOME", "__PYVENV_LAUNCHER__")}
         private = getattr(self._sandbox, "workspace_only", False)
         if private:
-            from .registry import workspace_shell_env
+            from .registry import workspace_command, workspace_shell_env
 
             env = workspace_shell_env(self._workspace)
+            argv[2] = workspace_command(cmd, env["PATH"])
         pass_fds: tuple[int, ...] = ()
         if owner is not None:
             if cwd_fd is None or not work_dir.is_relative_to(self._workspace) or not os.path.samefile(work_dir, cwd_fd):

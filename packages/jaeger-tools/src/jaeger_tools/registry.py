@@ -158,6 +158,14 @@ def workspace_shell_env(workspace: Path) -> dict[str, str]:
     }
 
 
+def workspace_command(cmd: str, path: str) -> str:
+    """Resolve a bare leading interpreter once using only the restricted process PATH."""
+    if re.match(r"^python(?:[ \t]|$)", cmd) and not shutil.which("python", path=path):
+        if shutil.which("python3", path=path):
+            return "python3" + cmd[6:]
+    return cmd
+
+
 def _command_text(
     process: subprocess.CompletedProcess[bytes], receipt: dict[str, Any] | None,
 ) -> subprocess.CompletedProcess[str]:
@@ -619,12 +627,8 @@ class ToolRegistry:
                 ps = shutil.which("pwsh") or shutil.which("powershell")
                 argv: list[str] = [ps, "-NoProfile", "-Command", cmd] if ps else ["cmd", "/c", cmd]
             else:
-                # Resolve only a bare leading interpreter in the sandbox's fixed PATH.
-                # Never retry a command after execution or import the host venv.
-                if restricted and re.match(r"^python(?:[ \t]|$)", cmd):
-                    path = workspace_shell_env(self._workspace)["PATH"]
-                    if not shutil.which("python", path=path) and shutil.which("python3", path=path):
-                        cmd = "python3" + cmd[6:]
+                if restricted:
+                    cmd = workspace_command(cmd, workspace_shell_env(self._workspace)["PATH"])
                 argv = ["/bin/sh", "-c", cmd]
             original = tuple(argv)
             backend = ""

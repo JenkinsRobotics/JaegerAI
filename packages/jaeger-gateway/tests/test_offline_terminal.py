@@ -140,3 +140,14 @@ def test_nested_node_project_resolves_modules_without_parent_data(terminal, tool
         output = row["output"]
     assert "module and isolation verified" in output
     assert (workspace.parent / "sibling").read_text() == "sibling-secret"
+
+
+def test_private_terminal_resolves_bare_python_without_host_venv(terminal):
+    create, workspace = terminal
+    tools = create("bare")
+    (workspace / "prompt.py").write_text(
+        'import os\nprint(os.getenv("TEST_PARENT_VALUE", "isolated"))\nprint(input("Name? "))\n'
+    )
+    start = invoke(tools, "pty_start", command="python prompt.py", initial_wait_s=1)
+    assert start["running"] and "isolated" in start["output"] and "Name?" in start["output"]
+    assert "Ada" in invoke(tools, "pty_send", pty_id=start["pty_id"], data="Ada")["output"]
