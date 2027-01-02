@@ -1,3 +1,5 @@
+import { observeChatMenu } from './chatPopover.ts';
+import { isIOSHost } from '../shell/iosBridge.ts';
 import { addDeviceInput, deviceActions } from '../shell/deviceActions.ts';
 import { modelTitle } from '../gateway/modelCatalog.ts';
 import { WorkspaceDock } from './WorkspaceDock.tsx';
@@ -211,16 +213,6 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
     const box = popup.current;
     const el = anchor.current;
     if (!menu || !box || !el) return;
-    function place() {
-      if (!el || !box) return;
-      const b = el.getBoundingClientRect();
-      box.style.left = Math.max(6, Math.min(innerWidth - box.offsetWidth - 6, menu === 'attach' || menu === 'link' ? b.left : b.right - box.offsetWidth)) + 'px';
-      const edge = el.closest('.nx-chat-composer-row')?.getBoundingClientRect() ?? b;
-      const above = edge.top > innerHeight - edge.bottom;
-      box.style.maxHeight = Math.max(72, (above ? edge.top : innerHeight - edge.bottom) - 14) + 'px';
-      box.style.bottom = above ? innerHeight - edge.top + 6 + 'px' : 'auto';
-      box.style.top = above ? 'auto' : edge.bottom + 6 + 'px';
-    }
     function outside(e: Event) { if (!box?.contains(e.target as Node) && !el?.contains(e.target as Node)) open(''); }
     function key(e: globalThis.KeyboardEvent) {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
@@ -233,16 +225,16 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
       if (i < 0 && e.key === 'ArrowUp') { buttons.at(-1)?.focus(); return; }
       buttons[(i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length].focus();
     }
-    place();
-    box.querySelector<HTMLElement>('input,button[aria-selected=true],button:not(:disabled)')?.focus({ preventScroll: true });
-    window.addEventListener('resize', place);
-    window.addEventListener('scroll', place, true);
+    const stopPlacement = observeChatMenu(box, el, menu);
+    // On touch devices, search is opt-in. Focusing it here opens the keyboard over the catalog.
+    const focusInput = !isIOSHost() && !matchMedia('(pointer: coarse)').matches;
+    const initial = focusInput ? 'input,button[aria-selected=true],button:not(:disabled)' : 'button[aria-selected=true],button:not(:disabled)';
+    box.querySelector<HTMLElement>(initial)?.focus({ preventScroll: true });
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('focusin', outside, true);
     document.addEventListener('keydown', key, true);
     return () => {
-      window.removeEventListener('resize', place);
-      window.removeEventListener('scroll', place, true);
+      stopPlacement();
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('focusin', outside, true);
       document.removeEventListener('keydown', key, true);

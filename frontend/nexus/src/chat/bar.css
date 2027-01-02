@@ -77,6 +77,7 @@
     animation: pop-in var(--motion-base) var(--motion-ease);
   }
   .nb-popup[data-kind=models] {
+    container: model-menu / size;
     width: min(424px, 100vw - 12px);
     height: min(calc(224px + max(150px, 30dvh)), 100dvh - 16px);
     overflow: hidden;
@@ -151,17 +152,28 @@
   .mp .mp-add button { width: auto; }
   .mp .mp-detail button { justify-content: space-between; }
   .mp .mp-detail small { font-size: 12px; }
+  @container model-menu (max-width: 290px) {
+    .mp .nb-search { grid-template-columns: minmax(0, 1fr) 66px; }
+    .mp .mp-provider { grid-column: 1 / -1; }
+  }
+  @container model-menu (max-height: 290px) {
+    .nb-popup .mp { overflow-y: auto; }
+    .mp > * { flex-shrink: 0; }
+    .mp .mp-list { flex: none; overflow: visible; }
+  }
+  :root[data-jaeger-host="ios"] .nb-popup .mp .mp-field input:not([type]),
+  :root[data-jaeger-host="ios"] .nb-popup .mp .mp-provider select { font-size: 16px; }
   .mp .mp-spin { animation: mp-spin 1s linear infinite; }
   @keyframes mp-spin { to { transform: rotate(360deg); } }
-  @media (max-width: 425px) {
+  @container model-menu (max-width: 400px) {
     .mp .nb-search { grid-template-columns: minmax(0, 1fr) 21% 32%; padding: 6px 2px 9px; gap: 4px; }
     .mp .nb-search > :is(button, div) { font-size: 12px; gap: 3px; padding: 0 3px; }
     .mp .mp-field input:not([type]), .mp .mp-provider select { font-size: 12px; }
     .mp .mp-provider select { padding: 0 13px 0 2px; }
     .mp .mp-provider svg { right: 3px; }
   }
-  @media (max-width: 370px) { .mp .nb-search button svg, .mp .mp-field svg { display: none; } }
-  @media (max-height: 540px) {
+  @container model-menu (max-width: 358px) { .mp .nb-search button svg, .mp .mp-field svg { display: none; } }
+  @container model-menu (max-height: 365px) {
     .mp footer button { height: 26px; min-height: 26px; }
     .mp .nb-search { padding-block: 3px; }
     .mp .nb-search > :is(button, div) { height: 30px; }
