@@ -626,7 +626,7 @@ def create_gateway_app(
         wiki_store=wiki_store, on_goal_status_change=on_goal_status_change,
         research_runner=research_runner, research_lister=research_lister,
     )
-    register_intake_routes(app, intake_store=intake_store)
+    register_intake_routes(app, intake_store=intake_store, governor=governor)
     register_feed_youtube_routes(
         app, feed_store=feed_store, youtube_store=youtube_store, models_provider=models_provider, state_dir=Path(store.db_path).parent,
         workflows_engine=workflows_engine, dry_run_simulator=dry_run_simulator,

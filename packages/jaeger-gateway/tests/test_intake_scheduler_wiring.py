@@ -258,3 +258,58 @@ def test_background_thread_start_and_clean_stop(tmp_path: Path) -> None:
         assert svc.status()["background_running"] is False
     finally:
         svc.close()
+
+
+def test_mail_incremental_replay_and_citations_survive_reopen(tmp_path: Path) -> None:
+    from jaeger_memory.intake.scheduler import SchedulerConfig
+
+    def item(n):
+        return make_item(source="mail", source_id=f"m-{n}", title=f"Fixture {n}",
+                         text="quartzfixture evidence", ts=1700000000 + n, link=f"mail://m-{n}")
+
+    def reopen(rows):
+        return IntakeRuntimeService(state_dir=tmp_path, readers={"mail": _FakeReader(rows)},
+                                    enable_triage=False, config=SchedulerConfig(backfill_window=(0, 0)))
+
+    svc = reopen([item(1)])
+    try:
+        svc.set_source_enabled("mail:all", True, actor="owner")
+        assert svc.tick()["live"][0]["added"] == 1
+    finally:
+        svc.close()
+    svc = reopen([item(99), item(1), item(2)])  # skip old position, replay 1, add 2
+    try:
+        assert svc.search("quartzfixture")["count"] == 1
+        assert svc.tick()["live"][0]["added"] == 1
+        assert svc.tick()["live"][0]["added"] == 0
+    finally:
+        svc.close()
+    svc = reopen([])
+    try:
+        found = svc.search("quartzfixture")
+        assert found["count"] == 2
+        assert {hit["link"] for hit in found["results"]} == {"mail://m-1", "mail://m-2"}
+        assert len(found["citations"]) == 2
+    finally:
+        svc.close()
+
+
+@pytest.mark.parametrize("stage", ["probe", "read"])
+def test_revocation_during_poll_discards_inflight_data(tmp_path: Path, stage: str) -> None:
+    reader = _FakeReader([make_item(source="mail", source_id="m-7", title="revokedfixture",
+                                   text="revokedfixture", ts=1700000000, link="mail://m-7")])
+    svc = IntakeRuntimeService(state_dir=tmp_path, readers={"mail": reader}, enable_triage=False)
+    original = getattr(reader, stage)
+
+    def revoke(**kwargs):
+        svc.store.set_enabled("mail:all", False)
+        return original(**kwargs)
+
+    setattr(reader, stage, revoke)
+    try:
+        svc.set_source_enabled("mail:all", True, actor="owner")
+        assert svc.tick()["live"][0]["status"] == "skipped"
+        assert reader.read_calls == int(stage == "read")
+        assert svc.search("revokedfixture")["count"] == 0
+    finally:
+        svc.close()

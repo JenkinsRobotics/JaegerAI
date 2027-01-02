@@ -32,6 +32,7 @@ FAKE_SECRET = "sk-fixture0123456789abcdefghij"
 @pytest.fixture(autouse=True)
 def isolate_intake_server(monkeypatch):
     """Model a standalone loopback API even when launched by a WebUI Gateway."""
+    monkeypatch.delenv("JAEGER_INTAKE_POLLING", raising=False)
     monkeypatch.delenv("JAEGER_WEBUI_DIR", raising=False)
     monkeypatch.delenv("JAEGER_WEB_PORTAL_CONFIG", raising=False)
 
@@ -133,3 +134,41 @@ async def test_lazy_default_store_uses_the_env_override_not_the_real_home(tmp_pa
         code, body = await _get_json(client, STATUS)
         assert code == 200 and body["intake"]["sources_total"] == 14
     assert (tmp_path / "lazy" / "intake.sqlite3").is_file()
+
+
+@pytest.mark.asyncio
+async def test_gateway_polling_context_uses_route_store_and_stops(tmp_path, intake_store, monkeypatch):
+    import threading
+
+    from jaeger_gateway.runtime_modules.intake_runtime_service import IntakeRuntimeService
+    from jaeger_memory.intake import readers
+    from jaeger_orchestration import ResourceGovernor
+
+    services = []
+    done = threading.Event()
+    original = IntakeRuntimeService.tick
+
+    def observe(service):
+        result = original(service)
+        services.append(service)
+        done.set()
+        return result
+
+    monkeypatch.setattr(IntakeRuntimeService, "tick", observe)
+    monkeypatch.setattr(readers, "default_readers", lambda: {"mail": sentinel})
+    sentinel = object()  # any attempt to probe while disabled fails the test
+    monkeypatch.setenv("JAEGER_INTAKE_POLLING", "1")
+    store = GatewayStore(tmp_path / "gw")
+    hub = SessionEventHub()
+    coord = RunCoordinator(store=store, hub=hub, executor=lambda *_: pytest.fail("unexpected dispatch"))
+    app = create_gateway_app(store=store, coordinator=coord, hub=hub, intake_store=intake_store,
+                             governor=ResourceGovernor())
+    async with TestClient(TestServer(app)):
+        assert done.wait(2)
+        service, = services
+        assert service.store is intake_store
+        assert service.scheduler.reader("mail") is sentinel
+        thread = service._thread
+        assert thread.is_alive()
+    assert not thread.is_alive()
+    assert intake_store.enabled_sources() == []

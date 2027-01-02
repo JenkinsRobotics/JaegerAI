@@ -8,6 +8,7 @@ The per-source switch and local knowledge search require local owner access
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 from typing import Any, Callable, Sequence
 
@@ -26,6 +27,7 @@ def register_intake_routes(
     app: web.Application,
     *,
     intake_store: Any = None,
+    governor: Any = None,
     knowledge_index: Any = None,
     searcher: Callable[..., Sequence[Any]] | None = None,
 ) -> None:
@@ -35,7 +37,7 @@ def register_intake_routes(
     index are created lazily on first request so constructing the Gateway app never touches
     ``~/.jaeger/intake`` in tests.
     """
-    lock = threading.Lock()
+    lock = threading.RLock()
     state: dict[str, Any] = {
         "store": intake_store,
         "index": knowledge_index,
@@ -49,6 +51,30 @@ def register_intake_routes(
                 if state["store"] is None:
                     state["store"] = IntakeStore()
         return state["store"]
+
+    async def _polling_context(_app: web.Application):
+        from jaeger_memory.intake.readers import default_readers
+
+        from .runtime_modules.intake_runtime_service import IntakeRuntimeService
+
+        service = IntakeRuntimeService(
+            store=await asyncio.to_thread(_store), governor=governor,
+            readers=default_readers(), enable_triage=False,
+        )
+        if state["index"] is None:
+            state["index"] = service.index
+        try:
+            service.start_background(interval_s=service.scheduler.config.live_interval_s)
+            yield
+        finally:
+            # Never close a caller-owned ledger or close under an in-flight reader.
+            await asyncio.to_thread(service.stop, timeout_s=None)
+            if intake_store is None:
+                await asyncio.to_thread(service.store.close)
+
+    # Deployment permission is separate from owner consent for each source.
+    if os.environ.get("JAEGER_INTAKE_POLLING") == "1" and callable(getattr(governor, "snapshot", None)):
+        app.cleanup_ctx.append(_polling_context)
 
     def _switches() -> SourceSwitches:
         return SourceSwitches(_store())
