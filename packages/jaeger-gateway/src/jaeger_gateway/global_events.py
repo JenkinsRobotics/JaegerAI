@@ -15,6 +15,7 @@ from typing import Any, Callable, Mapping
 import logging
 
 logger = logging.getLogger(__name__)
+STUDIO_CHANGED = "studio.changed"
 
 
 class GlobalEventBus:

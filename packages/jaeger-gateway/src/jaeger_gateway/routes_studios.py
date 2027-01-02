@@ -2,6 +2,7 @@
 
 import asyncio
 from aiohttp import web
+from .global_events import STUDIO_CHANGED
 from .routes_helpers import owner_local_only
 
 
@@ -10,7 +11,7 @@ def register_studio_routes(app, jobs, global_bus=None):
 
     async def start(_):
         if global_bus is not None:
-            jobs.notify = lambda: global_bus.publish("studio.changed", {})
+            jobs.notify = lambda: global_bus.publish(STUDIO_CHANGED, {})
 
     async def stop(_):
         jobs.notify = lambda: None
