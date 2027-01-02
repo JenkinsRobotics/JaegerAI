@@ -203,3 +203,20 @@ def test_checkpoint_investigation_persists_once_per_stage(tmp_path):
     assert progress["status"] == "in_progress" and len(progress["read"]) == 16
     assert memory.latest_checkpoint("two") is None
     assert events == ["turn.investigation_checkpoint"]
+
+
+def test_real_loop_reports_tool_units_elapsed_and_provider_tokens(tmp_path):
+    tools = ToolRegistry(workspace=tmp_path)
+    tools.register(ToolSpec(
+        name="read_file", description="Read file", schema={"type": "object"},
+        handler=lambda args: ToolResult("read_file", True, output="ok", metadata={"tool_cost": 2.5}),
+        read_only=True,
+    ))
+    model = ReplayModel([
+        {"tool_calls": [{"name": "read_file", "arguments": {"path": "example"}}], "usage": {"input_tokens": 11}},
+        {"content": "Reviewed.", "usage": {"prompt_tokens": 20, "completion_tokens": 3}},
+    ])
+    result = AgentLoop(model=model, tools=tools, workspace=tmp_path).run_turn("Inspect example")
+    usage = result["resource_budget"]["usage"]
+    assert usage["tokens"] == 34 and usage["elapsed_s"] >= 0
+    assert usage["tool_calls"] == 1 and usage["tool_cost"] == 2.5

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -50,6 +51,11 @@ class TurnBudget:
     def consume_tool(self, *, count: int = 1, cost: float = 1.0) -> None:
         self.tool_calls += max(0, int(count))
         self.tool_cost += max(0.0, float(cost))
+
+    def observe_tool_result(self, cost: object) -> None:
+        """Use reported tool units, or one accounting unit per attempted tool. Never dollars."""
+        units = cost if isinstance(cost, (float, int)) and not isinstance(cost, bool) else 1.0
+        self.consume_tool(cost=units if 0 <= units < math.inf else 1.0)
 
     def observe_usage(self, *, prompt_tokens: int = 0, completion_tokens: int = 0) -> None:
         self.prompt_tokens += max(0, int(prompt_tokens))

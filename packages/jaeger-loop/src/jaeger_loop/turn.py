@@ -13,6 +13,7 @@ from jaeger_models.http_transport import ModelCallCancelled
 
 from .auto_recovery import RecoveryInterruptedError
 from .backstop import MAX_TOOL_CALLS
+from .budget import TurnBudget, TurnBudgetLimits
 from .check_binding import capture_shell_check, snapshot_before_shell_check
 from .convergence import _CODE_EDIT_TOOLS, _VERIFY_TOOLS, TaskConvergenceController
 from .liveness import ACTIVE_LIVENESS_WATCHDOG, TurnLivenessWatchdog
@@ -78,6 +79,7 @@ class _TurnState:
     has_verify_tool: bool
     mailbox: Any = None
     cancel_scope: Any = None
+    resources: TurnBudget = field(default_factory=lambda: TurnBudget(TurnBudgetLimits()))
     receipt: TurnVerificationReceipt = field(default_factory=TurnVerificationReceipt)
     served_model: str | None = None
     served_models: list[str] = field(default_factory=list)
@@ -138,7 +140,7 @@ class _TurnState:
             **({"hinted_skills": ctx.metadata["hinted_skills"]} if ctx.metadata.get("hinted_skills") else {}),
             "provider_confirmed": bool(self.served_model),
             "context_compactions": int(getattr(loop, "_compactions_in_turn", 0)),
-            "verification_receipt": self.receipt.to_dict(),
+            "verification_receipt": self.receipt.to_dict(), "resource_budget": self.resources.snapshot(),
             **({"context_receipt": receipt.to_dict()} if (receipt := getattr(loop, "last_context_receipt", None)) is not None else {}),
             **outcome,
         }
@@ -148,6 +150,7 @@ class _TurnState:
         if not isinstance(resp_obj, Mapping):
             return
         usage_totals["model_calls"] += 1
+        self.resources.observe_iteration(ctx.step)
         sm = str(resp_obj.get("served_model") or "").strip()
         if sm:
             self.served_model = sm
@@ -159,7 +162,9 @@ class _TurnState:
         try:
             pt = max(0, int(u.get("prompt_tokens") or u.get("input_tokens") or 0))
             usage_totals["prompt_tokens"] += pt
-            usage_totals["completion_tokens"] += max(0, int(u.get("completion_tokens") or u.get("output_tokens") or 0))
+            completion = max(0, int(u.get("completion_tokens") or u.get("output_tokens") or 0))
+            usage_totals["completion_tokens"] += completion
+            self.resources.observe_usage(prompt_tokens=pt, completion_tokens=completion)
             usage_totals["cache_read_tokens"] += max(
                 0, int(u.get("cache_read_tokens") or u.get("cached_tokens") or u.get("cache_read_input_tokens") or 0)
             )
@@ -311,6 +316,7 @@ class _TurnState:
                 hist_entry["target_tool"] = str(res_meta["target_tool"])
             if res.ok and res.output:
                 loop.read_budget.confirm_read(t_name, t_args)
+            self.resources.observe_tool_result(res_meta.get("tool_cost"))
             ctx.tool_history.append(hist_entry)
             loop._emit("tool.result", {"step": step, "tool": t_name, "ok": res.ok})
             raw_tool_text = res.output if res.ok else f"ERROR: {res.error}"
@@ -589,8 +595,11 @@ def execute_turn(
         attach_request_skill_hints(loop, ctx, prompt if user_request is None else user_request, available_tool_names)
         tool_calls_made, tool_budget_warned, parse_retries, goal_continuations, empty_retries = 0, False, 0, 0, 0
         lsp_checked, quality_checked, quality_baseline = [False], [False], {}
+        slice_steps = max(1, max_steps)
+        total_steps = slice_steps * (1 + min(8, max(0, extra_slices)))
         state = _TurnState(
             loop, ctx, convergence, has_edit_tool, has_verify_tool, mailbox, cancel_scope,
+            resources=TurnBudget(TurnBudgetLimits(max_tool_calls=tool_call_limit, max_iterations=total_steps)),
             receipt=TurnVerificationReceipt(workspace=loop._workspace),
         )
         mutation_limit = max(1, min(int(max_mutating_calls_per_step), 16))
@@ -599,8 +608,6 @@ def execute_turn(
                                   "max_tool_calls": tool_call_limit, "max_read_stall": max_read_stall,
                                   "goal_mode": bool(goal_mode)})
 
-        slice_steps = max(1, max_steps)
-        total_steps = slice_steps * (1 + min(8, max(0, extra_slices)))
         for step in range(1, total_steps + 1):
             if halted := _check_step_interrupts(
                 loop, ctx, state, step=step, cancel_scope=cancel_scope, mailbox=mailbox, abort_priority=MailPriority.ABORT,
