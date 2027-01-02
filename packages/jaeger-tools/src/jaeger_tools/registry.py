@@ -477,6 +477,9 @@ class ToolRegistry:
 
         # A caller may still hold nested lists while an owner reviews this proposal.
         args = coerce_args(deepcopy(dict(arguments)), dict(spec.schema) if isinstance(spec.schema, Mapping) else None)
+        # Normalize Grok's plural spelling before validation and permission review.
+        if spec.name == "write_file" and "content" not in args and isinstance(args.get("contents"), str):
+            args["content"] = args.pop("contents")
         if spec.name == "load_workspace_skill" and not str(args.get("name") or "").strip():
             for alias in ("skill", "skill_name", "skill_id", "id", "slug", "target", "title", "query", "path"):
                 val = args.get(alias)

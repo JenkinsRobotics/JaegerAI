@@ -195,3 +195,15 @@ def test_shell_tool_handles_non_utf8_bytes_and_timeout_s(tmp_path: Path) -> None
     )
     assert res.ok, res.error
     assert "ok" in res.output and "done" in res.output
+
+
+def test_write_file_normalizes_plural_content_before_validation(tmp_path: Path) -> None:
+    reg = ToolRegistry(workspace=tmp_path)
+    register_builtin_tools(reg, workspace=tmp_path, memory=None)
+    proposal = {"path": "plugin.json", "contents": '{"id":"system-diagnostics"}'}
+    assert reg.execute("write_file", proposal).ok
+    target = tmp_path / "plugin.json"
+    assert target.read_text() == proposal["contents"]
+    assert reg.execute("write_file", {**proposal, "content": "{}"}).ok
+    assert not reg.execute("write_file", {**proposal, "contents": ["wrong type"]}).ok
+    assert target.read_text() == "{}"
