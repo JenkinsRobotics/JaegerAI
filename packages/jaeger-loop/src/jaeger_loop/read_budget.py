@@ -76,6 +76,7 @@ class ReadBudget:
         self._repeated_reads: int = 0
         self._total_reads: int = 0
         self._refusals: int = 0
+        self._warned = False
 
     def reset(self) -> None:
         self._confirmed.clear()
@@ -85,6 +86,7 @@ class ReadBudget:
         self._repeated_reads = 0
         self._total_reads = 0
         self._refusals = 0
+        self._warned = False
 
     @property
     def refusals(self) -> int:
@@ -93,6 +95,18 @@ class ReadBudget:
     @property
     def repeated_reads(self) -> int:
         return self._repeated_reads
+
+    def progress_hint(self, call_errors: Mapping[str, str]) -> str:
+        """Redirect a stalled investigation once without consuming an extra model call."""
+        replay = any("replayed a tool call ID" in error for error in call_errors.values())
+        if self._warned or (not replay and self.repeated_reads < 3):
+            return ""
+        self._warned = True
+        issue = "Reused tool IDs were rejected. Use fresh IDs." if replay else "Repeated unchanged file slices."
+        return (
+            f"{issue} Reuse earlier evidence. Skip broad reinspection and move to the smallest "
+            "unfinished authorized action or verification. Report a specific blocker if unable to proceed."
+        )
 
     def count_for_file(self, raw_path: str) -> int:
         return self._per_file.get(self._normalize_path(raw_path), 0)

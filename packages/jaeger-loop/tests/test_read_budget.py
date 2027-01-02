@@ -172,3 +172,14 @@ def test_progress_earns_bounded_headroom_only_for_new_evidence():
     for i in range(32):
         assert budget.check_and_record("read_file", {"path": str(i)}).allowed
     assert not budget.check_and_record("read_file", {"path": "extra"}).allowed
+
+
+def test_read_stall_redirects_once_and_resets_between_requests():
+    budget = ReadBudget()
+    for i in range(4):
+        assert budget.check_and_record("read_file", {"path": "one.py"}).allowed
+    assert "unchanged" in budget.progress_hint({})
+    assert not budget.progress_hint({})
+    budget.reset()
+    assert not budget.progress_hint({})
+    assert "fresh IDs" in budget.progress_hint({"1": "Provider replayed a tool call ID already received in this turn."})
