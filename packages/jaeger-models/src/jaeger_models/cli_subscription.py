@@ -538,14 +538,19 @@ class CliSubscriptionModel:
                 if txt:
                     _emit_delta("thinking", txt)
                 return False, ""
-            if etype == "tool_call":
+            if etype in ("tool_call", "tool_use", "tool-call"):
                 return False, "grok_native_tool_conflict"
             if etype == "assistant":
+                msg = ev.get("message")
+                parts = msg.get("content") if isinstance(msg, Mapping) else None
+                if isinstance(parts, list) and any(
+                    isinstance(part, Mapping) and part.get("type") in ("tool_use", "tool_call", "tool-call")
+                    for part in parts
+                ):
+                    return False, "grok_native_tool_conflict"
                 # Grok `--include-partial-messages` emits deltas alongside whole messages; deduplicate overlap.
                 if chunks and "timestamp_ms" not in ev:
                     return False, ""
-                msg = ev.get("message")
-                parts = msg.get("content") if isinstance(msg, Mapping) else None
                 emitted = False
                 if isinstance(parts, list):
                     for part in parts:
@@ -720,7 +725,7 @@ class CliSubscriptionModel:
                     raw_lines.append(raw_line)
                     emit_activity_heartbeat(f"cli_stream:{self._provider}")
                     _, maybe_err = self._consume_stream_line(raw_line, chunks, usage, stream_filter=stream_filter)
-                    if maybe_err:
+                    if maybe_err and err_msg != "grok_native_tool_conflict":
                         err_msg = maybe_err
                 tail = stream_filter.flush()
                 if tail:

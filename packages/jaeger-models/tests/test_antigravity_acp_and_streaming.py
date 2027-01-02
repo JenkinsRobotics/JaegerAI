@@ -137,3 +137,23 @@ def test_grok_stream_json_raises_on_native_tool_conflict_and_max_turns() -> None
          patch("jaeger_models.cli_subscription.subprocess.Popen", return_value=proc):
         with pytest.raises(RuntimeError, match="cannot run Jaeger tools via Grok CLI"):
             CliSubscriptionModel("grok:grok-4.7").complete([{"role": "user", "content": "Read README.md"}])
+
+
+@pytest.mark.parametrize("event", [
+    {"type": "tool_call", "name": "CreatePlan"},
+    {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "CreatePlan"}]}},
+    {"type": "assistant", "message": {"content": [{"type": "tool-call", "toolName": "CreatePlan"}]}},
+])
+def test_grok_native_conflict_survives_final_error(event):
+    proc = _StreamingFakeProc([
+        json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Planning"}]}}),
+        json.dumps(event),
+        json.dumps({"type": "result", "is_error": True, "result": "Turn failed"}),
+    ])
+    proc.returncode = 0
+    with (
+        patch("jaeger_models.cli_subscription._find_binary", return_value="/bin/grok"),
+        patch("jaeger_models.cli_subscription.subprocess.Popen", return_value=proc),
+        pytest.raises(RuntimeError, match="cannot run Jaeger tools via Grok CLI"),
+    ):
+        CliSubscriptionModel("grok:grok-4.7").complete([{"role": "user", "content": "Build plugin"}])
