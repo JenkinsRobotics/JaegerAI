@@ -211,3 +211,9 @@
   padding: 0 var(--nx-rail-gutter) 20px;
 }
 }
+
+/* Keep iOS from magnifying the whole roster after focusing a search field. */
+:root[data-jaeger-host="ios"] .nx-chat .nx-rail .nx-rail-search input,
+:root[data-jaeger-host="ios"] :is(.jg-new-sheet-search input, .jg-new-sheet-name-input, .nx-command input) {
+  font-size: 16px;
+}
