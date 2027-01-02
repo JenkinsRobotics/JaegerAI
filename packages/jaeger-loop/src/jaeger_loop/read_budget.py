@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from threading import RLock
 from typing import Any
 
 FILE_READ_TOOLS: frozenset[str] = frozenset({
@@ -61,7 +62,11 @@ class ReadBudget:
         max_reads_per_file: int = DEFAULT_MAX_READS_PER_FILE,
         max_reads_per_turn: int = DEFAULT_MAX_READS_PER_TURN,
         workspace: Path | None = None,
+        progress_allowance: int = 0,
     ) -> None:
+        self._lock = RLock()
+        self._allowance = max(0, min(progress_allowance, 16))
+        self._confirmed: set[tuple[str, tuple[int | None, int | None]]] = set()
         self.max_reads_per_file = max(1, int(max_reads_per_file))
         self.max_reads_per_turn = max(self.max_reads_per_file, int(max_reads_per_turn))
         self._workspace = workspace.resolve() if workspace is not None else None
@@ -73,6 +78,7 @@ class ReadBudget:
         self._refusals: int = 0
 
     def reset(self) -> None:
+        self._confirmed.clear()
         self._per_file.clear()
         self._seen_slices.clear()
         self._max_paged_end.clear()
@@ -157,7 +163,33 @@ class ReadBudget:
         if cur > headroom_floor:
             self._per_file[norm_path] = headroom_floor
 
+    def confirm_read(self, name: str, args: Mapping[str, Any]) -> None:
+        """Only distinct successful paths or substantial forward pages earn headroom."""
+        if name not in FILE_READ_TOOLS or not self._allowance:
+            return
+        path = self._normalize_path(self.extract_path(args))
+        bounds = self.extract_slice(args)
+        with self._lock:
+            if path not in self._per_file:
+                return
+            prior = [span for key, span in self._confirmed if key == path]
+            if prior:
+                start, end = bounds
+                if start is None or end is None or end - start < 19:
+                    return
+                if any(last is None or start <= last for _, last in prior):
+                    return
+            self._confirmed.add((path, bounds))
+
+    @property
+    def ceiling(self) -> int:
+        return self.max_reads_per_turn + min(self._allowance, len(self._confirmed) // 2)
+
     def check_and_record(self, tool_name: str, args: Mapping[str, Any]) -> ReadBudgetVerdict:
+        with self._lock:
+            return self._reserve(tool_name, args)
+
+    def _reserve(self, tool_name: str, args: Mapping[str, Any]) -> ReadBudgetVerdict:
         """Return whether a tool call is allowed, incrementing counters if allowed."""
         clean_name = str(tool_name or "").strip().lower()
         if clean_name not in FILE_READ_TOOLS:
@@ -200,7 +232,7 @@ class ReadBudget:
                     "Use the content already read to answer."
                 ),
             )
-        if self._total_reads >= self.max_reads_per_turn:
+        if self._total_reads >= self.ceiling or (self._total_reads >= self.max_reads_per_turn and seen and not is_distinct_paged_slice):
             self._refusals += 1
             return ReadBudgetVerdict(
                 allowed=False,
@@ -211,7 +243,7 @@ class ReadBudget:
                 repeated_slice=is_repeated_slice,
                 reason=(
                     f"Per-turn read budget exceeded: "
-                    f"{self._total_reads}/{self.max_reads_per_turn} file reads already used this turn. "
+                    f"{self._total_reads} file reads used. Extra reads require new files or forward pages. "
                     "Synthesize an answer from the files already read."
                 ),
             )

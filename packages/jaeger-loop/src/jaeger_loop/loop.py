@@ -135,7 +135,7 @@ class AgentLoop:
         self._turn_tools_disabled: bool = False
         self._turn_milestone_rule: str = ""
         self._last_context_receipt: ContextReceipt | None = None
-        self._read_budget = ReadBudget(workspace=self._workspace)
+        self._read_budget = ReadBudget(workspace=self._workspace, progress_allowance=16)
         self._read_budget_refused_in_batch: bool = False
         self._read_budget_refusal_reason: str = ""
         self._compactions_in_turn: int = 0

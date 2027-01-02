@@ -156,3 +156,19 @@ def test_failed_read_summary_pauses_without_dumping_file_contents(tmp_path: Path
     assert "private first line" not in result["content"]
     assert sum(t["ok"] for t in result["tool_calls"]) == 2
     assert len(model.calls) == 2
+
+
+def test_progress_earns_bounded_headroom_only_for_new_evidence():
+    budget = ReadBudget(progress_allowance=16)
+    for i in range(48):
+        args = {"path": f"{i}.py"}
+        assert budget.check_and_record("read_file", args).allowed
+        budget.confirm_read("read_file", args)
+        if i == 31:
+            assert not budget.check_and_record("read_file", args).allowed
+    assert not budget.check_and_record("read_file", {"path": "more.py"}).allowed
+    budget.reset()
+    assert budget.ceiling == 32
+    for i in range(32):
+        assert budget.check_and_record("read_file", {"path": str(i)}).allowed
+    assert not budget.check_and_record("read_file", {"path": "extra"}).allowed

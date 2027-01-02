@@ -307,6 +307,8 @@ class _TurnState:
                 hist_entry["error_code"] = str(res_meta["error_code"])
             if res_meta.get("target_tool"):
                 hist_entry["target_tool"] = str(res_meta["target_tool"])
+            if res.ok and res.output:
+                loop.read_budget.confirm_read(t_name, t_args)
             ctx.tool_history.append(hist_entry)
             loop._emit("tool.result", {"step": step, "tool": t_name, "ok": res.ok})
             raw_tool_text = res.output if res.ok else f"ERROR: {res.error}"
