@@ -148,6 +148,21 @@
       ],
       "runtime_upload_references": [
         {
+          "file": "packages/jaeger-gateway/src/jaeger_gateway/market_plugins/presenter_render.py",
+          "reference": "/model.vrm",
+          "reason": "Offline browser interception serves only the local avatar selected for this render."
+        },
+        {
+          "file": "frontend/nexus/src/avatar-production/studio.js",
+          "reference": "/model.vrm",
+          "reason": "Private presenter route fulfilled in memory by the offline renderer from the selected local avatar."
+        },
+        {
+          "file": "packages/jaeger-gateway/src/jaeger_gateway/market_plugins/presenter.py",
+          "reference": "sources/local/model.vrm",
+          "reason": "Lookup inside the selected user character pack at runtime. No model is shipped."
+        },
+        {
           "file": "packages/jaeger-gateway/src/jaeger_gateway/routes_office_avatar.py",
           "reference": "avatar.vrm",
           "reason": "Fallback filename for a user-uploaded avatar; not a bundled asset."
