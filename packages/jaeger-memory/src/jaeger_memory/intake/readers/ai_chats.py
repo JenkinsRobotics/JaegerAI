@@ -93,3 +93,40 @@ class AIChatReader:
 
 
 __all__ = ["AIChatReader", "ChatSource", "RawChat", "ScanContext", "ScanResult", "build_mapping"]
+
+
+class ScheduledChatReader:
+    """One explicitly selected archive format. A cursor never contains conversation text."""
+
+    source = "ai_chats"
+
+    def __init__(self, home: Path, tool: str):
+        self.archive = AIChatReader(home)
+        self.tool = tool
+
+    def probe(self) -> str:
+        return "ok" if self.tool in self.archive.SOURCES else "unavailable"
+
+    def init_cursor(self, lane: str) -> dict:
+        return {}
+
+    def read(self, *, cursor=None, lane: str = "live", limit: int = 200):
+        from .base import Batch, make_item
+
+        if self.probe() != "ok" or limit < 1:
+            return Batch(self.source, status="unavailable", next_cursor=cursor)
+        previous = cursor or {}
+        marks = previous.get("marks") if previous.get("tool") == self.tool else None
+        result = self.archive.scan(self.tool, marks)
+        # A scan's file stamps describe every returned conversation. Never advance
+        # them past an omitted record or persist raw chat text as paging state.
+        if len(result.items) > limit:
+            return Batch(self.source, status="error", next_cursor=cursor,
+                         note="Archive exceeds one scheduled batch. Use a smaller isolated export.")
+        items = [
+            make_item(source=self.source, source_id=f"{self.tool}:{item.source_id}",
+                      title=item.title, text=item.text, link=item.link, ts=item.ts or 0.0,
+                      thread_id=f"{self.tool}:{item.source_id}", lane=lane)
+            for item in result.items
+        ]
+        return Batch(self.source, items, next_cursor={"tool": self.tool, "marks": result.cursor})

@@ -209,3 +209,18 @@ def test_search_citation_resolves_to_the_original_chat_file(tmp_path: Path) -> N
     assert hit["title"] == "Bus choice" and hit["ts"] == pytest.approx(WHEN_EPOCH, abs=1)
     assert "[quokka-" in hit["excerpt"] or "quokka" in hit["excerpt"]
     assert store.search("does-not-exist-anywhere") == []
+
+
+def test_scheduler_chat_reader_requires_format_and_resumes(tmp_path):
+    from jaeger_memory.intake.readers.ai_chats import ScheduledChatReader
+
+    BUILDERS["codex"](tmp_path)
+    assert ScheduledChatReader(tmp_path, "").probe() == "unavailable"
+    reader = ScheduledChatReader(tmp_path, "codex")
+    batch = reader.read()
+    assert len(batch.items) == 1
+    item = batch.items[0]
+    assert item["source"] == "ai_chats" and item["source_id"].startswith("codex:")
+    assert item["link"] and "quokka-codex-servo-bus" in item["text"]
+    assert CANARY not in json.dumps(item)
+    assert not reader.read(cursor=batch.next_cursor).items
