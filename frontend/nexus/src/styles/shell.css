@@ -773,6 +773,10 @@
     height: var(--jg-typing-height, 100dvh);
     --safe-bottom: 0px;
   }
+  :root[data-jaeger-host="ios"] .jg-shell[data-keyboard-open="true"] {
+    position: absolute;
+    top: var(--jg-typing-page-top, 0px);
+  }
   @media (max-width: 599px) {
     /* A short keyboard viewport is still a portrait cover with a side camera. */
     :root .jg-shell[data-keyboard-open="true"] .jg-cover-rail {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { typingRect } from './keyboardViewport.ts';
+import { keyboardPageTop, typingRect } from './keyboardViewport.ts';
 
 test('native overlap, visual resize, and layout resize consume the same keyboard once', () => {
   const visible = {top:0, height:453};
@@ -17,4 +17,15 @@ test('follow visual pan, ignore browser chrome and restore full height on dismis
   assert.equal(typingRect(780,780,752,0,0,true),null);
   assert.equal(typingRect(780,780,780,0,0,false),null);
   assert.equal(typingRect(453,780,453,0,0,false),null);
+});
+
+test('the Duo composer stays inside a document pan plus visual viewport pan', () => {
+  for (const [layout, keyboard] of [[678, 372], [466, 298]]) {
+    for (const scroll of [0, 85, keyboard]) {
+      const rect = typingRect(layout, layout, layout - keyboard, keyboard - scroll, keyboard, true)!;
+      assert.equal(keyboardPageTop(rect.top, scroll) - scroll, keyboard - scroll);
+      assert.equal(rect.height, layout - keyboard);
+    }
+  }
+  assert.equal(keyboardPageTop(0, -5), 0);
 });

@@ -9,6 +9,12 @@ export function typingRect(layout: number, resting: number, visual: number, offs
   return {top, height};
 }
 
+// WKWebView can move the document independently of visualViewport.offsetTop.
+// Anchor the shell in page coordinates while leaving transcript scroll alone.
+export function keyboardPageTop(offset: number, scroll: number) {
+  return Math.max(0, scroll) + offset;
+}
+
 export function observeKeyboard(setOpen: (open: boolean) => void) {
   const vv = window.visualViewport;
   const root = document.documentElement;
@@ -20,6 +26,7 @@ export function observeKeyboard(setOpen: (open: boolean) => void) {
     delete root.dataset.typingShort;
     style.removeProperty('--jg-typing-height');
     style.removeProperty('--jg-typing-top');
+    style.removeProperty('--jg-typing-page-top');
   }
   function measure() {
     if (vv && Math.abs(vv.scale - 1) > 0.01) return;
@@ -37,6 +44,7 @@ export function observeKeyboard(setOpen: (open: boolean) => void) {
       if (rect.height < 260) root.dataset.typingShort = 'true';
       else delete root.dataset.typingShort;
       style.setProperty('--jg-typing-top', rect.top + 'px');
+      style.setProperty('--jg-typing-page-top', keyboardPageTop(rect.top, window.scrollY) + 'px');
       style.setProperty('--jg-typing-height', rect.height + 'px');
     } else reset();
     setOpen(!!rect);
@@ -51,6 +59,8 @@ export function observeKeyboard(setOpen: (open: boolean) => void) {
   vv?.addEventListener('scroll', measure, options);
   vv?.addEventListener('resize', measure, options);
   window.addEventListener('resize', measure, options);
+  window.addEventListener('scroll', measure, options);
+  window.addEventListener('focusin', measure, options);
   window.addEventListener('orientationchange', measure, options);
   window.addEventListener('focusout', measure, options);
   window.addEventListener('jaeger:ios-keyboard', keyboard, options);
