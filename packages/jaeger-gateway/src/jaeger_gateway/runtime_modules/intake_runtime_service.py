@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -391,13 +392,14 @@ def register_intake_tools(
     holder: dict[str, IntakeRuntimeService | None] = {"svc": intake_service}
 
     def _service() -> IntakeRuntimeService:
-        existing = holder["svc"] or getattr(runtime, "intake_service", None)
+        existing = getattr(runtime, "intake_service", None) or holder["svc"]
         if existing is not None:
             return existing
         with lock:
             if holder["svc"] is None:
                 holder["svc"] = IntakeRuntimeService(
                     state_dir=getattr(runtime, "state_dir", None),
+                    db_path=os.environ.get("JAEGER_INTAKE_DB") or None,
                     governor=getattr(runtime, "governor", None),
                     board=getattr(runtime, "task_board", None),
                     enable_triage=False,

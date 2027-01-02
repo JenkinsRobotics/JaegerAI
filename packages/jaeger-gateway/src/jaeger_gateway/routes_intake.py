@@ -28,6 +28,7 @@ def register_intake_routes(
     *,
     intake_store: Any = None,
     governor: Any = None,
+    runtime: Any = None,
     knowledge_index: Any = None,
     searcher: Callable[..., Sequence[Any]] | None = None,
 ) -> None:
@@ -49,13 +50,25 @@ def register_intake_routes(
         if state["store"] is None:
             with lock:
                 if state["store"] is None:
-                    state["store"] = IntakeStore()
+                    state["store"] = IntakeStore(
+                        db_path=os.environ.get("JAEGER_INTAKE_DB") or None,
+                        state_dir=getattr(runtime, "state_dir", None),
+                    )
         return state["store"]
 
     async def _polling_context(_app: web.Application):
         from jaeger_memory.intake.readers import default_readers
 
         from .runtime_modules.intake_runtime_service import IntakeRuntimeService
+
+        # API and UI listeners start sequentially on the same Gateway runtime.
+        shared = getattr(runtime, "intake_service", None)
+        if shared is not None and intake_store is None:
+            state["store"] = shared.store
+            if state["index"] is None:
+                state["index"] = shared.index
+            yield
+            return
 
         service = IntakeRuntimeService(
             store=await asyncio.to_thread(_store), governor=governor,
@@ -64,11 +77,14 @@ def register_intake_routes(
         if state["index"] is None:
             state["index"] = service.index
         try:
+            if runtime is not None and intake_store is None:
+                runtime.intake_service = service
             service.start_background(interval_s=service.scheduler.config.live_interval_s)
             yield
         finally:
-            # Never close a caller-owned ledger or close under an in-flight reader.
             await asyncio.to_thread(service.stop, timeout_s=None)
+            if getattr(runtime, "intake_service", None) is service:
+                runtime.intake_service = None
             if intake_store is None:
                 await asyncio.to_thread(service.store.close)
 
