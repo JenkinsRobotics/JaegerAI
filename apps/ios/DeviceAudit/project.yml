@@ -1,0 +1,24 @@
+name: JaegerDuoAudit
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  JaegerDuoTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jenkinsrobotics.jaeger.DuoAudit
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+schemes:
+  Duo:
+    build:
+      targets:
+        JaegerDuoTests: [test]
+    test:
+      gatherCoverageData: false
+      targets: [JaegerDuoTests]
