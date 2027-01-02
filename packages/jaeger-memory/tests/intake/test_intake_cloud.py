@@ -178,3 +178,23 @@ def test_explicit_roots_bind_all_six_without_discovery(monkeypatch, tmp_path):
     assert len(readers) == 14
     assert readers["ai_chats"].source == "ai_chats"
     assert not any(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("location", ["root", "parked", "parent", "absolute"])
+def test_scheduled_tree_never_escapes_selected_root(tmp_path, location):
+    from jaeger_memory.intake.readers import ScheduledTreeReader
+
+    root, outside = tmp_path / "approved", tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("private fixture")
+    if location == "root":
+        root.symlink_to(outside, target_is_directory=True)
+    else:
+        root.mkdir()
+        (root / "parked").symlink_to(outside, target_is_directory=True)
+    directory = {"parent": "../outside", "absolute": str(outside), "parked": "parked", "root": "."}[location]
+    cursor = {"root": 0, "stack": [[directory, None]]}
+    batch = ScheduledTreeReader(CloudReader("icloud", [root])).read(cursor=cursor)
+    assert batch.status == "needs_permission"
+    assert not batch.items and batch.next_cursor == cursor
+    assert str(outside) not in batch.note

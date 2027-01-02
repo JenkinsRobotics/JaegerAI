@@ -121,7 +121,16 @@ def scan_tree(
             break
         root = roots[root_idx]
         dir_rel, after = stack.pop(0)
-        dir_abs = root if dir_rel == "." else root / dir_rel
+        # Stored directory cursors can be stale or malformed. Never follow a
+        # parked directory replaced by a symlink between two scheduler ticks.
+        relative = Path(dir_rel)
+        if relative.is_absolute() or ".." in relative.parts or root.is_symlink():
+            raise PermissionError("Unsafe intake scan root or cursor")
+        dir_abs = root
+        for part in relative.parts:
+            dir_abs = dir_abs / part
+            if dir_abs.is_symlink():
+                raise PermissionError("Intake cursor crosses a symbolic link")
         try:
             with os.scandir(dir_abs) as it:
                 entries = sorted(it, key=lambda e: e.name)
