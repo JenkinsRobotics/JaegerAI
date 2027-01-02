@@ -369,7 +369,7 @@ def check_mobile_panels(page, failures: list[str]) -> None:
         if errors:
             failures.append(f"[Mobile menus] {label}: {errors}")
 
-    for width, height, inset in [(293, 427, 56), (440, 640, 80), (402, 874, 0), (678, 466, 52)]:
+    for width, height, inset in [(293, 427, 56), (440, 640, 80), (466, 678, 86), (402, 874, 0), (678, 466, 52)]:
         resize(width, height, inset)
         title = page.locator(".nx-cover-title-btn:visible").first
         title.click()
@@ -377,6 +377,23 @@ def check_mobile_panels(page, failures: list[str]) -> None:
             pill = page.locator(f".nx-cover-ws-sheet .nx-wt-pill-{key}")
             pill.click()
             contained(".nx-wt-popover", f"{width} {key}")
+            if key == "folder":
+                field = page.locator(".nx-wt-popover input").first
+                if field.evaluate("el => el === document.activeElement"):
+                    failures.append(f"[Mobile menus] {width} folder forced keyboard")
+                if width in (466, 678):
+                    field.focus()
+                    page.evaluate("""h => window.dispatchEvent(new CustomEvent('jaeger:ios-keyboard',
+                      {detail:{height:h,visible:true}}))""", height - (168 if width == 678 else 306))
+                    page.locator('.jg-shell[data-keyboard-open=true]').wait_for()
+                    contained(".nx-wt-popover", f"{width} folder keyboard")
+                    if not field.evaluate("""el => el.getBoundingClientRect().bottom <=
+                      document.querySelector('.jg-shell').getBoundingClientRect().bottom + 1"""):
+                        failures.append(f"[Mobile menus] {width} folder field obscured")
+                    field.blur()
+                    page.evaluate("""() => window.dispatchEvent(new CustomEvent('jaeger:ios-keyboard',
+                      {detail:{height:0,visible:false}}))""")
+                    page.locator('.jg-shell[data-keyboard-open=true]').wait_for(state="detached")
             if key == "host" and page.locator(".nx-wt-popover").get_by_text("Reveal in Finder").count():
                 failures.append("[Mobile menus] Finder action offered on iOS")
             pill.click()
@@ -385,6 +402,12 @@ def check_mobile_panels(page, failures: list[str]) -> None:
         contained(".nb-popup", f"{width} options")
         page.locator(".nb-popup button").filter(has_text="Model ·").click()
         contained(".nb-popup", f"{width} models")
+        if width == 678 and not page.locator(".mp-pick").first.evaluate("""el => {
+          const r = el.getBoundingClientRect();
+          return [r.top + 2, r.bottom - 2].every(y =>
+            el.contains(document.elementFromPoint(r.left + r.width / 2, y)));
+        }"""):
+            failures.append("[Mobile menus] landscape model row clipped")
         search = page.get_by_label("Search models", exact=True)
         if search.evaluate("el => el === document.activeElement"):
             failures.append(f"[Mobile menus] {width} opened keyboard before a search")
