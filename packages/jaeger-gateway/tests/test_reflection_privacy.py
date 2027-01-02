@@ -108,6 +108,9 @@ def test_worker_results_follow_the_parent_session_only(tmp_path):
 
 @pytest.mark.asyncio
 async def test_cross_project_sharing_is_explicit_entry_specific_and_revocable(tmp_path):
+    from jaeger_gateway.auth import GatewayAuthPolicy
+
+    auth = GatewayAuthPolicy(tokens={"test-memory-client": "owner:loopback"})
     learning = PersistentLearningStore(tmp_path)
     entry = learning.add(scope="learned_knowledge", content="private " + SECRET)
     learning.add(scope="learned_knowledge", content="second " + SECRET)
@@ -115,8 +118,8 @@ async def test_cross_project_sharing_is_explicit_entry_specific_and_revocable(tm
     store, hub = GatewayStore(tmp_path / "gateway.sqlite3"), SessionEventHub()
     coordinator = RunCoordinator(store=store, hub=hub, executor=lambda *_: pytest.fail("unexpected inference"))
     try:
-        app = create_gateway_app(store=store, coordinator=coordinator, hub=hub, learning_store=learning)
-        async with TestClient(TestServer(app)) as client:
+        app = create_gateway_app(store=store, coordinator=coordinator, hub=hub, learning_store=learning, auth=auth)
+        async with TestClient(TestServer(app), headers={"Authorization": "Bearer test-memory-client"}) as client:
             review = "/v1/memory/learning?review=1&offset=0"
             assert (await client.get(review)).status == 403
             response = await client.get(review, headers=OWNER)
