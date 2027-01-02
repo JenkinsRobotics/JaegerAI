@@ -292,3 +292,24 @@ def test_mail_incremental_replay_and_citations_survive_reopen(tmp_path: Path) ->
         assert len(found["citations"]) == 2
     finally:
         svc.close()
+
+
+@pytest.mark.parametrize("stage", ["probe", "read"])
+def test_revocation_during_poll_discards_inflight_data(tmp_path: Path, stage: str) -> None:
+    reader = _FakeReader([make_item(source="mail", source_id="m-7", title="revokedfixture",
+                                   text="revokedfixture", ts=1700000000, link="mail://m-7")])
+    svc = IntakeRuntimeService(state_dir=tmp_path, readers={"mail": reader}, enable_triage=False)
+    original = getattr(reader, stage)
+
+    def revoke(**kwargs):
+        svc.store.set_enabled("mail:all", False)
+        return original(**kwargs)
+
+    setattr(reader, stage, revoke)
+    try:
+        svc.set_source_enabled("mail:all", True, actor="owner")
+        assert svc.tick()["live"][0]["status"] == "skipped"
+        assert reader.read_calls == int(stage == "read")
+        assert svc.search("revokedfixture")["count"] == 0
+    finally:
+        svc.close()

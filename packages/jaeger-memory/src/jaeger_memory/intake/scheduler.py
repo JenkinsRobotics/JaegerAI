@@ -138,7 +138,19 @@ class IntakeScheduler:
 
     def _poll_one(self, name: str, reader: Reader, *, lane: str, limit: int, now: float, cursor: Any = None) -> PollReport:
         report = PollReport(source=name, lane=lane)
+        # The initial list can go stale during a slow preceding source or probe.
+        def revoked() -> bool:
+            if self._store.paused() or not self._store.is_enabled(name):
+                report.status = "skipped"
+                report.note = "paused or disabled"
+                return True
+            return False
+
+        if revoked():
+            return report
         probe = reader.probe()
+        if revoked():
+            return report
         if probe != "ok":
             self._store.set_source_status(name, probe, error=f"{lane} probe: {probe}")
             report.status = probe
@@ -155,12 +167,16 @@ class IntakeScheduler:
             self._store.set_watermark(name, lane, cur)
             if lane == "backfill":
                 self._store.set_backfill_progress(name, cursor=cur, done=0, total=self._safe_total(reader))
+        if revoked():
+            return report
         try:
             batch = reader.read(cursor=cur, lane=lane, limit=limit)
         except Exception as exc:  # noqa: BLE001 - a reader failure must never crash the gateway  # health: allow JH003 -- boundary handler returns structured error without crashing caller
             self._store.set_source_status(name, "error", error=f"{type(exc).__name__}: {exc}"[:400])
             report.status = "error"
             report.note = f"reader raised {type(exc).__name__}"
+            return report
+        if revoked():
             return report
         if batch.status != "ok":
             self._store.set_source_status(name, batch.status, error=batch.note[:400])
