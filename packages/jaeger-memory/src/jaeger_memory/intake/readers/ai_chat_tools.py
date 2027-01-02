@@ -270,6 +270,17 @@ def read_vscode_copilot(ctx: ScanContext) -> Iterator[RawChat]:
                     continue
                 if not ctx.use(path):
                     continue
+                if path.parent.name == "transcripts" and path.suffix == ".jsonl":
+                    records = []
+                    for event in iter_json_lines(path, ctx.stats):
+                        role = {"user.message": "user", "assistant.message": "assistant"}.get(event.get("type"))
+                        data = event.get("data")
+                        if role and isinstance(data, dict) and (text := text_of(data.get("content"))):
+                            records.append(Record(str(event.get("id") or len(records)), None, role,
+                                                  event.get("timestamp"), text))
+                    if records:
+                        yield RawChat(path.stem, records=records, link=_link(path, path.stem), path=path)
+                    continue
                 state = _vscode_state(path, ctx)
                 sid = str(state.get("sessionId") or path.stem)
                 yield RawChat(sid, title=str(state.get("title") or state.get("customTitle") or ""),

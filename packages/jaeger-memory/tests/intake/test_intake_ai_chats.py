@@ -251,3 +251,17 @@ def test_vscode_nested_index_patch_preserves_messages_and_truncates_tail():
     _mutate(state, {"kind": 2, "k": ["requests", 0, "response"], "i": 2})
     _mutate(state, {"kind": 1, "k": ["requests", 99, "status"], "v": "ignored"})
     assert state == {"requests": [{"message": "one", "response": ["a", "c"], "status": "done"}]}
+
+
+def test_copilot_transcript_reads_visible_messages_only(tmp_path):
+    folder = tmp_path / "Library/Application Support/Code/User/workspaceStorage/work/GitHub.copilot-chat/transcripts"
+    folder.mkdir(parents=True)
+    events = [
+        {"type": "user.message", "data": {"content": "Visible request"}},
+        {"type": "tool.result", "data": {"content": "Tool fixture"}},
+        {"type": "assistant.message", "data": {"content": "Visible answer", "reasoningText": "Private fixture"}},
+    ]
+    (folder / "sample.jsonl").write_text("\n".join(json.dumps(event) for event in events))
+    item, = AIChatReader(tmp_path).scan("vscode-copilot").items
+    assert "Visible request" in item.text and "Visible answer" in item.text
+    assert "fixture" not in item.text
