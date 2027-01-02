@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from jaeger_contracts import ToolResult
 
 from .liveness import TurnLivenessWatchdog
+from .read_budget import FILE_MUTATION_TOOLS, FILE_READ_TOOLS
 
 if TYPE_CHECKING:
     from .loop import AgentLoop
@@ -406,3 +408,44 @@ def _finalize_step_budget_exhausted(
         ) or fallback
     ctx.messages.append({"role": "assistant", "content": content})
     return state.finish(content, total_steps, budget=True, checkpoint=True)
+
+
+def checkpoint_progress(loop, ctx, status):
+    """Keep a compact evidence index, never tool outputs or executable plans."""
+    reads, mutations = [], []
+    for item in ctx.tool_history:
+        if not item.get("ok"):
+            continue
+        args = item.get("arguments") or {}
+        if not isinstance(args, Mapping):
+            continue
+        name = item.get("tool")
+        path = str(args.get("path") or args.get("file_path") or "")
+        if path and name in FILE_READ_TOOLS:
+            reads.append(path)
+        elif path and name in FILE_MUTATION_TOOLS:
+            mutations.append(path)
+    return {
+        "status": status, "workspace": str(loop._workspace), "session": ctx.session_id,
+        "read": list(dict.fromkeys(reads))[-48:], "changed": list(dict.fromkeys(mutations))[-16:],
+        "step": ctx.step, "calls": len(ctx.tool_history),
+    }
+
+
+def checkpoint_investigation(loop, ctx):
+    """Stage long investigations inside the existing bounded turn, without auto-dispatch."""
+    if len(ctx.tool_history) < 16 or loop._memory is None:
+        return ""
+    progress = checkpoint_progress(loop, ctx, "in_progress")
+    stage = len(progress["read"]) // 16
+    if stage <= ctx.metadata.get("_investigation_stage", 0):
+        return ""
+    ctx.metadata["_investigation_stage"] = stage
+    try:
+        saved = loop._memory.save_checkpoint(ctx.session_id, {"step": ctx.step, "progress": progress})
+    except (OSError, RuntimeError, sqlite3.Error) as exc:
+        loop._emit("turn.checkpoint_failed", {"step": ctx.step, "error_type": type(exc).__name__})
+        return ""
+    loop._emit("turn.investigation_checkpoint", {"step": ctx.step, "checkpoint_id": saved, "stage": stage})
+    return ("Investigation checkpoint. Reuse evidence already gathered. Move to the next authorized "
+            "implementation or verification step if ready. Otherwise narrow the remaining investigation.")

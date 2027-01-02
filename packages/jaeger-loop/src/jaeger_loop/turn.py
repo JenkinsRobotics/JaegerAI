@@ -32,6 +32,8 @@ from .turn_harness import (
     _maybe_retry_bare_intent_first_step,
     _maybe_retry_empty_first_step,
     _start_liveness_watchdog,
+    checkpoint_investigation,
+    checkpoint_progress,
     repeated_failure_hint,
 )
 from .verification_hints import attach_proof_hints
@@ -122,7 +124,7 @@ class _TurnState:
         verdict = outcome.get("verdict", TurnVerdict.BUDGET_EXHAUSTED.value if budget else TurnVerdict.COMPLETE.value)
         if checkpoint:
             outcome["checkpoint_id"] = (
-                loop._memory.save_checkpoint(loop._session_id, {"messages": ctx.messages, "step": step})
+                loop._memory.save_checkpoint(loop._session_id, {"messages": ctx.messages, "step": step, "progress": checkpoint_progress(loop, ctx, verdict)})
                 if loop._memory is not None else None
             )
         if not budget or outcome.get("error"):
@@ -734,6 +736,8 @@ def execute_turn(
             ):
                 return stopped
 
+            stage_hint = checkpoint_investigation(loop, ctx)
+            strategy_hint = strategy_hint or stage_hint
             if mutation_batch_truncated:
                 loop._emit("turn.mutation_batch_limited", {"step": step, "limit": mutation_limit})
                 strategy_hint = (

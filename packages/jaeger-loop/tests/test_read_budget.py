@@ -183,3 +183,23 @@ def test_read_stall_redirects_once_and_resets_between_requests():
     budget.reset()
     assert not budget.progress_hint({})
     assert "fresh IDs" in budget.progress_hint({"1": "Provider replayed a tool call ID already received in this turn."})
+
+
+def test_checkpoint_investigation_persists_once_per_stage(tmp_path):
+    from types import SimpleNamespace
+
+    from jaeger_loop.turn import TurnContext
+    from jaeger_loop.turn_harness import checkpoint_investigation
+    from jaeger_memory.store import SqliteStateMemory
+
+    events = []
+    memory = SqliteStateMemory(tmp_path)
+    loop = SimpleNamespace(_workspace=tmp_path, _memory=memory, _emit=lambda name, data: events.append(name))
+    ctx = TurnContext("one", [], step=4)
+    ctx.tool_history = [{"tool": "read_file", "ok": True, "arguments": {"path": str(i)}} for i in range(16)]
+    assert checkpoint_investigation(loop, ctx)
+    assert not checkpoint_investigation(loop, ctx)
+    progress = SqliteStateMemory(tmp_path).latest_checkpoint("one")["progress"]
+    assert progress["status"] == "in_progress" and len(progress["read"]) == 16
+    assert memory.latest_checkpoint("two") is None
+    assert events == ["turn.investigation_checkpoint"]
