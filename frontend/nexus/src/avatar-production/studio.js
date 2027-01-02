@@ -1,3 +1,4 @@
+import { captionCues } from './captions.ts';
 import { VrmChar } from '../vrm/render-vrm.js';
 import { AvatarPerformanceDriver } from '../avatarDriver.ts';
 import { analyze, readWav } from '../vrm/voice.js';
@@ -154,7 +155,8 @@ async function init({ wav, scenes, title, demo }) {
   let index = 0,
     slide = null;
   for (const scene of scenes) {
-    scene.lines = wrap(scene.text, 980, 'bold 33px Arial');
+    ctx.font = 'bold 33px Arial';
+    scene.lines = captionCues(scene.text, line => ctx.measureText(line).width <= 980);
   }
   for (let i = 0; i < 32; i++) {
     driver.step({ mood: 'joy', playing: null, level: 0, action: null }, 1 / 30);
@@ -170,7 +172,7 @@ async function init({ wav, scenes, title, demo }) {
       pulse = (a, b, c, d) => s(a, b) - s(c, d);
     const action = demo ? rehearsalCue(t, track.dur) : direction(shot, index, elapsed, track, t);
     const out = driver.step({ mood: action.emotion, playing: { id: 1, t, track }, action, level: 0 }, 1 / 30);
-    ch.draw(driver.rig, 680, 800, 1 / 30, true);
+    ch.draw(driver.rig, 1024, 800, 1 / 30, true);
     if (ch.gl.isContextLost()) throw Error('WebGL context lost');
     const replay = demo && clock >= 9.6 && clock < 13.8,
       hit = demo && clock >= 17.45;
@@ -227,7 +229,7 @@ async function init({ wav, scenes, title, demo }) {
         await image.decode();
         slide = { key: shot.image, image };
         // WebGL buffers can be discarded while waiting for an image decode.
-        ch.draw(driver.rig, 680, 800, 0, true);
+        ch.draw(driver.rig, 1024, 800, 0, true);
       }
       const img = slide.image,
         scale = Math.min(554 / img.width, 372 / img.height);
@@ -235,15 +237,15 @@ async function init({ wav, scenes, title, demo }) {
         h = img.height * scale;
       ctx.drawImage(img, 325 - w / 2, 404 - h / 2, w, h);
     } else if (!solo) chart(shot.visual, t, accent, track, t);
-    const w = 687 + 134 * dolly,
-      h = (w * 800) / 680,
+    const h = (687 + 98 * dolly) * 800 / 680,
+      w = h * 1024 / 800,
       x = 942 - w / 2,
-      y = -14 - 55 * dolly;
+      y = -14 - 28 * dolly;
     ctx.drawImage(actor, x, y, w, h);
     ctx.drawImage(marks, x, y, w, h);
     const line = demo
       ? captions.filter((c) => c[0] <= clock).at(-1)?.[1]
-      : shot.lines[Math.min(shot.lines.length - 1, Math.floor(fraction * shot.lines.length))];
+      : (shot.lines.find(cue => fraction < cue.until) ?? shot.lines.at(-1)).text;
     caption(line);
     rect(48, 689, 1184, 4, '#ffffff28', 2);
     rect(48, 689, (1184 * t) / track.dur, 4, accent, 2);

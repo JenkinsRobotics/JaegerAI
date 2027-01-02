@@ -149,11 +149,18 @@ def plan(args):
             raise ValueError(
                 "Use scene objects containing text and optional acting or visual cues."
             )
+        # A presenter may call pointing a gesture. Use the same rig vocabulary
+        # as avatar_perform while preserving explicit, non-conflicting cues.
+        row = dict(row)
+        if row.get("gesture") in AVATAR_MOVES and "move" not in row:
+            row["move"] = row.pop("gesture")
+        if row.get("move") in AVATAR_GESTURES and "gesture" not in row:
+            row["gesture"] = row.pop("move")
         text = _plain(row.get("text"), 360, "scene text")
         emotion, gesture = _direct(text, i)
         for key, spec in _SCENE.items():
             if key in row and "enum" in spec and row[key] not in spec["enum"]:
-                raise ValueError(f"Choose a supported {key}.")
+                raise ValueError(f"Choose {key} from {', '.join(spec['enum'])}.")
         if "image" in row:
             image = _plain(row["image"], 255, "image")
             if (

@@ -175,3 +175,23 @@ def test_real_agent_render_with_local_asset(tmp_path, monkeypatch):
         assert not rt.tools.execute("extension_call", call).ok
     finally:
         rt.close()
+
+
+@pytest.mark.parametrize(
+    "key,cue,expected",
+    [
+        ("gesture", "point", "move"),
+        ("move", "wave", "gesture"),
+        ("gesture", "clap", "move"),
+    ],
+)
+def test_direction_accepts_gesture_and_move_names_like_the_live_performer(
+    key, cue, expected
+):
+    from jaeger_gateway.market_plugins.presenter import plan
+
+    row = plan({"scenes": [{"text": "This one.", key: cue}]})[0]
+    assert row[expected] == cue
+    assert not row.get(key)
+    with pytest.raises(ValueError):
+        plan({"scenes": [{"text": "Stop.", "gesture": "unknown"}]})
