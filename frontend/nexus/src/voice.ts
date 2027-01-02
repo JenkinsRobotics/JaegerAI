@@ -128,6 +128,12 @@ export function voice() {
     idle(): Promise<void> {
       return new Promise(ok => { const check = () => (live.size ? setTimeout(check, 100) : ok()); check(); });
     },
+    dispose() {
+      this.stop();
+      if (ctx) void ctx.close();
+      ctx = null;
+      meter = null;
+    },
     stop() {
       live.forEach(s => { try { s.stop(); } catch { /* already ended */ } });
       live.clear(); clips = []; at = 0; smoothVowels = { ...ZERO_VOWELS };

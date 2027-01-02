@@ -124,6 +124,9 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
       drafts.set(requestId, draft);
       return delta ? [{ type: 'message.delta', channel, delta, requestId }] : [];
     }
+    case 'avatar.action':
+      if (!event.session_id) return [];
+      return [{ type: event.event, sessionId: event.session_id, seq: event.seq, payload: p }];
     case 'browser.open': {
       const url = text(p.url), actionId = text(p.action_id);
       if (!event.session_id || !actionId || !/^https?:\/\//i.test(url)) return [];

@@ -46,6 +46,7 @@ import {
   selectCharacterById,
   type AvatarManifestCharacter,
 } from './avatarSlateModel.ts';
+import { usePresenter } from './usePresenter.ts';
 import { CharacterPicker } from './CharacterPicker.tsx';
 import './avatar-home.css';
 import './immersive.css';
@@ -365,6 +366,10 @@ export function AvatarSlate({
     };
   }, [renderMode, selected.id, selected.name, selected.vrmPath]);
 
+  const previewModel = !droidMode && !voiceActive && !runtime?.estop.active && vrmPacks.some(p => p.id === selected.id)
+    ? vrmFace?.model : undefined;
+  const presenter = usePresenter(gateway, previewModel);
+  const audition = presenter.phase === 'playing';
   const stopLoopResources = useCallback(
     async (activeLoopId: string | null) => {
       unsubscribeEventsRef.current?.();
@@ -609,9 +614,13 @@ export function AvatarSlate({
         ) : vrmFace ? (
           <Vrm
             face={vrmFace}
-            mood={effectiveState === 'speaking' ? 'happy' : 'calm'}
-            level={level}
-            playing={playing}
+            mood={audition ? 'joy' : effectiveState === 'off' ? 'neutral' : effectiveState}
+            level={audition ? presenter.speaker.level : level}
+            vowels={audition ? presenter.speaker.vowels : vowels}
+            playing={audition ? presenter.speaker.current : playing}
+            action={runtime?.avatarAction}
+            affect={runtime?.avatarAffect}
+            rehearsal={audition}
           />
         ) : renderMode === 'portrait' ? (
           <PortraitPresence character={selected} state={effectiveState} />
@@ -622,6 +631,7 @@ export function AvatarSlate({
 
       <footer className="jg-avatar-slate-dock">
         {brief}
+        {presenter.error && <p className="jg-avatar-caption" role="alert">{presenter.error}</p>}
         {ambientLabel ? (
           <button
             type="button"
@@ -649,11 +659,17 @@ export function AvatarSlate({
         ) : null}
 
         <div className="jg-avatar-controls">
+          {previewModel && gateway?.composer?.speak && (
+            <button type="button" className="jg-avatar-mode-btn" disabled={runtime?.estop.active}
+              aria-pressed={presenter.phase !== 'idle'} onClick={() => void presenter.toggle()}>
+              {presenter.phase === 'idle' ? 'Preview presenter' : audition ? 'Stop preview' : 'Cancel preview'}
+            </button>
+          )}
           <button
             type="button"
             autoFocus={focusVoice} className="jg-avatar-talk-btn"
             data-active={voiceActive ? 'true' : 'false'}
-            disabled={busy && !voiceActive}
+            disabled={(busy && !voiceActive) || presenter.phase !== 'idle'}
             aria-pressed={voiceActive}
             onClick={() => void handleToggleTalk()}
           >

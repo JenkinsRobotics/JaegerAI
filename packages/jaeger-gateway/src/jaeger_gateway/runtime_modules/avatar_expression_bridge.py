@@ -390,4 +390,9 @@ def express_avatar(
     )
     if emotion:
         mirror_living_avatar(rt, str(emotion))
+        if not getattr(getattr(rt, "avatar_performer", None), "muted", False):
+            aliases = {"warm": "joy", "calm": "neutral", "focused": "thinking", "curious": "thinking", "concerned": "sad"}
+            action = normalize_avatar_action({"emotion": aliases.get(str(emotion), emotion)})
+            if action:
+                publish_session_ui_event(rt, "avatar.action", action)
     return live

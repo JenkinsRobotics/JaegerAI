@@ -179,6 +179,17 @@ export class VrmChar {
     this.loaded = this.load(url);
   }
 
+  dispose() {
+    this.clipMixer?.stopAllAction();
+    if (this.m) { VRMUtils.deepDispose(this.m.root); this.m = null; }
+    this.ink.dispose();
+    this.depthMat.dispose();
+    this.inkScene.children.forEach(child => child.geometry?.dispose());
+    this.gbuf.dispose();
+    this.shadow.dispose();
+    this.r.dispose();
+  }
+
   /** Play any universal .vrma or Mixamo .fbx motion clip retargeted onto this VRM, keeping facial rig & spring bones live. */
   async playClip(url, { loop = true, fadeIn = 0.25 } = {}) {
     await this.loaded;
@@ -544,7 +555,7 @@ export class VrmChar {
     if (m.vrm?.lookAt) { m.vrm.lookAt.yaw = yaw * 11; m.vrm.lookAt.pitch = pitch * 9; }
     else { const q = euler(-pitch * 0.14, yaw * 0.18, 0); put('leftEye', q); put('rightEye', q); }
 
-    const shapes = faceShapes(o, TIMING.onTwos);
+    const shapes = faceShapes(o, TIMING.onTwos && rig.mode !== 'speaking');
     for (const [k, b] of Object.entries(m.binds)) if (b.expr) m.vrm.expressionManager.setValue(b.expr, shapes[k]);
     // The spin turns about the standing foot and the hop leaves the floor. The hair is simulated after this, so it swings with them.
     const spin = W_ > 0 ? M.spin ?? 0 : 0, Qs = new THREE.Quaternion().setFromAxisAngle(Y_AXIS, spin), anchor = m.legs ? m.rest.leftFoot.clone().setY(0) : V();
@@ -580,7 +591,7 @@ export class VrmChar {
     if (!this.m || rig.t === 0) return;                // the rig's skeleton channels don't exist until its first tick
     this.pose(rig, dt);
     // Film anime holds each drawing for two or three frames. The skeleton keeps running underneath; we only show it on twos.
-    if (TIMING.onTwos && !force && rig.t - (this.shownAt ?? -1) < 1 / 12 - 0.004) return;
+    if (TIMING.onTwos && rig.mode !== 'speaking' && !force && rig.t - (this.shownAt ?? -1) < 1 / 12 - 0.004) return;
     this.shownAt = rig.t;
 
     const drawT0 = performance.now();

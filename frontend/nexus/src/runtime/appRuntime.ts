@@ -118,8 +118,9 @@ export class JaegerAppRuntime {
   /** Deduplicated event ingestion for Gateway events. */
   ingestGatewayEvent(event: GatewayEvent): void {
     const raw = event as Record<string, unknown>;
-    if (event.type === 'browser.open' && event.sessionId !== this.state.activeSessionId) return;
-    const seqKey = event.type === 'browser.open' ? event.actionId : typeof raw.seq === 'number' ? `${event.type}:${raw.seq}` : null;
+    const isAvatar = event.type === 'avatar.action';
+    if ((event.type === 'browser.open' || isAvatar) && event.sessionId !== this.state.activeSessionId) return;
+    const seqKey = isAvatar ? event.sessionId + ':' + event.type + ':' + event.seq : event.type === 'browser.open' ? event.actionId : typeof raw.seq === 'number' ? `${event.type}:${raw.seq}` : null;
     if (seqKey) {
       if (this.seenEventKeys.has(seqKey)) return;
       this.seenEventKeys.add(seqKey);
@@ -130,6 +131,12 @@ export class JaegerAppRuntime {
       }
     }
 
+    if (isAvatar) {
+      const { gesture, move, emotion } = event.payload;
+      this.ingestMediaEvent({ event: 'avatar', gesture, move, emotion });
+      if (emotion) this.ingestMediaEvent({ ...event.payload, event: 'affect' });
+      return;
+    }
     if (event.type === 'browser.open') {
       this.openBrowserUrl(event.url);
       return;
@@ -301,7 +308,7 @@ export class JaegerAppRuntime {
   }
 
   setSession(sessionId: string | null): void {
-    if (sessionId !== this.state.activeSessionId) this.update({ activeSessionId: sessionId, browserUrl: null });
+    if (sessionId !== this.state.activeSessionId) this.update({ activeSessionId: sessionId, browserUrl: null, avatarAction: null, avatarAffect: null, mood: 'neutral' });
   }
 
   setConnection(connection: ConnectionStatus): void {

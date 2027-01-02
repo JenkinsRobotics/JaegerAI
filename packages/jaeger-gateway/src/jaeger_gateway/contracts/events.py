@@ -35,6 +35,13 @@ class MessageDeltaPayload(Payload):
     channel: Literal["answer", "reasoning"] = "answer"
 
 
+class AvatarActionPayload(Payload):
+    session_id: str
+    emotion: str | None = None
+    gesture: str | None = None
+    move: str | None = None
+
+
 class BrowserOpenPayload(Payload):
     session_id: str
     url: str
@@ -251,6 +258,7 @@ class GroupSettingsUpdatedPayload(Payload):
 
 gateway_event("gateway.ready", payload=GatewayReadyPayload, doc="Initial handshake announcement upon WebSocket upgrade.")
 gateway_event("message.delta", payload=MessageDeltaPayload, doc="Prefix-stable incremental assistant text or reasoning chunk.")
+gateway_event("avatar.action", payload=AvatarActionPayload, doc="Direct the current session's on-screen avatar.")
 gateway_event("browser.open", payload=BrowserOpenPayload, doc="Request a session-bound browser view. No navigation or grant is implied.")
 gateway_event("message.complete", payload=MessageCompletePayload, doc="Terminal assistant turn payload sealing the streamed message.")
 gateway_event("scheduled.result", payload=ScheduledResultPayload, doc="A routine result was committed to the originating chat.")

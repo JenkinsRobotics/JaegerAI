@@ -97,11 +97,27 @@ export interface AvatarPackRecord {
   voice_id?: string;
 }
 
-export async function listAvatarPacks(signal?: AbortSignal): Promise<AvatarPackRecord[]> {
+export async function avatarProductionActive(signal?: AbortSignal): Promise<boolean> {
   const catalog = await jsonRequest<{ok?: boolean; plugins?: unknown}>('/v1/plugins', { signal });
-  if (!catalog.ok || !workflowActive(catalog.plugins, 'avatar-production')) return [];
-  const res = await jsonRequest<{ ok?: boolean; packs?: AvatarPackRecord[] }>('/v1/avatars/packs', { signal });
-  return Array.isArray(res.packs) ? res.packs : [];
+  return !!catalog.ok && workflowActive(catalog.plugins, 'avatar-production');
+}
+
+export async function listAvatarPacks(signal?: AbortSignal): Promise<AvatarPackRecord[]> {
+  if (!await avatarProductionActive(signal)) return [];
+  const [res, library] = await Promise.all([
+    jsonRequest<{ packs?: AvatarPackRecord[] }>('/v1/avatars/packs', { signal }).catch(() => ({ packs: [] })),
+    jsonRequest<{ assets?: { sha256: string; name: string }[] }>('/v1/avatars/assets', { signal }).catch(() => ({ assets: [] })),
+  ]);
+  const packs = Array.isArray(res.packs) ? res.packs.slice() : [];
+  const models = new Set(packs.map(p => p.model_url || p.model));
+  for (const asset of Array.isArray(library.assets) ? library.assets : []) {
+    if (!/^[0-9a-f]{64}$/.test(asset?.sha256) || !/\.vrm$/i.test(asset.name)) continue;
+    const url = '/v1/avatars/assets/' + asset.sha256 + '/file';
+    if (models.has(url)) continue;
+    packs.push({ id: asset.sha256, name: asset.name.replace(/\.vrm$/i, ''), kind: 'vrm', model_url: url });
+    models.add(url);
+  }
+  return packs;
 }
 
 /** Convert a discovered 3D VRM pack from /v1/avatars/packs into a Stage Face. */

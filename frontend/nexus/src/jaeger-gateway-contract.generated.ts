@@ -26,6 +26,13 @@ export interface ApprovalRequestResult {
   note?: string;
 }
 
+export interface AvatarActionPayload {
+  session_id: string;
+  emotion?: string | null;
+  gesture?: string | null;
+  move?: string | null;
+}
+
 export interface BrowserOpenPayload {
   session_id: string;
   url: string;
@@ -572,6 +579,7 @@ export interface ServerRequestMap {
 }
 
 export interface GatewayEventMap {
+  "avatar.action": AvatarActionPayload;
   "browser.open": BrowserOpenPayload;
   "gateway.ready": GatewayReadyPayload;
   "group.reaction": GroupReactionPayload;

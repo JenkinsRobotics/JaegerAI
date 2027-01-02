@@ -129,3 +129,33 @@ def test_gateway_batch_stop_always_wins_over_coarriving_speak() -> None:
     assert res["stop_won"] is True
     assert rt.avatar_performer.muted is True
     assert rt.avatar_performer.state()["queued_count"] == 0
+
+
+def test_avatar_action_reaches_canonical_socket_only_for_target_session():
+    from jaeger_gateway.canonical_ws_helpers import translate_hub_event
+    from jaeger_gateway.contracts import validate_event_payload
+
+    rt = _make_runtime()
+    avatar_perform_tool(rt, {"session_id": "s1", "gesture": "wave", "emotion": "happy"})
+    sid, event, payload = rt.hub.events[-1]
+    record = {"session_id": sid, "event": event, "payload": payload}
+    result = translate_hub_event(record)
+    assert result is not None
+    name, data, _ = result
+    assert name == "avatar.action"
+    assert data == {"session_id": "s1", "gesture": "wave", "emotion": "joy"}
+    validate_event_payload(name, data)
+    assert translate_hub_event({**record, "payload": {**payload, "session_id": "other"}}) is None
+    assert translate_hub_event({**record, "payload": {"move": "invalid"}}) is None
+
+
+def test_express_avatar_respects_performer_override_and_maps_warmth():
+    from jaeger_gateway.runtime_modules.avatar_expression_bridge import express_avatar
+
+    rt = _make_runtime()
+    rt.avatars = SimpleNamespace(set_live_state=lambda *args, **kw: kw)
+    express_avatar(rt, emotion="warm")
+    assert rt.hub.events == [("main", "avatar.action", {"emotion": "joy"})]
+    rt.avatar_performer = SimpleNamespace(muted=True)
+    express_avatar(rt, emotion="focused")
+    assert len(rt.hub.events) == 1

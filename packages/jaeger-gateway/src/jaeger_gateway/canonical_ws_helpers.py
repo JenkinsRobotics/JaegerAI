@@ -176,6 +176,14 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
     req_id = str(payload.get("request_id") or "")
     gen = _event_generation(rec, payload)
 
+    if raw_event == "avatar.action":
+        from jaeger_cognition import AVATAR_EMOTIONS, AVATAR_GESTURES, AVATAR_MOVES
+
+        if not sid or payload.get("session_id", sid) != sid:
+            return None
+        allowed = {"emotion": AVATAR_EMOTIONS, "gesture": AVATAR_GESTURES, "move": AVATAR_MOVES}
+        action = {key: payload[key] for key, choices in allowed.items() if payload.get(key) in choices}
+        return (raw_event, {"session_id": sid, **action}, gen) if action else None
     if raw_event == "browser.open":
         url = payload.get("url")
         action_id = payload.get("action_id")

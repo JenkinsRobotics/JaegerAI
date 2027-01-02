@@ -94,6 +94,7 @@ export class Rig {
     this.fix = { x: 0, y: 0 }; this.micro = { x: 0, y: 0 }; this.nextFix = 1; this.nextMicro = 0.5;
     this.blinkAt = -1; this.nextBlink = 2; this.attn = { x: 0, y: 0, at: -99, smoothX: 0, smoothY: 0 };
     this.mode = 'idle'; this.relaxAt = Infinity; this.typingUntil = 0; this.hearingUntil = 0;
+    this.directedPose = null; this.phrase = 0; this.nextAccent = 0; this.speechAccent = 0;
     this.sway = null; this.fxTimer = 0; this.sinceEmph = 9;
     this.energy = 1; this.emotionAt = -9; this.reaction = null; this.act = null; this.next = null; this.attentive = false; this.puppet = null;
     this.bones = { chestYaw: [0, 0], chestPitch: [0, 0], chestRoll: [0, 0], shL: [0, 0], shR: [0, 0], hipX: [0, 0] };
@@ -150,6 +151,11 @@ export class Rig {
     this.kick('pitch', -1.3 * a); this.kick('crouch', 2.1 * a); this.kick('lift', 1.2 * a);
     this.kick('roll', rand(-0.5, 0.5) * a);
     this.kick('hand', 3 * a);
+    if (this.t >= this.nextAccent && s > 0.4) {
+      this.phrase++;
+      this.speechAccent = Math.min(1, a);
+      this.nextAccent = this.t + 0.82;
+    }
     this.sinceEmph = 0;
     if (this.emotion === 'laughing') {
       this.kick('pitch', 2.6 * s); this.kick('roll', rand(-1.6, 1.6) * s); this.kick('crouch', 2 * s);
@@ -241,6 +247,27 @@ export class Rig {
     } else if (rmsLevel > 0.015) {
       tg.jaw = tg.jaw * 0.25 + rmsLevel;
       tg.glow += rmsLevel * 0.18;
+    }
+    // Shift weight and turn toward the material on stressed syllables. The
+    // existing head, shoulder and wrist springs settle at different speeds.
+    this.speechAccent *= Math.exp(-dt * 2.5);
+    if (this.mode === 'speaking' && !this.act && !this.puppet) {
+      const side = [-1, 0.55, -0.35, 1, -0.75][this.phrase % 5];
+      const accent = this.speechAccent;
+      tg.yaw += side * accent * 0.64;
+      tg.pitch += (v?.pitch || 0) * 0.14 - accent * 0.25;
+      tg.roll += side * accent * 0.42;
+      tg.lean += accent * 0.48;
+      tg.hand += accent * 0.82;
+      tg.lift += accent * 0.2;
+      if (attnWeight < 0.1) tg.gazeX += side * accent * 0.5;
+    }
+    if (this.directedPose && !this.puppet) {
+      const pose = this.directedPose;
+      tg.yaw = pose.yaw + tg.yaw * 0.4;
+      tg.roll = pose.roll + tg.roll * 0.55;
+      tg.pitch = pose.pitch + tg.pitch * 0.55;
+      if (attnWeight < 0.1) tg.gazeX += pose.yaw * 0.55;
     }
     if (this.sway) {
       const b = (t - this.sway.t0) / this.sway.beat * Math.PI / 2;
