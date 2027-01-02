@@ -35,6 +35,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+presenter = ["jaeger-avatar", "playwright>=1.48", "Pillow", "opencv-python-headless"]
 business = ["jaeger-business"]
 minecraft = ["jaeger-embodiment-minecraft"]
 personal-life = [

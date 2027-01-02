@@ -19,11 +19,11 @@ WORKFLOWS = {
     "avatar-production": Workflow(
         "Avatar Production Studio",
         "creative",
-        "Perform with a saved avatar and composite foreground footage over a screen recording.",
+        "Render narrated presenter videos with animated scenes, capture performances and composite local footage.",
         ("avatar_express", "avatar_packs", "avatar_perform", "avatar_hud"),
         # Home uses the core voice loop even without the optional production tools.
         ("/v1/avatar/perform", "/v1/avatars/packs"),
-        ("composite_avatar",),
+        ("composite_avatar", "render_presenter"),
         ("jaeger_avatar",),
         owner_page="record",
     ),

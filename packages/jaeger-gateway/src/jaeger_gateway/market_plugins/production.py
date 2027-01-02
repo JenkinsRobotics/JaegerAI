@@ -215,6 +215,9 @@ def register_media(ctx):
 
     file = {"type": "string", "maxLength": 255}
     if ctx.plugin_id == "avatar-production":
+        from .presenter import register_presenter
+
+        register_presenter(ctx)
         tool(
             "composite_avatar",
             "Overlay a green-screen avatar on an original MP4/MOV/WebM with optional WAV/WebM narration. Use creator-footage filenames, or draft=true for a screen in creator-drafts.",

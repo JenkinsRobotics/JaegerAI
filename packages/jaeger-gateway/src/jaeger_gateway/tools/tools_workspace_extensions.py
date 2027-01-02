@@ -209,7 +209,7 @@ def register_workspace_extension_tools(
     """Register the 5 workspace-extension lifecycle tools on runtime.tools."""
     reg(
         "extension_list",
-        "Discover installed workspace extensions and their callable schemas, including video study, editing and generative media when enabled.",
+        "Discover installed workspace extensions and their callable schemas, including script-to-video presenter rendering, video study, editing and generative media when enabled.",
         {
             "type": "object",
             "properties": {

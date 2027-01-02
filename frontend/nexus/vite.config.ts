@@ -3,7 +3,7 @@ export default defineConfig({
   base: '/',
   define: { __JAEGER_UNIFIED__: 'true' },
   build: { outDir: 'dist', emptyOutDir: true, copyPublicDir: false,
-    rollupOptions: { input: ['index.html', 'standard.html'] } },
+    rollupOptions: { input: ['index.html', 'standard.html', 'presenter.html'] } },
   plugins: [{ name: 'nexus-public-assets', async writeBundle(options) {
     const { cp } = await import('node:fs/promises');
     const { resolve } = await import('node:path');

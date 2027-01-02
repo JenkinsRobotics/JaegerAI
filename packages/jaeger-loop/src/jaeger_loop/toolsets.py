@@ -575,6 +575,8 @@ class DomainToolsetRouter:
         # and dispatch tools, never the extension management or approval tools.
         if re.search(
             r"\b(?:youtu\.be/|youtube|(?:study|watch|reaction|reference|copy|learn from)\b.{0,48}\bvideo"
+            r"|render_presenter|(?:make|build|produce|create|generate|animate|render|export|record|film|turn)\b.{0,64}\b(?:videos?|presenters?|mp4|shorts?|vlog|explainer)"
+            r"|(?:video|presenter|avatar)\b.{0,40}\b(?:script|render|episode|animation|shorts?)"
             r"|episodes?|narration|finish_video|finish (?:the |my |a )?video"
             r"|insta360|stitched (?:video|mp4)|camera_(?:intake|export)|green[ -]screen|composite_avatar"
             r"|(?:composite|overlay)\b.{0,36}\bavatar|channel[ _]analytics|prepare[ _](?:(?:an?|the) )?upload"

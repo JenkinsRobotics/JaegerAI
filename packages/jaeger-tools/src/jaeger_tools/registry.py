@@ -97,6 +97,15 @@ def bind_tool_session(session_id: str):
         _tool_session.reset(token)
 
 
+def tool_checkpoint(message: str = "") -> None:
+    """Allow long local workflows to stop cooperatively and report liveness."""
+    if _is_cancel_requested(_tool_cancel_event.get()):
+        raise InterruptedError("Tool execution cancelled.")
+    callback = _tool_heartbeat_cb.get()
+    if message and callback:
+        callback(message)
+
+
 def current_tool_session() -> str | None:
     return _tool_session.get()
 

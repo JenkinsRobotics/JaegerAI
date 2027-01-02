@@ -1,5 +1,7 @@
 """Local owner pages for opt-in capture and final channel approval."""
 
+import re
+
 from aiohttp import web
 
 from jaeger_gateway.routes_helpers import owner_local_only
@@ -21,7 +23,59 @@ button:disabled{{opacity:.45;cursor:default}} button[hidden]{{display:none}}
 <main><small>JAEGER / LOCAL OWNER</small><h1>{title}</h1>{content}
 <p id="status" role="status"></p></main></html>"""
 
-_RECORDER = """
+_RECORDER = r"""
+<style>
+#presenter textarea,#presenter input,#presenter select{display:block;width:100%;box-sizing:border-box;
+background:#1e232b;border:1px solid #465462;color:inherit;border-radius:8px;
+padding:12px;margin:6px 0 14px;font:inherit}
+#presenter textarea{resize:vertical;min-height:108px}
+#presenter button{margin-left:0}#demo{color:#87dccc;background:#213337}
+#preview{width:100%;border-radius:10px;aspect-ratio:16/9;background:#0b1016}
+#receipt{overflow-wrap:anywhere;color:#87dccc}
+details{margin-top:24px}summary{cursor:pointer;font-weight:600}
+</style>
+<section id="presenter">
+<p>Turn a script into a narrated 720p draft with a local VRM, gestures and captions. Nothing is uploaded.</p>
+<label for="script">Narration</label>
+<textarea id="script" rows="4" maxlength="6000" placeholder="Write what your presenter should say…"></textarea>
+<label for="model">Presenter</label><select id="model"><option value="">Automatic · local VRM library</option></select>
+<button id="render" type="button">Render draft</button>
+<button id="demo" type="button">Render robot demo</button>
+<p id="receipt" role="status"></p>
+<div id="review" hidden>
+<video id="preview" controls playsinline preload="metadata"></video>
+<a id="download" download>Save MP4</a>
+</div>
+</section>
+<script>
+(()=>{
+ const el=id=>document.getElementById(id), render=el('render'),demo=el('demo'),receipt=el('receipt');
+ const root='/v1/plugins/avatar-production/';
+ fetch('/v1/avatars/assets',{cache:'no-store',redirect:'error'}).then(r=>r.json()).then(({assets})=>{
+   for(const a of assets||[])if(/\.vrm$/i.test(a.name))el('model').add(new Option(a.name,a.sha256));
+ }).catch(()=>{receipt.textContent='Could not list models. Check your avatar library.'});
+ async function run(example){
+   const opts=example?{demo:true}:{script:el('script').value.trim()};
+   if(!example&&!opts.script){el('script').focus();receipt.textContent='Enter a script first.';return}
+   if(el('model').value)opts.avatar=el('model').value;
+   render.disabled=demo.disabled=true;
+   receipt.textContent='Rendering locally. Keep this page open to review your draft.';
+   try{
+     const response=await fetch(root+'tools/render_presenter',{method:'POST',redirect:'error',
+       headers:{'Content-Type':'application/json'},body:JSON.stringify({arguments:opts})});
+     const result=await response.json(), draft=result.output;
+     if(!result.ok||!draft?.ok){receipt.textContent=draft?.hint||result.error||'Check plugin settings.';return}
+     const url=root+'drafts/'+encodeURIComponent(draft.file);
+     el('preview').src=el('download').href=url;el('download').download=draft.file;el('review').hidden=false;
+     receipt.textContent=draft.avatar+' · '+draft.duration_s+' seconds · Saved in creator-drafts';
+   }catch{receipt.textContent='Connection lost. Check creator-drafts before retrying.'}
+   finally{render.disabled=demo.disabled=false}
+ }
+ render.onclick=()=>run(false);demo.onclick=()=>run(true);
+})();
+</script>
+<details><summary>Record a screen and green-screen performance</summary>
+
 <p>Choose the screen and the green-screen avatar window separately. Add your microphone if you want a narration track. Each track stays in your browser until you save it.</p>
 <button id="screen">Choose screen</button><button id="avatar">Choose avatar</button>
 <button id="mic">Add microphone</button>
@@ -79,7 +133,7 @@ const heartbeat=setInterval(async()=>{
   try{const r=await fetch(location.pathname,{method:'HEAD',cache:'no-store',redirect:'error'});if(!r.ok)stop();}
   catch(e){stop();}
 },2000);
-</script>"""
+</script></details>"""
 
 _REVIEW = """
 <p>Connect the channel you intend to use. Then enter the review ID your agent supplied. Check the local video in <code>creator-drafts</code> before confirming.</p>
@@ -127,6 +181,23 @@ $('confirm').onclick=()=>{
 
 
 def register_owner_pages(app, plugins):
+    async def draft(request):
+        from .production import media_path
+
+        pack = plugins.service("avatar-production", "workflow")
+        if not owner_local_only(request) or not getattr(pack, "host", None):
+            raise web.HTTPForbidden()
+        filename = request.match_info["file"]
+        if not re.fullmatch(r"presenter-[0-9a-f]{32}\.mp4", filename):
+            raise web.HTTPNotFound()
+        try:
+            path = media_path(pack.host.state_dir, "creator-drafts", filename, {".mp4"})
+        except ValueError as exc:
+            raise web.HTTPNotFound() from exc
+        return web.FileResponse(path, headers={"Cache-Control": "private, no-store", "Content-Type": "video/mp4"})
+
+    app.router.add_get("/v1/plugins/avatar-production/drafts/{file}", draft)
+
     def page(pid, title, content):
         async def render(request):
             if (
@@ -139,7 +210,7 @@ def register_owner_pages(app, plugins):
                 content_type="text/html",
                 headers={
                     "Cache-Control": "no-store",
-                    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; media-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
                     "Permissions-Policy": "camera=(), microphone=(self), display-capture=(self)",
                 },
             )
@@ -149,7 +220,7 @@ def register_owner_pages(app, plugins):
     from jaeger_gateway.workflow_catalog import WORKFLOWS
 
     for pid, title, content in (
-        ("avatar-production", "Record a performance", _RECORDER),
+        ("avatar-production", "Avatar Production Studio", _RECORDER),
         ("youtube-publisher", "Review an upload", _REVIEW),
     ):
         app.router.add_get(

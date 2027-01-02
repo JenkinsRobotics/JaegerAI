@@ -6,7 +6,7 @@ The ten optional workflows below start off on a fresh profile. If you used these
 
 | Plugin | Available after enablement |
 | --- | --- |
-| Avatar Production Studio | Avatar cues and packs, performance loops, browser recording and green-screen compositing |
+| Avatar Production Studio | Script-to-MP4 rendering, animated scenes, voice and captions, performance loops, recording and green-screen compositing |
 | Camera Production | Local Insta360 intake and stitched MP4 export |
 | YouTube Publisher | Review drafts, approved channel uploads, scheduling and read-only channel reports |
 | Fitness Coach | Workout sessions, preferences, cues, rest and recovery |
@@ -20,6 +20,28 @@ The ten optional workflows below start off on a fresh profile. If you used these
 ## Rehearse a presenter
 
 Install **Avatar Production Studio** from **Market** and enable it in **Settings → Plugins**. Open **Home**, choose a local VRM model from the character switcher and select **Preview presenter**. The rehearsal uses local speech with timed expressions and gestures. **Stop preview** ends the take. A linked session can also direct the active presenter with `avatar_perform`. Check the selected model’s terms before using it on a monetized channel.
+
+## Render a presenter draft
+
+Ask Jaeger to make a narrated video in **Avatar Production Studio**. For example, “Make a short video about why we see lightning before hearing thunder. Use our presenter and give me the local MP4 for review.” The agent writes the narration and calls the enabled plugin. You can also open **Settings → Plugins → Open Avatar Production Studio**, enter narration, choose a local VRM and select **Render draft**. **Render robot demo** produces the rehearsed sorting example. Both use the same renderer. No camera or screen sharing is required for scripted drafts.
+
+The Market tool is `avatar-production.render_presenter`. Agents discover its current schema with `extension_list` and invoke `extension_call` with the plugin ID, tool name and `arguments_json`. Supply one of `script`, `scenes` or `demo=true`. The optional `avatar` selects a local asset name, SHA or pack ID. Automatic selection prefers library assets tagged for everyone, then sorts by asset ID. This is not a license check. The default voice is `af_heart`.
+
+```json
+{
+  "title": "ROBOT LAB",
+  "scenes": [
+    {"text":"Can a camera see in the dark?", "headline":"Vision in the dark", "visual":"robot", "gesture":"tilt"},
+    {"text":"An infrared sensor can detect light our eyes cannot see.", "headline":"Infrared light", "visual":"signal", "emotion":"thinking", "move":"point"}
+  ]
+}
+```
+
+The plugin synthesizes each line and times cues from the resulting PCM audio. Automatic direction uses punctuation and keywords. Explicit scenes can set gestures, pose moves, emotions, headings and visual presets (`studio`, `robot`, `orbit`, `signal`). For subject-specific artwork set `image` to a local JPEG or PNG basename in `creator-footage` or `generated-images`. A `reference` MP4 basename in `video-intake` or `creator-footage` requests a motion comparison over up to 18.5 seconds at 4 Hz. This measures motion in the right-side host region, without training a model or including reference footage in the draft.
+
+Exports use a local VRM, the Gateway voice engine, the matching WebUI build, Playwright Chromium, FFmpeg and ffprobe. The optional Gateway `presenter` extra includes Playwright, Pillow and OpenCV. Install Chromium with the Gateway environment’s `playwright install chromium`. Each take supports 6,000 characters, 100 scenes and up to six minutes of audio. Render one take at a time. The plugin verifies both tracks and frame count before saving an H.264/AAC 720p30 MP4 in `creator-drafts`. Upload remains a separate owner-reviewed Publisher action.
+
+To exercise the actual agent renderer in tests, set `JAEGER_TEST_PRESENTER_VRM` to a local model and `JAEGER_WEBUI_DIR` to the built UI, then run `packages/jaeger-gateway/tests/test_presenter_studio.py`. The test uses an isolated profile and checks revocation after disabling the plugin.
 
 ## Make an original video
 
