@@ -6,7 +6,8 @@ final class Duo: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        app.activate()
+        // Never take the phone away from another app during a scheduled audit.
+        XCTAssertEqual(app.state, .runningForeground, "Open Jaeger before testing")
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 15))
     }
@@ -27,6 +28,14 @@ final class Duo: XCTestCase {
         XCTAssertTrue(element.waitForExistence(timeout: 5))
         XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(element.isEnabled)
+    }
+
+    // One build, one temporary runner, one local evidence bundle.
+    func testCover() {
+        reach(button("Agents and Group chats"))
+        testNavigation()
+        testKeyboard()
+        testModels()
     }
 
     func testScreen() {
@@ -91,8 +100,15 @@ final class Duo: XCTestCase {
             direct.tap()
         } else {
             let plus = button("Add files or options")
-            reach(plus)
-            plus.tap()
+            if plus.exists && plus.isHittable {
+                plus.tap()
+            } else {
+                let field = app.textViews.firstMatch
+                reach(field)
+                XCTAssertGreaterThan(field.frame.minX, 48)
+                field.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                    .withOffset(CGVector(dx: -24, dy: 0)).tap()
+            }
             let model = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Model ·")).firstMatch
             reach(model)
             model.tap()

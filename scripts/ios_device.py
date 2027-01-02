@@ -23,7 +23,7 @@ from scripts import ios_renewal as renewal
 from scripts import ios_signing as ios
 
 RUNNER = "com.jenkinsrobotics.jaeger.DuoAudit.xctrunner"
-SUITES = ("screen", "navigation", "keyboard", "models")
+SUITES = ("screen", "navigation", "keyboard", "models", "cover")
 FLAGS = (
     "authenticated",
     "bundledGateway",
