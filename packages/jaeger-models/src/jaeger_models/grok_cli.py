@@ -37,7 +37,7 @@ __all__ = [
 # Some CLI versions still advertise native actions with an empty --tools list.
 # Jaeger owns tool dispatch, approval and execution receipts for hosted turns.
 HOSTED_INSTRUCTIONS = (
-    "You are the assistant continuing a Jaeger conversation. Never invoke native CLI tools. "
+    "You are the assistant continuing a Jaeger conversation. Never invoke native CLI tools, including CreatePlan. Return the next Jaeger action directly. "
     "Only use tools declared in the supplied JAEGER TOOL PROTOCOL. For each needed action "
     'respond ONLY with <jaeger_tool_calls>[{"name":"TOOL_NAME","arguments":{}}]</jaeger_tool_calls> '
     "using the exact declared name and required arguments, then stop. Jaeger executes these text requests externally. "
@@ -50,7 +50,7 @@ HOSTED_INSTRUCTIONS = (
 HOSTED_EXCLUSIONS = (
     "glob,search_tool,read_file,read,grep,list_dir,list_directory,search_files,"
     "run_terminal_command,shell,bash,write_file,edit_file,apply_patch,web_search,"
-    "web_fetch,ask_user,read_many_files,codebase_search,search,execute_code,terminal"
+    "web_fetch,ask_user,read_many_files,codebase_search,search,execute_code,terminal,CreatePlan,create_plan"
 )
 
 

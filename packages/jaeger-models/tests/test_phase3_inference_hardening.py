@@ -206,7 +206,7 @@ def test_grok_hosted_turn_preserves_jaeger_protocol_and_disables_cli_tools(monke
     command = CliSubscriptionModel("grok:grok-4.7")._build_command("Read the project")
     assert "--disable-web-search" in command
     excluded = command[command.index("--disallowed-tools") + 1].split(",")
-    assert {"glob", "search_tool", "read_file", "shell", "write_file"} <= set(excluded)
+    assert {"glob", "search_tool", "read_file", "shell", "write_file", "CreatePlan"} <= set(excluded)
     assert command[command.index("--tools") + 1] == ""
     assert command[command.index("--max-turns") + 1] == "1"
     assert command[command.index("--permission-mode") + 1] == "plan"
