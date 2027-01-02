@@ -122,3 +122,20 @@ def _format_deferred_catalog(deferred_tools: Sequence[Mapping[str, Any]]) -> str
         "call `tool_search(query=...)` if you need a tool outside your active schemas."
     )
 
+
+
+def subscription_context(loop: Any, ctx: TurnContext) -> list[dict[str, Any]]:
+    """Project stateless CLI input without changing the stored conversation or checkpoint."""
+    messages = ctx.messages
+    model = str(getattr(loop._model, "model_id", ""))
+    if model.partition(":")[0] not in {"agy", "agy-gemini", "agy-claude", "grok", "gemini-cli"}:
+        return messages
+    prior = ctx.metadata.get("_resume_assistants", ())
+    if not prior:
+        return messages
+    return [
+        {**msg, "content": msg["content"][:600] + "\n[Older reply shortened for resume]\n" + msg["content"][-400:]}
+        if msg.get("role") == "assistant" and not msg.get("tool_calls")
+        and isinstance(msg.get("content"), str) and len(msg["content"]) > 1400 and msg["content"] in prior else msg
+        for msg in messages
+    ]

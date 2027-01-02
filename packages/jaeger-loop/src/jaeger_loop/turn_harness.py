@@ -455,6 +455,9 @@ def resume_progress(loop, ctx, request):
     """Supply evidence on explicit resume without replaying tool calls or approvals."""
     if not re.match(r"^\s*(?:please\s+)?(?:resume|continue|pick up where)\b", request, re.IGNORECASE):
         return
+    previous = [m for m in ctx.messages[:-1] if m.get("role") == "assistant" and not m.get("tool_calls")]
+    if sum(len(str(m.get("content") or "")) for m in previous) > 12000:
+        ctx.metadata["_resume_assistants"] = {m["content"] for m in previous[:-1] if isinstance(m.get("content"), str) and m["content"] != previous[-1].get("content")}
     latest = getattr(loop._memory, "latest_checkpoint", None)
     if not callable(latest) or ctx.session_id in ("", "default"):
         return

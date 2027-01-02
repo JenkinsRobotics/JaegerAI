@@ -63,6 +63,7 @@ from .loop_helpers import (
     LoopMiddleware,
     _format_deferred_catalog,
     partition_read_write_batches,
+    subscription_context,
 )
 
 
@@ -457,7 +458,7 @@ class AgentLoop:
             with bind_activity_heartbeat(_heartbeat if callable(touch_cb) else None):
                 return complete_model(
                     self._model,
-                    c.messages,
+                    subscription_context(self, c),
                     tools=tool_schemas,
                     cancel_event=cancel_event,
                     session_id=c.session_id,
