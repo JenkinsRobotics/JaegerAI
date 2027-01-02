@@ -328,8 +328,100 @@ def check_new_chat(browser, base_url, failures):
             greeting.wait_for(timeout=3000)
             if box.input_value() != "First line\nSecond line!":
                 failures.append(f"[New chat] {w}x{h}: lost draft")
+        check_mobile_panels(page, failures)
     finally:
         page.close()
+
+
+def check_mobile_panels(page, failures: list[str]) -> None:
+    """Exercise the open states. A clipped child need not cause document overflow."""
+    page.set_default_timeout(4500)
+
+    def resize(width, height, right):
+        page.set_viewport_size({"width": width, "height": height})
+        page.evaluate("""right => {
+          const root = document.documentElement;
+          root.dataset.jaegerHost = 'ios';
+          root.style.setProperty('--jaeger-native-safe-area-right', right + 'px');
+          root.style.setProperty('--jaeger-status-trailing', right + 'px');
+          root.style.setProperty('--jaeger-status-island-bottom', right ? '142px' : '0px');
+          window.dispatchEvent(new Event('resize'));
+        }""", right)
+        page.wait_for_function("w => innerWidth === w && !document.querySelector('.jg-shell[data-keyboard-open=true]')",
+                               arg=width)
+
+    def contained(selector, label):
+        popup = page.locator(selector + ":visible").first
+        popup.wait_for()
+        errors = popup.evaluate("""async el => {
+          // A keyboard event updates the shell first. Measure after ResizeObserver
+          // has delivered the pane geometry and WebKit has painted the menu.
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          await Promise.all(el.getAnimations().map(a => a.finished));
+          const pane = document.querySelector('.nx-chat-input').closest('.nx-chat-main').getBoundingClientRect();
+          const r = el.getBoundingClientRect();
+          const errors = [];
+          if (r.left < pane.left-1 || r.right > pane.right+1) errors.push('outside chat width');
+          if (r.top < pane.top-1 || r.bottom > pane.bottom+1) errors.push(['outside chat height', r.top, r.bottom, pane.top, pane.bottom]);
+          if (el.scrollWidth > el.clientWidth+1) errors.push('horizontal scroll');
+          return errors;
+        }""")
+        if errors:
+            failures.append(f"[Mobile menus] {label}: {errors}")
+
+    for width, height, inset in [(293, 427, 56), (440, 640, 80), (402, 874, 0), (678, 466, 52)]:
+        resize(width, height, inset)
+        title = page.locator(".nx-cover-title-btn:visible").first
+        title.click()
+        for key in ("host", "folder", "branch"):
+            pill = page.locator(f".nx-cover-ws-sheet .nx-wt-pill-{key}")
+            pill.click()
+            contained(".nx-wt-popover", f"{width} {key}")
+            if key == "host" and page.locator(".nx-wt-popover").get_by_text("Reveal in Finder").count():
+                failures.append("[Mobile menus] Finder action offered on iOS")
+            pill.click()
+        title.click()
+        page.locator(".nx-chat-composer-add:visible").first.click()
+        contained(".nb-popup", f"{width} options")
+        page.locator(".nb-popup button").filter(has_text="Model ·").click()
+        contained(".nb-popup", f"{width} models")
+        search = page.get_by_label("Search models", exact=True)
+        if search.evaluate("el => el === document.activeElement"):
+            failures.append(f"[Mobile menus] {width} opened keyboard before a search")
+        search.fill("Claude")
+        page.evaluate("""height => window.dispatchEvent(new CustomEvent('jaeger:ios-keyboard',
+          {detail:{height,visible:true}}))""", round(height * .53))
+        page.locator('.jg-shell[data-keyboard-open=true]').wait_for()
+        contained(".nb-popup", f"{width} search")
+        page.locator(".mp-pick").first.click(trial=True)
+        page.keyboard.press("Escape")
+        page.evaluate("""() => window.dispatchEvent(new CustomEvent('jaeger:ios-keyboard',
+          {detail:{height:0,visible:false}}))""")
+
+    for width, height, inset in [(932, 655, 86), (655, 932, 86), (744, 1133, 0), (1133, 744, 0)]:
+        resize(width, height, inset)
+        expand = page.get_by_label("Expand sidebar", exact=True)
+        if expand.is_visible():
+            expand.click()
+        close = page.get_by_label("Close control center", exact=True)
+        if not close.is_visible():
+            page.get_by_label("Control Center", exact=True).first.click()
+        close.wait_for()
+        for label in ("Home", "Extensions", "Settings", "Chats"):
+            page.locator(f'.jg-sidebar button[aria-label="{label}"]').click(trial=True)
+        if width < 760:
+            page.get_by_label("Show right sidebar", exact=True).click()
+            drawer = page.locator("dialog.nx-agent-dialog")
+            drawer.wait_for()
+            if drawer.evaluate("""el => {
+              const avatar = el.querySelector('.nx-agent-photo');
+              const actions = el.querySelector('.nx-panel-tools');
+              return avatar.width > 100 || el.scrollWidth > el.clientWidth + 1 ||
+                     !actions || [...actions.children].some(button => button.clientHeight < 40);
+            }"""):
+                failures.append(f"[Agent drawer] {width} oversized image, overflow or cramped controls")
+            drawer.get_by_label("Close agent details").click()
+    print("Mobile menu, keyboard, navigation and agent drawer checks finished")
 
 
 def check_panel_controls(browser, base_url: str, failures: list[str]) -> None:
