@@ -711,14 +711,7 @@ def _execute_turn_inner(
             )
             return res_direct
 
-        turn_budget = client_controls.budget(turn_budget_profile(rt))
-        if workflow_meta.get("boost_budget"):
-            turn_budget = {
-                **turn_budget,
-                "max_steps": max(int(turn_budget["max_steps"]), 80),
-                "extra_slices": max(int(turn_budget["extra_slices"]), 5 if workflow_meta.get("goal_mode") else 4),
-                "max_tool_calls": max(int(turn_budget["max_tool_calls"]), 280 if workflow_meta.get("goal_mode") else 220),
-            }
+        turn_budget = client_controls.budget(turn_budget_profile(rt), workflow_meta)
         active_mailbox = rt.coordinator.get_active_mailbox(session_id)
         if hook_rules:
             for outcome in hook_mw.fire_event("UserPromptSubmit", {"session_id": session_id, "prompt": prompt}):

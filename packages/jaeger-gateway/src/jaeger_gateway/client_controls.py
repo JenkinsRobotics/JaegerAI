@@ -228,7 +228,16 @@ class ClientControls:
             return replace(self, read_only_tools=True, helpers_enabled=False)
         return self
 
-    def budget(self, existing):
+    def budget(self, existing, workflow=None):
+        # Apply explicit caller ceilings last, including on goal/planning turns.
+        if workflow and workflow.get("boost_budget"):
+            goal = workflow.get("goal_mode")
+            existing = {
+                **existing,
+                "max_steps": max(int(existing["max_steps"]), 80),
+                "extra_slices": max(int(existing["extra_slices"]), 5 if goal else 4),
+                "max_tool_calls": max(int(existing["max_tool_calls"]), 280 if goal else 220),
+            }
         return {**existing,
                 "extra_slices": 0 if self.max_iterations is not None else existing.get("extra_slices", 0),
                 "max_steps": min(existing["max_steps"], self.max_iterations or existing["max_steps"]),

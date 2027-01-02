@@ -146,3 +146,11 @@ def test_explicit_model_route_does_not_build_the_default_fallback(monkeypatch):
     monkeypatch.setattr("jaeger_gateway.runtime_modules.turn_model_router.build_default_model", build)
     assert build_active_model(runtime, explicit_model_id="cloud:dated", allow_fallback=False) is primary
     build.assert_called_once_with(model="cloud:dated")
+
+
+def test_goal_boost_respects_client_ceiling():
+    base = {"max_steps": 15, "extra_slices": 2, "max_tool_calls": 30}
+    goal = {"boost_budget": True, "goal_mode": True}
+    assert ClientControls().budget(base, goal)["max_tool_calls"] == 280
+    controls = ClientControls.parse({"max_iterations": 3, "max_tool_calls": 5})
+    assert controls.budget(base, goal) == {"max_steps": 3, "extra_slices": 0, "max_tool_calls": 5}
