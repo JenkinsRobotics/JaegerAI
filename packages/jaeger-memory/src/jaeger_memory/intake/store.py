@@ -135,8 +135,11 @@ class IntakeStore(_IntakeStoreQueriesMixin):
         rows = self._conn.execute("PRAGMA table_info(items_fts)").fetchall()
         return [str(r[1]) for r in rows]
 
-    def _sync_fts(self, conn: sqlite3.Connection, item_id: str, title: str, text: str, people: str = "") -> None:
-        conn.execute("DELETE FROM items_fts WHERE item_id = ?", (item_id,))
+    def _sync_fts(self, conn: sqlite3.Connection, item_id: str, title: str, text: str, people: str = "", *, fresh: bool = False) -> None:
+        # item_id is UNINDEXED in FTS5. A DELETE per new record scans the entire
+        # catalog. Only replace rows already present in the canonical ledger.
+        if not fresh:
+            conn.execute("DELETE FROM items_fts WHERE item_id = ?", (item_id,))
         cols = [str(r[1]) for r in conn.execute("PRAGMA table_info(items_fts)").fetchall()]
         if "people" in cols:
             conn.execute(
@@ -633,7 +636,7 @@ class IntakeStore(_IntakeStoreQueriesMixin):
                         )
                         updated += 1
                     item_ids.append(iid)
-                    self._sync_fts(conn, iid, clean_title, clean_text, _people_text(people_json))
+                    self._sync_fts(conn, iid, clean_title, clean_text, _people_text(people_json), fresh=existing is None)
                     if chash:
                         conn.execute("INSERT OR IGNORE INTO item_links (content_hash, item_id) VALUES (?, ?)", (chash, iid))
                 if inferred_source is not None and cursor is not None:

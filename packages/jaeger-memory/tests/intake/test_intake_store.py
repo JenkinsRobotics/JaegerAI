@@ -130,3 +130,18 @@ def test_fts_index_follows_item_updates(tmp_path: Path) -> None:
     store.upsert_item(_item(text="new wording only"))
     assert IntakeIndex(store).search("old wording") == []
     assert IntakeIndex(store).search("new wording")[0]["item_id"] == item_id
+
+
+def test_fresh_batch_avoids_fts_full_scan_and_update_replaces(tmp_path):
+    store = IntakeStore(state_dir=tmp_path)
+    statements = []
+    try:
+        store._conn.set_trace_callback(statements.append)
+        row = {"source": "documents", "source_id": "file1", "title": "fixture", "text": "firstword"}
+        store.commit_items(source="documents", items=[row], cursor={"n": 1})
+        assert not any("DELETE FROM items_fts WHERE" in q for q in statements)
+        store.commit_items(source="documents", items=[dict(row, text="secondword")], cursor={"n": 2})
+        assert not store.search("firstword")
+        assert len(store.search("secondword")) == 1
+    finally:
+        store.close()
