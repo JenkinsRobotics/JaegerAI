@@ -58,6 +58,18 @@
     z-index: 25;
   }
 
+  .nx-cover-model {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    text-align: start;
+    color: var(--ink-primary);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .nx-cover-ws-sheet:has(.nx-wt-popover) .nx-cover-model { display: none; }
+
   .nx-cover-ws-head {
     display: flex;
     align-items: center;

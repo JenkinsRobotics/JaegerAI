@@ -3,7 +3,7 @@ import { isIOSHost } from '../shell/iosBridge.ts';
 import { addDeviceInput, deviceActions } from '../shell/deviceActions.ts';
 import { modelTitle } from '../gateway/modelCatalog.ts';
 import { WorkspaceDock } from './WorkspaceDock.tsx';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useImperativeHandle, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Smartphone, AudioLines, ChevronDown, Mic, Plus, FileText, FolderOpen, Link, Check, ListPlus, CornerUpRight, Square, X } from 'lucide-react';
 import { ComposerLens, SendButton } from './ChatSurface.tsx';
 import { createPortal } from 'react-dom';
@@ -27,6 +27,7 @@ export type ComposerProps = {
   onDefault?: () => Promise<boolean>;
   onRefresh: () => Promise<void>;
   disabled?: boolean;
+  modelPicker?: RefObject<() => void>;
   focusRef?: RefObject<HTMLTextAreaElement>;
   onSend: (text: string, images: string[], inputId?: string) => Promise<boolean> | void;
   onStop: () => void;
@@ -99,7 +100,7 @@ const SLASH_COMMANDS: ReadonlyArray<SlashMenuItem> = [
   { token: '/help', label: '/help', hint: 'List all slash commands', immediate: true },
 ];
 
-export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, onRefresh, disabled, focusRef, onSend, onStop, holdSend = false, onPickModel, onOpenModels, onSetEffort, planBar, workspaceBar, commands = [], skills = [], onSetSessionMode, groupMembers = [], replyTo = null, onClearReplyTo }: ComposerProps) {
+export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, onRefresh, disabled, focusRef, modelPicker, onSend, onStop, holdSend = false, onPickModel, onOpenModels, onSetEffort, planBar, workspaceBar, commands = [], skills = [], onSetSessionMode, groupMembers = [], replyTo = null, onClearReplyTo }: ComposerProps) {
   const sid = state.sessionId;
   // BUG-015: restore this session's persisted queued messages on mount and on session switch.
   // Declared before the store subscription reads the draft so the first render already sees them.
@@ -150,6 +151,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
   const folder = useRef<HTMLInputElement>(null);
   const owned = useRef<HTMLTextAreaElement>(null);
   const popup = useRef<HTMLDivElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
   const anchor = useRef<HTMLButtonElement | null>(null);
   const textarea = focusRef ?? owned;
 
@@ -205,6 +207,12 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
       selectionEnd: el.selectionEnd ?? el.value.length,
     });
   }
+
+  useImperativeHandle(modelPicker, () => () => {
+    anchor.current = addButton.current;
+    void onOpenModels?.();
+    open('models');
+  });
 
   function close() { open(''); anchor.current?.focus({ preventScroll: true }); }
   function toggle(name: string, el: HTMLButtonElement) { anchor.current = el; open(menu === name ? '' : name); }
@@ -686,6 +694,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
       <ComposerLens agentName={agentName} textarea={textarea} voice={!!voice.mode} streaming={streaming}
         leading={
           <button
+            ref={addButton}
             className="nx-chat-icon-button nx-chat-composer-add"
             aria-label="Add files or options"
             title="Add files or options"

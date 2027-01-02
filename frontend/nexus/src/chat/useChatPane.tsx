@@ -61,6 +61,7 @@ export function useChatPane({ gateway: hostGateway, initialSessionId, controller
   const [coverWorkspaceOpen, setCoverWorkspaceOpen] = useState(false);
   const [diff, setSessionDiff] = useState<SessionDiffInfo | null>(null);
   const sessionDiff = diff?.sessionId === state.sessionId ? diff : null;
+  const modelPicker = useRef<(() => void) | null>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const openSetup = () => setDrawer('setup');
   function suggest(text: string) {
@@ -210,7 +211,7 @@ export function useChatPane({ gateway: hostGateway, initialSessionId, controller
     view, drawer, setDrawer, closeDrawer, suggest, openSetup, railOverlay, initialRequest,
     help, setHelp, rewindOpen, setRewindOpen, rewindCheckpointId, setRewindCheckpointId,
     tasksOpen, setTasksOpen, reviewOpen, setReviewOpen, contextOpen, setContextOpen,
-    coverWorkspaceOpen, setCoverWorkspaceOpen, sessionDiff, setSessionDiff,
+    modelPicker, coverWorkspaceOpen, setCoverWorkspaceOpen, sessionDiff, setSessionDiff,
     splitOpen, setSplitOpen, splitSecondarySessionId, isSplitChild, onCloseSplit,
     leftOpen, rightOpen, toggleLeft, toggleRight, leftControl, rightControl,
     handleOpenReview, handlePopOutCode, livePlan, services, group, setup,

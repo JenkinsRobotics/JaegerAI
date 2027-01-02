@@ -66,6 +66,7 @@ export function PaneConversation({ pane }: { pane: ChatPane }) {
     <Composer
       agentName={activeAgentName}
       focusRef={composer}
+      modelPicker={pane.modelPicker}
       simple={simple}
       api={controller.gateway.composer}
       onRefresh={() => controller.refreshModels(true)}

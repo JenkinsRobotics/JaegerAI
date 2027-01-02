@@ -1,5 +1,6 @@
 import { PanelActions } from '../layout-editor/PanelActions.tsx';
 import { Columns2, Folder, X } from 'lucide-react';
+import { currentModel } from './Composer.tsx';
 import { ChatTabs } from './ChatTabs.tsx';
 import { WorkspaceWorktreeBar } from './WorkspaceWorktreeBar.tsx';
 import { ContextMeter } from './ContextMeter.tsx';
@@ -39,6 +40,13 @@ export function PaneHeader({ pane }: { pane: ChatPane }) {
             <X size={15} />
           </button>
         </div>
+        <button type="button" className="nx-cover-model" aria-label="Change chat model"
+          aria-haspopup="dialog" onClick={() => {
+            setCoverWorkspaceOpen(false);
+            pane.modelPicker.current?.();
+          }}>
+          Model · {currentModel(state.models, state.routing)}
+        </button>
         <WorkspaceWorktreeBar
           gateway={gateway}
           sessionId={state.sessionId}
