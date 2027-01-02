@@ -168,18 +168,26 @@ def _extract_tool_names(tool_calls: Sequence[Any]) -> list[str]:
     return names
 
 
-def _extract_failed_tools(tool_calls: Sequence[Any]) -> list[str]:
-    failed: list[str] = []
+def _tool_failures(tool_calls: Sequence[Any]) -> tuple[list[str], bool]:
+    """Keep raw names local: distinct private tools share a redacted label."""
+    failed: dict[str, None] = {}
+    unresolved: set[str] = set()
     for tc in tool_calls:
         if isinstance(tc, Mapping):
-            err = tc.get("error") or tc.get("ok") is False or (tc.get("status") == "failed")
-            name = str(tc.get("tool") or tc.get("name") or "").strip()
+            name = tc.get("tool") or tc.get("name")
+            status, ok, error = tc.get("status"), tc.get("ok"), tc.get("error")
         else:
-            err = getattr(tc, "error", None) or (getattr(tc, "status", None) == "failed")
-            name = str(getattr(tc, "tool", None) or getattr(tc, "name", None) or "").strip()
-        if err and name:
-            failed.append(_general_tool(name))
-    return list(dict.fromkeys(failed))
+            name = getattr(tc, "tool", None) or getattr(tc, "name", None)
+            status = getattr(tc, "status", None)
+            ok, error = getattr(tc, "ok", None), getattr(tc, "error", None)
+        name = str(name or "").strip()
+        status = str(status or "").lower()
+        if error or ok is False or status in _FAILURE_VERDICTS:
+            failed[_general_tool(name)] = None
+            unresolved.add(name)
+        elif name and (ok is True or status in {"completed", "complete", "success", "succeeded", "ok"}):
+            unresolved.discard(name)
+    return list(failed), bool(unresolved)
 
 
 def is_owner_correction(prompt: str) -> bool:
@@ -515,13 +523,15 @@ class PostTaskReflector:
         raw_calls = result.get("tool_calls") or ()
         tool_names = _extract_tool_names(raw_calls)
         unique_tools = list(dict.fromkeys(tool_names))
-        failed_tools = _extract_failed_tools(raw_calls)
+        failed_tools, unresolved = _tool_failures(raw_calls)
         clean_prompt = " ".join((prompt or "").split())[:180]
         slug = _slugify(" ".join(unique_tools))
 
-        # A run that ended with verdict='complete' after recovering from earlier tool errors
-        # is a high-value *recovered workflow* (like Hermes skill refinement), NOT a pure failure.
-        recovered_from_errors = verdict in {"complete", "completed"} and not result.get("error") and bool(failed_tools)
+        # A turn verdict alone cannot establish that a failed tool recovered.
+        recovered_from_errors = (
+            verdict in {"complete", "completed"} and not result.get("error")
+            and bool(failed_tools) and not unresolved
+        )
         is_failure = (verdict in _FAILURE_VERDICTS or bool(result.get("error"))) or (
             bool(failed_tools) and not recovered_from_errors
         )
@@ -573,7 +583,7 @@ class PostTaskReflector:
         elif clean_prompt:
             lesson_kind = "workflow_reflection"
             recovery_note = (
-                f" Recovered cleanly after earlier errors in ({', '.join(failed_tools[:4])})."
+                f" Later successful calls after errors in ({', '.join(failed_tools[:4])})."
                 if recovered_from_errors
                 else ""
             )
