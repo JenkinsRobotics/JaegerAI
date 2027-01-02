@@ -29,3 +29,8 @@ test('the Duo composer stays inside a document pan plus visual viewport pan', ()
   }
   assert.equal(keyboardPageTop(0, -5), 0);
 });
+
+test('stale keyboard pan cannot collapse the composer as the viewport expands', () => {
+  assert.deepEqual(typingRect(678,678,678,372,372,true), {top:0,height:306});
+  assert.deepEqual(typingRect(678,678,600,372,0,true), null);
+});

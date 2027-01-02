@@ -4,7 +4,8 @@ export function typingRect(layout: number, resting: number, visual: number, offs
   const resized = Math.max(0, resting - layout);
   if (!native && layout - visual <= 100 && !(editing && resized > 100)) return null;
   const remaining = Math.max(0, native - resized);
-  const top = Math.max(0, Math.min(layout - 1, offset));
+  // During dismissal WebKit may retain the previous pan for one frame.
+  const top = Math.max(0, Math.min(layout - visual, offset));
   const height = Math.max(1, Math.min(visual, layout - top, layout - remaining));
   return {top, height};
 }
@@ -28,7 +29,21 @@ export function observeKeyboard(setOpen: (open: boolean) => void) {
     style.removeProperty('--jg-typing-top');
     style.removeProperty('--jg-typing-page-top');
   }
-  function measure() {
+  let frame = 0;
+  let aligning = false;
+  function alignPage(open: boolean) {
+    if (root.dataset.jaegerHost !== 'ios' || (!open && !aligning)) return;
+    aligning = open;
+    // WKWebView scrolls the page to reveal the caret after the keyboard
+    // transition. Only nested views (history, input, sheets) own scrolling.
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      if (vv && Math.abs(vv.scale - 1) > 0.01) return;
+      if (window.scrollY) window.scrollTo({top: 0, behavior: 'instant'});
+      if (open) measure(false);
+    });
+  }
+  function measure(event?: Event | false) {
     if (vv && Math.abs(vv.scale - 1) > 0.01) return;
     const layout = window.innerHeight;
     const visual = vv?.height ?? layout;
@@ -47,6 +62,7 @@ export function observeKeyboard(setOpen: (open: boolean) => void) {
       style.setProperty('--jg-typing-page-top', keyboardPageTop(rect.top, window.scrollY) + 'px');
       style.setProperty('--jg-typing-height', rect.height + 'px');
     } else reset();
+    if (event !== false) alignPage(!!rect);
     setOpen(!!rect);
   }
   function keyboard(event: Event) {
@@ -66,6 +82,7 @@ export function observeKeyboard(setOpen: (open: boolean) => void) {
   window.addEventListener('jaeger:ios-keyboard', keyboard, options);
   measure();
   return () => {
+    cancelAnimationFrame(frame);
     listeners.abort();
     reset();
   };

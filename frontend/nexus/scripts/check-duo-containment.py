@@ -522,6 +522,17 @@ def check_cover_keyboard(page, vp: dict, failures: list[str]) -> None:
           vv.dispatchEvent(new Event("resize"));
           vv.dispatchEvent(new Event("scroll"));
         }""", [visual, top, native])
+        if label == "both" and vp["safe"].get("ios"):
+            # Recreate the late document scroll separately from visual viewport pan.
+            page.evaluate("""() => {
+              document.documentElement.style.minHeight = (innerHeight + 120) + 'px';
+              window.scrollTo(0, 90);
+              if (scrollY < 1) throw Error("document pan fixture did not scroll");
+            }""")
+            page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+            if page.evaluate("window.scrollY"):
+                failures.append(f"[G9] {vp['id']} document still needs manual realignment")
+            page.evaluate("document.documentElement.style.removeProperty('min-height')")
         box.press("x")
         draft += "x"
         page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
