@@ -17,6 +17,10 @@ The ten optional workflows below start off on a fresh profile. If you used these
 | Minecraft | Game client, cooperative actions and idle hooks |
 | Worldview | Session-scoped event, map and layer controls using the existing fixture-backed service |
 
+## Rehearse a presenter
+
+Install **Avatar Production Studio** from **Market** and enable it in **Settings → Plugins**. Open **Home**, choose a local VRM model from the character switcher and select **Preview presenter**. The rehearsal uses local speech with timed expressions and gestures. **Stop preview** ends the take. A linked session can also direct the active presenter with `avatar_perform`. Check the selected model’s terms before using it on a monetized channel.
+
 ## Make an original video
 
 1. Install **YouTube Director** for audiovisual study, edit planning and drafts. Tell the agent which part of a reference to study. Check the reported coverage and visual observations. Use your own footage and commentary. **Generative Studio** is a separate opt-in for local thumbnail and storyboard images with a cached model.

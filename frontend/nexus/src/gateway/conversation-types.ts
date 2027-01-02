@@ -235,6 +235,7 @@ export type GroupPresetEntry = {
 };
 
 export type GatewayEvent =
+  | { type: 'avatar.action'; sessionId: string; seq: number; payload: Record<string, unknown> }
   | { type: 'connection'; state: 'connecting' | 'open' | 'closed' }
   | { type: 'history'; messages: HistoryMessage[]; continuing?: boolean }
   | { type: 'message.delta'; channel: 'answer' | 'reasoning'; delta: string; requestId: string }

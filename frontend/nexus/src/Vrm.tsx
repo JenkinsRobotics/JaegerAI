@@ -3,6 +3,7 @@
 // universal .vrma & Mixamo .fbx clip retargeting via VrmChar.playClip().
 import { useEffect, useRef, useState } from 'react';
 import { AvatarPerformanceDriver, type AvatarAction, type AvatarAffectEvent } from './avatarDriver.ts';
+import { rehearsalCue } from './avatar-home/presenter.ts';
 import { VrmChar } from './vrm/render-vrm.js';
 import type { Face } from './gateway/agent.ts';
 import type { LiveVowels, Playing } from './voice.ts';
@@ -17,6 +18,7 @@ export function Vrm({
   playing,
   action,
   affect,
+  rehearsal = false,
   maxFps = 30,
 }: {
   face: Face;
@@ -26,6 +28,7 @@ export function Vrm({
   playing: () => Playing | null;
   action?: AvatarAction | null;
   affect?: AvatarAffectEvent | null;
+  rehearsal?: boolean;
   maxFps?: number;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
@@ -34,6 +37,8 @@ export function Vrm({
   const actionNow = useRef<AvatarAction | null>(action ?? null);
   const affectNow = useRef<AvatarAffectEvent | null>(affect ?? null);
   const fpsNow = useRef(maxFps);
+  const audio = useRef({ playing, level, vowels, rehearsal });
+  audio.current = { playing, level, vowels, rehearsal };
   const [attempt, retry] = useState(0);
   const [note, setNote] = useState('Loading…');
   moodNow.current = mood;
@@ -53,10 +58,14 @@ export function Vrm({
       stopClip?: (fadeOut?: number) => void;
     };
     const driver = new AvatarPerformanceDriver(face.id);
+    let lastRehearsal = false;
     let disposed = false;
     setNote('Loading…');
     ch.onProgress = (p: number) => !disposed && setNote(`Loading ${Math.round(p * 100)}%`);
-    ch.loaded.then(() => { if (!disposed) setNote(''); }, () => {
+    ch.loaded.then(() => {
+      if (!disposed) setNote('');
+      else ch.dispose();
+    }, () => {
       if (!disposed) setNote('Could not load ' + face.name + '. Check the installed avatar pack.');
     });
 
@@ -87,7 +96,13 @@ export function Vrm({
       const t = ms / 1000;
       const dt = last < 0 ? 0 : Math.min(0.05, t - last);
       last = t;
-      const act = actionNow.current;
+      const source = audio.current;
+      const clip = source.playing();
+      if (lastRehearsal !== source.rehearsal) {
+        lastRehearsal = source.rehearsal;
+        driver.resetPerformance(actionNow.current?.id);
+      }
+      const act = source.rehearsal && clip ? rehearsalCue(clip.t, clip.track.dur) : actionNow.current;
       if (act && act.id !== seenClipActionId && act.clip) {
         seenClipActionId = act.id;
         if (act.clip === 'stop') ch.stopClip?.();
@@ -95,9 +110,9 @@ export function Vrm({
       }
       driver.step({
         mood: moodNow.current,
-        playing: playing(),
-        level: level ? level() : 0,
-        vowels: vowels ? vowels() : null,
+        playing: clip,
+        level: source.level?.() ?? 0,
+        vowels: source.vowels?.() ?? null,
         action: act,
         affect: affectNow.current,
       }, dt);
@@ -112,10 +127,10 @@ export function Vrm({
       cancelAnimationFrame(raf);
       host.removeEventListener('pointermove', onMove);
       host.removeEventListener('pointerleave', onLeave);
-      try { ch.gbuf?.dispose(); ch.shadow?.dispose(); ch.r.dispose(); } catch { /* ignore */ }
+      ch.dispose();
       el.replaceChildren();
     };
-  }, [face.model, face.name, level, vowels, playing, attempt]);
+  }, [face.model, face.name, face.id, attempt]);
 
   return (
     <div className="face vrm" ref={wrap}>

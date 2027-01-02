@@ -10,7 +10,7 @@ import type { LiveVowels, Playing } from './voice.ts';
 const LOOKAHEAD = 0.05;
 type Cues = { emph: { t: number; s: number }[]; pauses: number[] };
 
-export type AvatarAction = { id: number; move?: string; gesture?: string; emotion?: string; clip?: string };
+export type AvatarAction = { id: number; move?: string; gesture?: string; emotion?: string; clip?: string; pose?: { yaw: number; pitch: number; roll: number } };
 export type AvatarAffectEvent = AffectStimulus & { id: number };
 
 export interface AvatarDriverInput {
@@ -70,7 +70,7 @@ export interface AvatarRigFrame {
 export class AvatarPerformanceDriver {
   readonly rig = new Rig();
   readonly affectEngine: AffectEngine;
-  private shownEmotion = '';
+  private directedUntil = 0;
   private seenActionId = 0;
   private seenAffectId = 0;
   private said = { id: -1, iE: 0, iP: 0 };
@@ -81,6 +81,17 @@ export class AvatarPerformanceDriver {
 
   lookAt(nx: number, ny: number): void {
     this.rig.look(nx, ny);
+  }
+
+  resetPerformance(lastActionId = 0): void {
+    this.seenActionId = lastActionId;
+    this.said = { id: -1, iE: 0, iP: 0 };
+    this.directedUntil = 0;
+    this.rig.stopMove();
+    this.rig.gestures = [];
+    this.rig.speechAccent = 0;
+    this.rig.nextAccent = 0;
+    this.rig.phrase = 0;
   }
 
   releaseLook(): void {
@@ -96,22 +107,21 @@ export class AvatarPerformanceDriver {
       this.affectEngine.applyStimulus(affect);
     }
 
+    rig.directedPose = action?.pose ?? null;
     if (action && action.id !== this.seenActionId) {
       this.seenActionId = action.id;
-      if (action.emotion && action.emotion in EMOTIONS) {
-        this.shownEmotion = action.emotion;
+      if (action.emotion && Object.hasOwn(EMOTIONS, action.emotion)) {
         rig.setEmotion(action.emotion);
-        rig.relaxIn(4.5);
+        this.directedUntil = rig.t + (['surprised', 'scared'].includes(action.emotion) ? 1.2 : 4.5);
       }
       if (action.move) rig.move(action.move);
       if (action.gesture) rig.gesture(action.gesture);
     }
 
-    const emotion = mood in EMOTIONS && mood !== 'listening' ? mood : 'neutral';
-    if (emotion !== this.shownEmotion) {
-      this.shownEmotion = emotion;
-      rig.setEmotion(emotion);
-    }
+    const emotion = mood === 'happy' || mood === 'warm' ? 'joy'
+      : mood === 'focused' || mood === 'working' ? 'thinking'
+      : Object.hasOwn(EMOTIONS, mood) && mood !== 'listening' ? mood : 'neutral';
+    if (rig.t >= this.directedUntil && rig.emotion !== emotion) rig.setEmotion(emotion);
     if (mood === 'listening') rig.listen();
     const liveV = input.vowels && input.vowels.energy > 0.03 ? input.vowels : null;
     const activeMode: 'idle' | 'thinking' | 'speaking' | 'listening' =
@@ -131,7 +141,7 @@ export class AvatarPerformanceDriver {
       const at = playing.t + LOOKAHEAD;
       if (playing.id !== this.said.id) this.said = { id: playing.id, iE: 0, iP: 0 };
       rig.voice = sampleTrack(playing.track, at);
-      rig.liveVowels = null;
+      rig.liveVowels = rig.voice?.vowels || !rig.voice?.energy ? null : liveV;
       rig.rms = 0;
       while (this.said.iE < tr.emph.length && tr.emph[this.said.iE].t <= at + 0.03) {
         rig.emphasis(tr.emph[this.said.iE++].s);

@@ -213,6 +213,12 @@
     overflow: hidden;
   }
 
+  .face.vrm > .vrm-box {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+  }
+
   .jg-avatar-slate-stage > .face canvas {
     width: 100%;
     height: 100%;

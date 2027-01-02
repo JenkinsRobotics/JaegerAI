@@ -186,6 +186,20 @@ export function sampleTrack(tr, t) {
   const out = { open: at(tr.open), wide: at(tr.wide), round: at(tr.round), teeth: at(tr.teeth), energy: at(tr.energy), pitch: at(tr.pitch),
     shut: tr.shut ? at(tr.shut) : 0, tuck: tr.tuck ? at(tr.tuck) : 0 };
   if (tr.vowels) out.vowels = { aa: at(tr.vowels.aa), ee: at(tr.vowels.ee), ih: at(tr.vowels.ih), oh: at(tr.vowels.oh), ou: at(tr.vowels.ou) };
+  // Raw PCM has no timed phonemes. Resolve the formant analysis into distinct mouth
+  // shapes, leaving exact viseme tracks (including deliberate closures) untouched.
+  else {
+    const gate = sat((out.energy - 0.045) * 5);
+    const aperture = sat(out.open * 1.65);
+    const front = sat(out.wide), back = sat(out.round);
+    out.vowels = {
+      aa: aperture * (1 - back) * (1 - front) * gate,
+      ee: front * (0.35 + aperture * 0.65) * gate,
+      ih: Math.max(out.teeth * 0.7, front * (1 - aperture) * 0.75) * gate,
+      oh: back * aperture * gate,
+      ou: back * (1 - aperture * 0.8) * gate,
+    };
+  }
   if (tr.brow) out.brow = at(tr.brow);
   if (tr.nod) out.nod = at(tr.nod);
   return out;
