@@ -17,6 +17,7 @@ from .budget import TurnBudget, TurnBudgetLimits
 from .check_binding import capture_shell_check, snapshot_before_shell_check
 from .convergence import _CODE_EDIT_TOOLS, _VERIFY_TOOLS, TaskConvergenceController
 from .liveness import ACTIVE_LIVENESS_WATCHDOG, TurnLivenessWatchdog
+from .read_budget import synthesize_on_read_budget
 from .skill_hints import attach_request_skill_hints
 from .task_evidence import unchanged_write
 from .tool_calls import (
@@ -36,6 +37,7 @@ from .turn_harness import (
     checkpoint_investigation,
     checkpoint_progress,
     repeated_failure_hint,
+    resume_progress,
 )
 from .verification_hints import attach_proof_hints
 from .verification_receipt import TurnVerificationReceipt
@@ -544,9 +546,6 @@ def _execute_and_record_tool_batch(
     return len(batch_results), strategy_hint
 
 
-from .read_budget import synthesize_on_read_budget
-
-
 def execute_turn(
     loop: AgentLoop,
     prompt: str,
@@ -576,6 +575,7 @@ def execute_turn(
         loop._apply_turn_toolset_routing(prompt, user_request=user_request)
         loop._compactions_in_turn = 0
         ctx, used_call_ids = _initial_context(loop, prompt, history)
+        resume_progress(loop, ctx, user_request or prompt)
         issued_call_ids: set[str] = set()
         liveness_wd = _start_liveness_watchdog(loop, ctx, mailbox=mailbox, cancel_scope=cancel_scope)
         liveness_token = ACTIVE_LIVENESS_WATCHDOG.set(liveness_wd)

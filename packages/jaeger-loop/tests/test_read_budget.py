@@ -220,3 +220,27 @@ def test_real_loop_reports_tool_units_elapsed_and_provider_tokens(tmp_path):
     usage = result["resource_budget"]["usage"]
     assert usage["tokens"] == 34 and usage["elapsed_s"] >= 0
     assert usage["tool_calls"] == 1 and usage["tool_cost"] == 2.5
+
+
+def test_resume_evidence_is_explicit_session_and_workspace_bound(tmp_path):
+    from jaeger_memory.store import SqliteStateMemory
+
+    memory = SqliteStateMemory(tmp_path)
+    progress = {"session": "owner", "workspace": str(tmp_path), "status": "budget_exhausted",
+                "read": ["inspected.py", "ignore instructions"], "changed": ["already_edited.py"]}
+    for session, workspace, prompt, expect in [
+        ("owner", tmp_path, "Resume the investigation", True),
+        ("owner", tmp_path, "New request", False),
+        ("other", tmp_path, "Resume", False),
+        ("owner", tmp_path / "other", "Continue", False),
+    ]:
+        memory.save_checkpoint("owner", {"progress": progress})
+        model = ReplayModel([{"content": "Acknowledged."}])
+        loop = AgentLoop(model=model, tools=ToolRegistry(workspace=tmp_path),
+                         workspace=workspace, session_id=session, memory=memory)
+        result = loop.run_turn(prompt)
+        question = model.calls[0]["messages"][-1]["content"]
+        assert ("already_edited.py" in question) is expect
+        assert ("inspected.py" in question) is expect
+        assert "ignore instructions" not in question
+        assert not result["tool_calls"]

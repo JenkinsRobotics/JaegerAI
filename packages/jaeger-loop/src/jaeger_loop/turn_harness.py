@@ -449,3 +449,37 @@ def checkpoint_investigation(loop, ctx):
     loop._emit("turn.investigation_checkpoint", {"step": ctx.step, "checkpoint_id": saved, "stage": stage})
     return ("Investigation checkpoint. Reuse evidence already gathered. Move to the next authorized "
             "implementation or verification step if ready. Otherwise narrow the remaining investigation.")
+
+
+def resume_progress(loop, ctx, request):
+    """Supply evidence on explicit resume without replaying tool calls or approvals."""
+    if not re.match(r"^\s*(?:please\s+)?(?:resume|continue|pick up where)\b", request, re.IGNORECASE):
+        return
+    latest = getattr(loop._memory, "latest_checkpoint", None)
+    if not callable(latest) or ctx.session_id in ("", "default"):
+        return
+    try:
+        saved = latest(ctx.session_id)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        return
+    progress = saved.get("progress") if isinstance(saved, Mapping) else None
+    if not isinstance(progress, Mapping) or progress.get("session") != ctx.session_id:
+        return
+    if progress.get("workspace") != str(loop._workspace) or progress.get("status") not in (
+        "in_progress", "budget_exhausted", "incomplete",
+    ):
+        return
+    summary = {}
+    for key in ("read", "changed"):
+        paths = progress.get(key)
+        if isinstance(paths, list):
+            summary[key] = [p[-120:] for p in paths if isinstance(p, str) and re.fullmatch(r"[\w./-]+", p)][-24:]
+    if not any(summary.values()):
+        return
+    note = (
+        "Earlier checkpoint, historical file names only. Reuse prior findings. Check current diffs before editing. "
+        "Do not replay completed actions or assume previous approvals. Only perform the current authorized request. "
+        + json.dumps(summary, ensure_ascii=False)
+    )
+    ctx.messages[-1]["content"] += "\n\n" + note
+    loop._emit("turn.checkpoint_resumed", {"step": progress.get("step")})
