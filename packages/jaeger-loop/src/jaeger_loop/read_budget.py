@@ -246,23 +246,14 @@ def synthesize_on_read_budget(loop: Any, ctx: Any, state: Any, prompt: str, step
     content = state.summarize(synth)
     if content == "":
         content = state.recover_empty(prompt)
-    if not content:
-        # Model ignored tools=[] and still proposed a tool call; build a grounded summary from tool outputs.
-        snippets = [
-            str(m.get("content") or "").strip().splitlines()[0][:160]
-            for m in ctx.messages
-            if m.get("role") == "tool"
-            and m.get("name") in FILE_READ_TOOLS
-            and not str(m.get("content") or "").startswith("ERROR:")
-            and str(m.get("content") or "").strip()
-        ]
-        excerpt = "; ".join(snippets[-3:]) if snippets else "prior read outputs in context"
-        content = (
-            f"Stopped further file reads ({refusal_reason}). "
-            f"Evidence gathered before the cap: {excerpt}"
-        )
+    paused = not content
+    if paused:
+        from .turn_harness import format_budget_exhausted_fallback
+
+        loop._emit("turn.budget_exhausted", {"steps": step, "tool_calls": len(ctx.tool_history), "reason": "read_limit"})
+        content = format_budget_exhausted_fallback(ctx, state.receipt, limit_label="file read limit")
     ctx.messages.append({"role": "assistant", "content": content})
-    return state.finish(content, step, checkpoint=True)
+    return state.finish(content, step, budget=paused, checkpoint=True)
 
 
 __all__ = [
