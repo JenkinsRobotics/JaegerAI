@@ -114,7 +114,7 @@ jobs:
           python -m pip install "coverage>=7.6"
       - name: Run critical Python checks and Stage 0 gates
         run: |
-          STANDALONE_SRC_PATHS="$(python -B scripts/discover_packages.py --src-paths --include-root)"
+          STANDALONE_SRC_PATHS="$(python -B scripts/discover_packages.py --src-paths --abs --include-root)"
           ruff check --no-cache --select E9,F63,F7,F82 .
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/check_health.py
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/check_licenses.py --scan-env
@@ -127,7 +127,7 @@ jobs:
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/refresh_api_registry.py --check
       - name: Run standalone package, layering, E2E, and hygiene tests (with single-pass flake check)
         run: |
-          STANDALONE_SRC_PATHS="$(python -B scripts/discover_packages.py --src-paths --include-root)"
+          STANDALONE_SRC_PATHS="$(python -B scripts/discover_packages.py --src-paths --abs --include-root)"
           mapfile -t PKG_TEST_PATHS < <(python -B scripts/discover_packages.py --test-paths --no-extra)
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/run_pytest_with_flake_check.py \
             --cache-dir "$RUNNER_TEMP/pytest-cache-${{ matrix.python }}" \
@@ -144,7 +144,7 @@ jobs:
       - name: Measure core package coverage with 65% floor
         if: matrix.python == '3.12'
         run: |
-          STANDALONE_SRC_PATHS="$(python -B scripts/discover_packages.py --src-paths --include-root)"
+          STANDALONE_SRC_PATHS="$(python -B scripts/discover_packages.py --src-paths --abs --include-root)"
           mkdir -p "$RUNNER_TEMP/coverage"
           COV_SOURCES="packages/jaeger-contracts/src,packages/jaeger-events/src,packages/jaeger-loop/src,packages/jaeger-reliability/src,packages/jaeger-status/src,packages/jaeger-authority/src,packages/jaeger-tools/src"
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B -m coverage run \
@@ -173,7 +173,7 @@ jobs:
         run: JAEGER_VENV="$(dirname "$(dirname "$(command -v python)")")" bash scripts/verify.sh voice
       - name: Run isolated live production verification gate
         run: |
-          STANDALONE_SRC_PATHS="$(python -B scripts/discover_packages.py --src-paths --include-root)"
+          STANDALONE_SRC_PATHS="$(python -B scripts/discover_packages.py --src-paths --abs --include-root)"
           PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/verify_live.py --isolated --skip-browser --json
       - uses: actions/setup-node@v7
         if: matrix.python == '3.12'
@@ -221,7 +221,7 @@ jobs:
       - name: Verify cross-platform installer dry-run and core tool/hygiene suites
         shell: bash
         run: |
-          STANDALONE_SRC="$(python -B scripts/discover_packages.py --src-paths --include-root)"
+          STANDALONE_SRC="$(python -B scripts/discover_packages.py --src-paths --abs --include-root)"
           PYTHONPATH="${STANDALONE_SRC}" python -B -m pytest -q --no-header -p no:cacheprovider \
             packages/jaeger-contracts/tests \
             packages/jaeger-tools/tests \

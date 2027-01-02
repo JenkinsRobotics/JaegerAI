@@ -292,7 +292,7 @@ class WorktreeManager:
         if not match:
             return None
         names = (match[1] or "").split()
-        if any(Path(name).is_absolute() or ".." in Path(name).parts for name in names):
+        if any(Path(name).anchor or ".." in Path(name).parts for name in names):
             raise ValueError("Expected paths inside the worker checkout.")
         _, wt, _ = self._owned(path, None)
         return _git(["--literal-pathspecs", *_DIFF, "--", *names], cwd=wt)

@@ -35,7 +35,11 @@ class _FakeModel:
         return kwargs
 
 
-def test_rtdetr_constants_and_detect_filters_indoor_false_positives() -> None:
+def test_rtdetr_constants_and_detect_filters_indoor_false_positives(monkeypatch) -> None:
+    import sys
+    from contextlib import nullcontext
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(no_grad=nullcontext))
     assert RTDETR_MODEL_ID == "PekingU/rtdetr_v2_r18vd"
     assert len(RTDETR_REVISION) == 40
     det = RtDetrObjectDetector(

@@ -254,8 +254,9 @@ def _communicate_with_liveness(
                 proc.wait(timeout=min(0.2, max(0.01, rem)))
     finally:
         if cancelled or timed_out or proc.poll() is None:
-            with suppress(ProcessLookupError, PermissionError, OSError):
-                os.killpg(proc.pid, signal.SIGKILL)
+            if hasattr(os, "killpg"):
+                with suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
             with suppress(OSError):
                 proc.kill()
             with suppress(subprocess.TimeoutExpired, OSError):
@@ -287,8 +288,9 @@ def run_workspace_command(
             )
         finally:
             # A redirected background job can still be alive after its parent exits.
-            with suppress(ProcessLookupError, PermissionError, OSError):
-                os.killpg(proc.pid, signal.SIGKILL)
+            if hasattr(os, "killpg"):
+                with suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
         if cancelled:
             raise InterruptedError("Process cancelled before completion.")
         return _command_text(subprocess.CompletedProcess(argv, proc.returncode or 0, stdout, stderr), receipt)

@@ -142,7 +142,7 @@ async def test_settings_one_switch_for_studio(tmp_path, monkeypatch):
                 },
             )["ok"]
             assert rt.tools.execute("youtube_research", {"action": "library"}).ok
-            monkeypatch.setattr(rt.browser_manager, "ensure_client", object)
+            monkeypatch.setattr(rt.youtube_browser_manager, "ensure_client", object)
             browser = youtube_browse_session(rt)
             assert not browser.stopped
             stale = scoped.get_spec("youtube_studio")

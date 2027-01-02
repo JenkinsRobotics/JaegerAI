@@ -1,4 +1,5 @@
 import json
+import os
 import plistlib
 
 import pytest
@@ -63,7 +64,8 @@ def test_private_receipts_public_report_and_launch_job(tmp_path):
     row = device()
     renew.save(tmp_path / "private.json", [row])
     assert json.loads((tmp_path / "private.json").read_text()) == [row]
-    assert (tmp_path / "private.json").stat().st_mode & 0o077 == 0
+    if os.name == "posix":
+        assert (tmp_path / "private.json").stat().st_mode & 0o077 == 0
     text = renew.report([row], NOW)
     assert (
         "private" not in text

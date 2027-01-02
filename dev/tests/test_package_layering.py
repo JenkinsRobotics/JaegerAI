@@ -25,11 +25,11 @@ def _discover_standalone_package_src_roots() -> list[str]:
         src_dir = pkg_dir / "src"
         flat_dir = pkg_dir / pkg_dir.name.replace("-", "_")
         if src_dir.is_dir():
-            roots.append(str(src_dir.relative_to(REPO)))
+            roots.append(src_dir.relative_to(REPO).as_posix())
         elif flat_dir.is_dir():
-            roots.append(str(flat_dir.relative_to(REPO)))
+            roots.append(flat_dir.relative_to(REPO).as_posix())
         elif pkg_dir.name in NON_PYTHON_ASSET_PACKAGES:
-            roots.append(str(pkg_dir.relative_to(REPO)))
+            roots.append(pkg_dir.relative_to(REPO).as_posix())
     return roots
 
 

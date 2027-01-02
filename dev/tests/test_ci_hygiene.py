@@ -55,6 +55,12 @@ def test_all_packages_covered_by_verify_and_ci() -> None:
         for p in (REPO_ROOT / "packages").glob("jaeger-*/src")
         if p.is_dir()
     )
+    expected_src.extend(
+        p.relative_to(REPO_ROOT).as_posix()
+        for p in (REPO_ROOT / "packages").glob("jaeger-*")
+        if not (p / "src").is_dir() and (p / p.name.replace("-", "_") / "__init__.py").is_file()
+    )
+    expected_src.sort()
     expected_tests = sorted(
         p.relative_to(REPO_ROOT).as_posix()
         for p in (REPO_ROOT / "packages").glob("jaeger-*/tests")
