@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from jaeger_memory.intake.readers import files as files_mod
 from jaeger_memory.intake.readers.base import SourceUnavailable
 from jaeger_memory.intake.readers.cloud import CloudReader, expand_cloud_roots
@@ -145,3 +144,37 @@ def test_cloud_roots_expand_from_home_patterns(tmp_path: Path, monkeypatch) -> N
 def test_duplicate_root_names_are_rejected(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         CloudReader("icloud", [tmp_path / "same", tmp_path / "nested" / "same"])
+
+
+@pytest.mark.parametrize("name", ["nas_personal", "nas_robotics", "gdrive", "icloud", "onedrive"])
+def test_scheduled_tree_roundtrip(name, tmp_path):
+    from jaeger_memory.intake.readers import CloudReader, NasReader, ScheduledTreeReader
+
+    root = tmp_path / name
+    scanner = NasReader(name, root) if name.startswith("nas_") else CloudReader(name, [root])
+    reader = ScheduledTreeReader(scanner)
+    assert reader.probe() == "unavailable"
+    root.mkdir()
+    for title in ("one", "two"):
+        (root / f"{title}.txt").write_text(f"silica {title}")
+    assert reader.probe() == "ok"
+    page = reader.read(cursor=reader.init_cursor("live"), limit=1)
+    assert len(page.items) == 1 and page.has_more
+    second = reader.read(cursor=page.next_cursor, limit=1)
+    assert len(second.items) == 1
+    assert page.items[0]["source_id"] != second.items[0]["source_id"]
+    for item in page.items + second.items:
+        assert item["source"] == name and item["lane"] == "live"
+        assert item["link"].startswith("file:") and "silica" in item["text"]
+
+
+def test_explicit_roots_bind_all_six_without_discovery(monkeypatch, tmp_path):
+    from jaeger_memory.intake.readers import default_readers
+
+    for name in ("NAS_PERSONAL", "NAS_ROBOTICS", "GDRIVE", "ICLOUD", "ONEDRIVE", "CHAT"):
+        monkeypatch.setenv(f"JAEGER_INTAKE_{name}_ROOT", str(tmp_path / name))
+    monkeypatch.setenv("JAEGER_INTAKE_CHAT_TOOL", "codex")
+    readers = default_readers()
+    assert len(readers) == 14
+    assert readers["ai_chats"].source == "ai_chats"
+    assert not any(tmp_path.iterdir())

@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from .ai_chats import AIChatReader
+import os
+from pathlib import Path
+from typing import Any
+
+from .ai_chats import AIChatReader, ScheduledChatReader
 from .base import (
     SQLITE_SIDECARS,
     Batch,
@@ -12,14 +16,14 @@ from .base import (
     PermissionDenied,
     PollReport,
     RawItem,
-    ReadOnlyViolation,
     Reader,
     ReaderError,
     ReaderState,
-    SQLiteSnapshot,
+    ReadOnlyViolation,
     ScanResult,
     SourceReader,
     SourceUnavailable,
+    SQLiteSnapshot,
     Stats,
     assert_readonly_mode,
     connect_readonly,
@@ -53,9 +57,100 @@ from .notes import NotesReader
 from .reminders import RemindersReader
 
 
+class ScheduledTreeReader:
+    def __init__(self, scanner: Any):
+        source = getattr(scanner, "source", None)
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError("Invalid scanner source")
+        self._scanner = scanner
+        self._source = source
+
+    @property
+    def source(self) -> str:
+        return self._source
+
+    def probe(self) -> str:
+        try:
+            if self._scanner.source != self.source:
+                return "unavailable"
+            return "ok" if self._scanner.available() else "unavailable"
+        except PermissionError:
+            return "needs_permission"
+        except (SourceUnavailable, OSError):
+            return "unavailable"
+
+    def init_cursor(self, lane: str) -> dict:
+        return {}
+
+    def read(
+        self, *, cursor: Any = None, lane: str = "live", limit: int = 200
+    ) -> Batch:
+        from copy import deepcopy
+
+        from ..redact import content_hash, redact
+
+        if type(limit) is not int or limit < 1:
+            raise ValueError("limit must be a positive integer")
+        if cursor is not None and not isinstance(cursor, dict):
+            raise ValueError("Invalid cursor")
+
+        def failure(status: str, note: str) -> Batch:
+            return Batch(
+                source=self.source,
+                items=[],
+                next_cursor=cursor,
+                has_more=False,
+                status=status,
+                note=note,
+            )
+
+        status = self.probe()
+        if status != "ok":
+            return failure(status, "Source not accessible")
+
+        try:
+            checkpoint = self.init_cursor(lane) if cursor is None else deepcopy(cursor)
+            result = self._scanner.scan(checkpoint, limit=limit)
+
+            if (
+                self._scanner.source != self.source
+                or result.source != self.source
+                or not isinstance(result.items, list)
+                or len(result.items) > limit
+                or not isinstance(result.cursor, dict)
+                or not isinstance(result.complete, bool)
+            ):
+                return failure("unavailable", "Invalid scan result")
+
+            items = []
+            for item in result.items:
+                if (
+                    not isinstance(item, dict)
+                    or item.get("source") != self.source
+                    or not isinstance(item.get("text"), str)
+                ):
+                    return failure("unavailable", "Invalid source item")
+                text = redact(item["text"])
+                items.append({**item, "lane": lane, "text": text, "content_hash": content_hash(text)})
+
+            return Batch(
+                source=self.source,
+                items=items,
+                next_cursor=deepcopy(result.cursor),
+                has_more=not result.complete,
+                status="ok",
+            )
+        except PermissionError:
+            return failure("needs_permission", "Source permission required")
+        except (SourceUnavailable, OSError):
+            return failure("unavailable", "Source unavailable")
+        except (TypeError, ValueError, KeyError):
+            return failure("unavailable", "Source processing failed")
+
+
 def default_readers() -> dict[str, Reader]:
     """Every built-in local reader with its standard macOS source path."""
-    return {
+    readers: dict[str, Reader] = {
         "mail": MailReader(),
         "messages": MessagesReader(),
         "calendar": CalendarReader(),
@@ -66,11 +161,26 @@ def default_readers() -> dict[str, Reader]:
         "downloads": FileReader(source="downloads"),
     }
 
+    # Explicit local roots only. Do not discover mounts or enumerate private
+    # directories when constructing a disabled source.
+    for source in (*NAS_SOURCES, *CLOUD_SOURCE_ROOTS):
+        root = Path(os.environ.get(f"JAEGER_INTAKE_{source.upper()}_ROOT", ""))
+        if root.is_absolute():
+            scanner = NasReader(source, root) if source in NAS_SOURCES else CloudReader(source, [root])
+            readers[source] = ScheduledTreeReader(scanner)
+    archive = Path(os.environ.get("JAEGER_INTAKE_CHAT_ROOT", ""))
+    tool = os.environ.get("JAEGER_INTAKE_CHAT_TOOL", "")
+    if archive.is_absolute() and tool in AIChatReader.SOURCES:
+        readers["ai_chats"] = ScheduledChatReader(archive, tool)
+    return readers
+
 
 __all__ = [
+    "CLOUD_SOURCE_ROOTS",
+    "NAS_SOURCES",
+    "SQLITE_SIDECARS",
     "AIChatReader",
     "Batch",
-    "CLOUD_SOURCE_ROOTS",
     "CalendarReader",
     "CloudReader",
     "Cursor",
@@ -81,7 +191,6 @@ __all__ = [
     "Item",
     "MailReader",
     "MessagesReader",
-    "NAS_SOURCES",
     "NasReader",
     "NotesReader",
     "PermissionDenied",
@@ -92,9 +201,9 @@ __all__ = [
     "ReaderError",
     "ReaderState",
     "RemindersReader",
-    "SQLITE_SIDECARS",
     "SQLiteSnapshot",
     "ScanResult",
+    "ScheduledTreeReader",
     "SourceReader",
     "SourceUnavailable",
     "Stats",
