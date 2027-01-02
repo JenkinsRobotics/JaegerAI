@@ -170,3 +170,18 @@ def test_focused_work_order_preserves_invariants_without_history_scan():
     assert history == [] and "Do not publish" in note
     store.list_messages.assert_not_called()
     store.sync_single_thread_context.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["intake_search", "commitments_list"])
+def test_primary_retains_knowledge_tools_while_separate_identities_do_not(name):
+    from jaeger_gateway.client_controls import requires_owner_context
+
+    tools = SimpleNamespace(list_tools=lambda: [{"name": name}])
+    assert requires_owner_context(name)
+    assert ClientToolGate(ClientControls(), tools).list_tools() == [{"name": name}]
+    scoped = frozenset(row["name"] for row in tools.list_tools() if not requires_owner_context(row["name"]))
+    restricted = ClientToolGate(ClientControls(), tools, scope=scoped)
+    assert not restricted.list_tools()
+    dispatch = Mock()
+    assert not restricted.on_tool_call(None, "tool_call", {"name": name, "arguments": {}}, dispatch).ok
+    dispatch.assert_not_called()
