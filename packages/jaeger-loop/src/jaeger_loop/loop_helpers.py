@@ -130,13 +130,24 @@ def subscription_context(loop: Any, ctx: TurnContext) -> list[dict[str, Any]]:
     model = str(getattr(loop._model, "model_id", ""))
     if model.partition(":")[0] not in {"agy", "agy-gemini", "agy-claude", "grok", "gemini-cli"}:
         return messages
+    # Drop only exact retries immediately following an empty owner cancellation.
+    # Never erase a tool action, steering, or a different instruction.
+    skipped = set()
+    for i in range(2, len(messages)):
+        request, reply, retry = messages[i - 2:i + 1]
+        if (request.get("role") == "user" and request == retry
+                and reply.get("role") == "assistant" and not reply.get("tool_calls")
+                and reply.get("content") == "Aborted: Stopped by owner"):
+            skipped.update((i - 2, i - 1))
+    if skipped:
+        messages = [m for i, m in enumerate(messages) if i not in skipped]
     # Give every new batch one full pass. Keep the latest batch intact for synthesis.
     last = next((i for i in range(len(messages) - 1, -1, -1)
                  if messages[i].get("role") == "assistant" and messages[i].get("tool_calls")), None)
     offloader = loop._context_guard.offloader
     if last is not None and offloader is not None:
         recent = sum(m.get("role") == "tool" for m in messages[last + 1:])
-        if recent and sum(len(str(m.get("content", ""))) for m in messages if m.get("role") == "tool") > 16000:
+        if recent and any(m.get("role") == "tool" and len(str(m.get("content", ""))) > 1600 for m in messages[:last]):
             try:
                 messages = loop._prune_stale_tool_outputs(messages, keep_recent=recent, offloader=offloader)
             except OSError as exc:

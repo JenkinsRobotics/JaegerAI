@@ -45,3 +45,25 @@ def test_old_results_retained_but_latest_full_batch_stays_visible(tmp_path):
     assert len(records[1]["content"]) == 6000
     name = sent[1]["content"].split("Full output: ")[1].split("]")[0]
     assert next(tmp_path.rglob(name)).read_text() == records[1]["content"]
+
+
+def test_single_large_read_and_cancelled_retry(tmp_path):
+    from jaeger_loop.loop_helpers import subscription_context
+    from jaeger_loop.turn import TurnContext
+    from jaeger_memory.store import SqliteStateMemory
+
+    model = ReplayModel([])
+    model.model_id = "agy-gemini:gemini-4-neon"
+    loop = AgentLoop(model=model, workspace=tmp_path, tools=ToolRegistry(workspace=tmp_path),
+                     memory=SqliteStateMemory(tmp_path), session_id="retry")
+    user = {"role": "user", "content": "Fix the fixture"}
+    cancelled = {"role": "assistant", "content": "Aborted: Stopped by owner"}
+    call = {"role": "assistant", "tool_calls": [{"name": "read_file"}]}
+    result = {"role": "tool", "name": "read_file", "content": "source" * 1300}
+    records = [user, cancelled, dict(user), call, result, call, {"role": "tool", "content": "ok"}]
+    sent = subscription_context(loop, TurnContext("retry", records))
+    assert sent[:2] == [user, call] and "Full output:" in sent[2]["content"]
+    assert sent[-2:] == records[-2:] and len(records[4]["content"]) == 7800
+    for replacement in [dict(cancelled, tool_calls=[{}]), dict(cancelled, content="Edited foo")]:
+        history = [user, replacement, user]
+        assert subscription_context(loop, TurnContext("retry", history)) == history
