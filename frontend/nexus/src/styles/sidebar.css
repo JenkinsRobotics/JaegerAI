@@ -1,0 +1,49 @@
+/* Keep navigation and settings in a single scroll region on short screens.
+   The fixed brand remains below the camera even while the Control Center is open. */
+@layer shell {
+  .jg-sidebar-body { display: contents; }
+
+  :root[data-jaeger-host="ios"] .jg-sidebar-body,
+  .jg-shell[data-drawer="true"] .jg-sidebar-body {
+    display: flex;
+    flex-direction: column;
+    gap: inherit;
+    width: 100%;
+    min-height: 0;
+    flex: 1;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  :root[data-jaeger-host="ios"] .jg-sidebar-scroll,
+  .jg-shell[data-drawer="true"] .jg-sidebar-scroll {
+    flex: none;
+    overflow: visible;
+  }
+}
+
+.jg-mode-picker {
+  display: flex;
+  padding: 3px;
+  margin: 4px 8px;
+  border-radius: var(--radius-md);
+  background: var(--recessed-background);
+}
+.jg-mode-picker button {
+  flex: 1;
+  padding: 7px 4px;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-md);
+  color: var(--ink-secondary);
+  font: 500 .8125rem/1.3 var(--font-sans);
+  cursor: pointer;
+}
+.jg-mode-picker button[aria-pressed=true] {
+  background: var(--control-background);
+  color: var(--ink-primary);
+  box-shadow: 0 0 0 1px var(--border-subtle);
+}
+.jg-shell[data-sidebar-collapsed=true][data-drawer=false] .jg-sidebar-footer .jg-mode-picker { display: none; }
+.jg-pin-heading { padding: 6px 12px; font-size: .8rem; color: var(--ink-secondary); }

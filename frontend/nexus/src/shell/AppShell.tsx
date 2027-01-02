@@ -306,67 +306,69 @@ export function AppShell({
           </button>
         </div>
 
-        <div className="jg-sidebar-scroll">
-          <nav className="jg-nav-group" aria-label="Primary navigation">
-            {primary.map(renderNavRow)}
-          </nav>
+        <div className="jg-sidebar-body">
+          <div className="jg-sidebar-scroll">
+            <nav className="jg-nav-group" aria-label="Primary navigation">
+              {primary.map(renderNavRow)}
+            </nav>
 
-          {(visibleAddons.length > 0 || bookmarks.length > 0) && (
-            <>
-              <div className="jg-nav-divider" role="separator" />
-              <nav className="jg-nav-group" aria-label="Pinned">
-                <span className="jg-nav-label jg-pin-heading">Pinned</span>
-                {bookmarks.map(item => (
-                  <button key={workKey(item)} className="jg-nav-row" type="button" title={item.label}
-                    aria-label={item.label} onClick={() => { setDrawerOpen(false); onBookmark(item); }}>
-                    <span className="jg-nav-icon" aria-hidden="true">
-                      {item.kind === 'project' ? <Folder size={17} /> : <FileText size={17} />}
-                    </span>
-                    <span className="jg-nav-label">{item.label}</span>
-                  </button>
-                ))}
-                {visibleAddons.map(renderNavRow)}
-              </nav>
-            </>
-          )}
-        </div>
+            {(visibleAddons.length > 0 || bookmarks.length > 0) && (
+              <>
+                <div className="jg-nav-divider" role="separator" />
+                <nav className="jg-nav-group" aria-label="Pinned">
+                  <span className="jg-nav-label jg-pin-heading">Pinned</span>
+                  {bookmarks.map(item => (
+                    <button key={workKey(item)} className="jg-nav-row" type="button" title={item.label}
+                      aria-label={item.label} onClick={() => { setDrawerOpen(false); onBookmark(item); }}>
+                      <span className="jg-nav-icon" aria-hidden="true">
+                        {item.kind === 'project' ? <Folder size={17} /> : <FileText size={17} />}
+                      </span>
+                      <span className="jg-nav-label">{item.label}</span>
+                    </button>
+                  ))}
+                  {visibleAddons.map(renderNavRow)}
+                </nav>
+              </>
+            )}
+          </div>
 
-        <div className="jg-sidebar-footer">
-          <ModePicker />
-          <button
-            type="button"
-            className="jg-nav-row"
-            aria-label="Notifications"
-            title="Notifications"
-            onClick={(e) => onFooterPopup('notifications', e.currentTarget)}
-          >
-            <span className="jg-nav-icon" aria-hidden="true"><Bell size={18} strokeWidth={1.75} /></span>
-            <span className="jg-nav-label">Notifications</span>
-            {notifVisible !== null && <span className="jg-nav-count" aria-label={`${notifVisible} unread`}>{countLabel(notifVisible)}</span>}
-          </button>
+          <div className="jg-sidebar-footer">
+            <ModePicker />
+            <button
+              type="button"
+              className="jg-nav-row"
+              aria-label="Notifications"
+              title="Notifications"
+              onClick={(e) => onFooterPopup('notifications', e.currentTarget)}
+            >
+              <span className="jg-nav-icon" aria-hidden="true"><Bell size={18} strokeWidth={1.75} /></span>
+              <span className="jg-nav-label">Notifications</span>
+              {notifVisible !== null && <span className="jg-nav-count" aria-label={`${notifVisible} unread`}>{countLabel(notifVisible)}</span>}
+            </button>
 
-          <button
-            type="button"
-            className="jg-nav-row"
-            aria-label={accountLabel}
-            title={accountLabel}
-            onClick={(e) => onFooterPopup('account', e.currentTarget)}
-          >
-            <span className="jg-nav-icon" aria-hidden="true"><User size={18} strokeWidth={1.75} /></span>
-            <span className="jg-nav-label">{accountLabel}</span>
-          </button>
+            <button
+              type="button"
+              className="jg-nav-row"
+              aria-label={accountLabel}
+              title={accountLabel}
+              onClick={(e) => onFooterPopup('account', e.currentTarget)}
+            >
+              <span className="jg-nav-icon" aria-hidden="true"><User size={18} strokeWidth={1.75} /></span>
+              <span className="jg-nav-label">{accountLabel}</span>
+            </button>
 
-          <button
-            type="button"
-            className="jg-nav-row"
-            aria-label="Settings"
-            title="Settings (⌘,)"
-            aria-current={current === 'settings' ? 'page' : undefined}
-            onClick={() => select('settings')}
-          >
-            <span className="jg-nav-icon" aria-hidden="true"><Settings size={18} strokeWidth={1.75} /></span>
-            <span className="jg-nav-label">Settings</span>
-          </button>
+            <button
+              type="button"
+              className="jg-nav-row"
+              aria-label="Settings"
+              title="Settings (⌘,)"
+              aria-current={current === 'settings' ? 'page' : undefined}
+              onClick={() => select('settings')}
+            >
+              <span className="jg-nav-icon" aria-hidden="true"><Settings size={18} strokeWidth={1.75} /></span>
+              <span className="jg-nav-label">Settings</span>
+            </button>
+          </div>
         </div>
       </aside>
 
