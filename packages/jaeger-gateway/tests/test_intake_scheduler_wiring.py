@@ -141,6 +141,12 @@ def test_resource_governor_blocks_during_owner_work_and_estop(tmp_path: Path) ->
         triage_model="qwen3.5:9b",
     )
     try:
+        # Before opt-in, ticking must skip with no reader calls
+        before_opt_in = svc.tick()
+        assert before_opt_in["ran"] is False
+        assert before_opt_in["skipped_reason"] == "no_sources_enabled"
+        assert reader.read_calls == 0
+
         svc.set_source_enabled("mail:all", True, actor="owner")
         assert svc.switches.enabled_count() == 1
 
@@ -169,6 +175,14 @@ def test_resource_governor_blocks_during_owner_work_and_estop(tmp_path: Path) ->
         assert ran["live"][0]["actions"] == 1
         assert ran["live"][0]["drafts"] == 1
         assert len(board.items) == 1
+
+        # Revoking mail:all must immediately stop further reader calls
+        svc.set_source_enabled("mail:all", False, actor="owner")
+        assert svc.switches.enabled_count() == 0
+        after_revoke = svc.tick()
+        assert after_revoke["ran"] is False
+        assert after_revoke["skipped_reason"] == "no_sources_enabled"
+        assert reader.read_calls == 1
     finally:
         svc.close()
 
