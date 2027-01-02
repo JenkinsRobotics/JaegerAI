@@ -130,6 +130,18 @@ def subscription_context(loop: Any, ctx: TurnContext) -> list[dict[str, Any]]:
     model = str(getattr(loop._model, "model_id", ""))
     if model.partition(":")[0] not in {"agy", "agy-gemini", "agy-claude", "grok", "gemini-cli"}:
         return messages
+    # Give every new batch one full pass. Keep the latest batch intact for synthesis.
+    last = next((i for i in range(len(messages) - 1, -1, -1)
+                 if messages[i].get("role") == "assistant" and messages[i].get("tool_calls")), None)
+    offloader = loop._context_guard.offloader
+    if last is not None and offloader is not None:
+        recent = sum(m.get("role") == "tool" for m in messages[last + 1:])
+        if recent and sum(len(str(m.get("content", ""))) for m in messages if m.get("role") == "tool") > 16000:
+            try:
+                messages = loop._prune_stale_tool_outputs(messages, keep_recent=recent, offloader=offloader)
+            except OSError as exc:
+                # Never discard evidence if the complete result could not be retained.
+                loop._emit("turn.retention_failed", {"error_type": type(exc).__name__})
     prior = ctx.metadata.get("_resume_assistants", ())
     if not prior:
         return messages
