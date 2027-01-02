@@ -118,15 +118,26 @@ class ScheduledChatReader:
         previous = cursor or {}
         marks = previous.get("marks") if previous.get("tool") == self.tool else None
         result = self.archive.scan(self.tool, marks)
-        # A scan's file stamps describe every returned conversation. Never advance
-        # them past an omitted record or persist raw chat text as paging state.
-        if len(result.items) > limit:
-            return Batch(self.source, status="error", next_cursor=cursor,
-                         note="Archive exceeds one scheduled batch. Use a smaller isolated export.")
+        # Keep the old file stamps until the last page. If the archive changes
+        # between polls, replay from zero and let the ledger deduplicate it.
+        import hashlib
+        import json
+
+        ordered = sorted(result.items, key=lambda item: item.source_id)
+        snapshot = hashlib.sha256(json.dumps(
+            [self.tool, result.cursor, [item.source_id for item in ordered]], sort_keys=True
+        ).encode()).hexdigest()
+        start = previous.get("offset", 0) if previous.get("snapshot") == snapshot else 0
+        if type(start) is not int or not 0 <= start < len(ordered):
+            start = 0
+        more = start + limit < len(ordered)
+        following = {"tool": self.tool, "marks": marks if more else result.cursor}
+        if more:
+            following.update(snapshot=snapshot, offset=start + limit)
         items = [
             make_item(source=self.source, source_id=f"{self.tool}:{item.source_id}",
                       title=item.title, text=item.text, link=item.link, ts=item.ts or 0.0,
                       thread_id=f"{self.tool}:{item.source_id}", lane=lane)
-            for item in result.items
+            for item in ordered[start:start + limit]
         ]
-        return Batch(self.source, items, next_cursor={"tool": self.tool, "marks": result.cursor})
+        return Batch(self.source, items, next_cursor=following, has_more=more)

@@ -224,3 +224,19 @@ def test_scheduler_chat_reader_requires_format_and_resumes(tmp_path):
     assert item["link"] and "quokka-codex-servo-bus" in item["text"]
     assert CANARY not in json.dumps(item)
     assert not reader.read(cursor=batch.next_cursor).items
+
+
+def test_archive_pages_resume_without_persisting_text(tmp_path):
+    from jaeger_memory.intake.readers.ai_chats import ScheduledChatReader
+
+    BUILDERS["claude-code"](tmp_path)
+    reader = ScheduledChatReader(tmp_path, "claude-code")
+    first = reader.read(limit=1)
+    assert len(first.items) == 1 and first.has_more
+    saved = json.dumps(first.next_cursor)
+    assert first.items[0]["text"] not in saved
+    restarted = ScheduledChatReader(tmp_path, "claude-code")
+    last = restarted.read(cursor=json.loads(saved), limit=1)
+    assert len(last.items) == 1 and not last.has_more
+    assert first.items[0]["source_id"] != last.items[0]["source_id"]
+    assert not restarted.read(cursor=last.next_cursor).items
