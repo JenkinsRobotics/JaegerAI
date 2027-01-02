@@ -406,7 +406,7 @@ def create_gateway_app(
     youtube_store = StoreView(plugins, "episodes")
     media_archive = StoreView(plugins, "archive")
     register_extension_routes(app, extensions)
-    register_plugin_routes(app, plugins)
+    register_plugin_routes(app, plugins, global_bus=global_bus)
     register_extension_slot_routes(app, plugins.slot_registry)
     register_settings_routes(
         app,

@@ -1,4 +1,5 @@
 import { workKey, type WorkItem } from './workNavigation.ts';
+import { useCatalog } from '../studios/store.ts';
 import { useState } from 'react';
 
 type Folder = { name: string; keys: string[] };
@@ -10,7 +11,7 @@ function read(storageKey: string): Library {
     const data = JSON.parse(localStorage.getItem(storageKey) || 'null');
     if (data) data.pins = Array.isArray(data.pins) ? data.pins.filter((item: WorkItem) =>
       typeof item?.id === 'string' && typeof item.label === 'string' &&
-      (item.kind === 'project' || item.kind === 'page' || (item.kind === 'asset' && typeof item.sessionId === 'string'))) : [];
+      ((item.kind === 'studio' && typeof item.project === 'string') || item.kind === 'project' || item.kind === 'page' || (item.kind === 'asset' && typeof item.sessionId === 'string'))) : [];
     if (Array.isArray(data?.folders) && data.folders.every((f: Folder) =>
       typeof f?.name === 'string' && Array.isArray(f.keys) && f.keys.every(key => typeof key === 'string'))
       && Array.isArray(data.searches) && data.searches.every((q: unknown) => typeof q === 'string')) return data;
@@ -48,6 +49,8 @@ export function useLibraryFolders(account: string) {
     save({ ...data, searches: data.searches.includes(query)
       ? data.searches.filter(q => q !== query) : [...data.searches, query] });
   }
-  return { ...data, temporary, pin, add, toggle, search };
+  const catalog = useCatalog();
+  const pins = data.pins.filter(item => item.kind !== 'studio' || catalog.some(s => s.id === item.id));
+  return { ...data, pins, temporary, pin, add, toggle, search };
 }
 export type LibraryFolders = ReturnType<typeof useLibraryFolders>;

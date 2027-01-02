@@ -282,6 +282,7 @@
 
 /* Let the dock's actual height (including notices and workspace controls)
    bound the scrollport. No overlay or guessed clearance at any width. */
+#root .nx-chat .nx-chat-main:has(> .studio-card) > .nx-chat-composer,
 #root .nx-chat .nx-chat-main:not([data-empty="true"]) > .nx-chat-composer {
   position: relative;
   inset: auto;
@@ -290,6 +291,7 @@
   width: calc(100% - 32px);
   margin-bottom: 14px;
 }
+#root .nx-chat .nx-chat-main:has(> .studio-card) > .nx-composer-fade,
 #root .nx-chat .nx-chat-main:not([data-empty="true"]) > .nx-composer-fade {
   display: none;
 }

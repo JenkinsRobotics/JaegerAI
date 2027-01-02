@@ -119,6 +119,9 @@ export class GlobalEventsClient {
       }
     };
 
+    es.addEventListener('studio.changed', () => {
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('jaeger:studio-change'));
+    });
     es.addEventListener('coordination.stream', handleFrame);
     es.addEventListener('message', handleFrame);
     es.onerror = () => {

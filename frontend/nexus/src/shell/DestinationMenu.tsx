@@ -21,7 +21,7 @@ import { InterfaceMode } from './InterfaceMode.tsx';
 const icons = {
   brief: Sun, attention: BellDot, voice: AudioLines, faces: ScanFace, devices: Monitor, droid: Bot, monitor: Activity,
   teammates: Users, workers: Activity, history: History, promotions: UserPlus, access: ShieldCheck, memory: Brain, delegation: Network,
-  inbox: Inbox, board: ListChecks, live: Radio, projects: Folders, plans: ListTree, dependencies: Workflow,
+  studios: LayoutTemplate, outputs: Download, inbox: Inbox, board: ListChecks, live: Radio, projects: Folders, plans: ListTree, dependencies: Workflow,
   failures: RotateCcw, approvals: ClipboardCheck, jobs: ListChecks, autonomy: ShieldCheck, activity: Activity,
   library: Clock, starred: Star, all: Layers, types: ListFilter, versions: History, artifacts: Link2, saved: Search,
   routines: CalendarDays, schedules: Repeat2, events: Zap, paused: PauseCircle, runs: History,

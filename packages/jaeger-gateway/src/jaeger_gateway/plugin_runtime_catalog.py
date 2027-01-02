@@ -475,6 +475,12 @@ class PluginContext:
         self.tool_entries: dict[str, Any] = {}
         self.slots: list[dict[str, str]] = []
         self._slot_registry = slot_registry
+        self.studios: dict[str, dict[str, Any]] = {}
+
+    def register_studio(self, tool: str, **options: Any) -> None:
+        from .studio_schema import declaration
+
+        self.studios[tool] = declaration(self, tool, **options)
 
     def on(self, hook_name: str, callback: Callable[[dict[str, Any]], Any]) -> None:
         if hook_name not in _SUPPORTED_HOOK_SET:

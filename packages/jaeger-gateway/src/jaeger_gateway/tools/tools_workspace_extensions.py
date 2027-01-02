@@ -234,7 +234,11 @@ def register_workspace_extension_tools(
                 "description": {"type": "string"},
                 "version": {"type": "string", "default": "0.1.0"},
                 "entry": {"type": "string", "default": "extension.py"},
-                "entry_source": {"type": "string"},
+                "entry_source": {"type": "string", "description": (
+                    "Python source. For a native Work studio, register a local callable with parameters, "
+                    "then ctx.register_studio('tool_name', title='Title', action='Run', fields={'script':'Narration'}, "
+                    "multiline=['script']). Only include declared, non-secret inputs. No publishing or approval actions."
+                )},
                 "test_source": {"type": "string"},
                 "hooks": {"type": "array", "items": {"type": "string"}},
                 "tools": {"type": "array", "items": {"type": "string"}},

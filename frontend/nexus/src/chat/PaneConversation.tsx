@@ -1,3 +1,4 @@
+import { StudioCard } from '../studios/StudioLinks.tsx';
 import { Composer } from './Composer.tsx';
 import { WorkspaceWorktreeBar } from './WorkspaceWorktreeBar.tsx';
 import { LivePlanBar } from './LivePlanBar.tsx';
@@ -63,6 +64,7 @@ export function PaneConversation({ pane }: { pane: ChatPane }) {
       />
     )}
     <div className="nx-composer-fade" aria-hidden="true" />
+    <StudioCard session={state.sessionId} tool={state.pending?.tools.find(t => t.tool === 'extension_call' && t.status === 'running')?.callId} />
     <Composer
       agentName={activeAgentName}
       focusRef={composer}

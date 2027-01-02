@@ -14,7 +14,11 @@ if TYPE_CHECKING:
     from .plugin_runtime import PluginRuntime
 
 
-def register_plugin_routes(app: web.Application, runtime: PluginRuntime) -> None:
+def register_plugin_routes(app: web.Application, runtime: PluginRuntime, *, global_bus=None) -> None:
+    from .routes_studios import register_studio_routes
+
+    register_studio_routes(app, runtime.studios, global_bus)
+
     async def list_plugins(request: web.Request) -> web.Response:
         if not is_owner_actor(request):
             return web.json_response({"ok": False, "error": "Plugin listing requires owner access."}, status=403)

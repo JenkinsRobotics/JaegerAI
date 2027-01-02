@@ -64,3 +64,9 @@ See Google's [upload API](https://developers.google.com/youtube/v3/docs/videos/i
 The Market installs a separate manifest and entry point per plugin. The Gateway owns policy, shared state, tool registries, sessions, authentication and resource limits. Each active workflow registers native tools or extension actions. Native tools retain their original approval policy. Legacy switches cannot turn on these plugins. A disable revokes cached native handlers and blocks new requests. The browser recorder checks access while open. Ordinary character presentation remains available without Avatar Production Studio.
 
 These are in-process plugins. The workflow switch controls access within Jaeger and provides no operating-system sandbox. Local data and optional packages remain in place on uninstall. The development build contains four wheels and a Nexus WebUI bundle for the matching Jaeger checkout. It requires the rest of the runtime and its optional dependencies.
+
+### Working in Studios
+
+Open **Extensions → Plugins**, install the desired pack and enable it in **Settings → Plugins**. Choose **Open … in Work**, or use **Work → Studios**. Pin a studio or project with the pin beside its tab. Avatar Production Studio provides narration and overlay tools. YouTube Director provides reference analysis, shot planning, rough cuts and narration. Generative Studio and Camera Production add image generation and clip export when enabled. Each action still needs the underlying plugin's models, assets and local dependencies.
+
+In an active chat, **Open in Work** returns to the project behind the latest studio result. Use **Regenerate** for a new version. **Library → Studio outputs** retains completed results for local review. Cancellation takes effect at checkpoints. Publisher account setup and approval remain in the dedicated YouTube Publisher owner page.

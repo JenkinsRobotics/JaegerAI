@@ -5,12 +5,13 @@ export { workSectionFromHash } from '../registry/sections.ts';
 
 const owner = {
   asset: 'library', page: 'library', task: 'board', project: 'projects',
-  plan: 'live', routine: 'routines',
+  studio: 'studios', plan: 'live', routine: 'routines',
 } as const satisfies Record<string, WorkSection>;
 
 export type WorkItem = { id: string; label: string } & (
   | { kind: 'asset'; sessionId: string }
-  | { kind: Exclude<keyof typeof owner, 'asset'> }
+  | { kind: 'studio'; project: string }
+  | { kind: Exclude<keyof typeof owner, 'asset' | 'studio'> }
 );
 
 export type Workspace = {
@@ -26,6 +27,7 @@ export function assetKey(item: { id: string; sessionId: string }) {
 }
 
 export function workKey(item: WorkItem) {
+  if (item.kind === 'studio') return JSON.stringify(['studio', item.id, item.project]);
   return item.kind === 'asset' ? assetKey(item) : JSON.stringify([item.kind, item.id]);
 }
 

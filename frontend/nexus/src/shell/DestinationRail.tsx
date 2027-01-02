@@ -87,7 +87,7 @@ export function DestinationRail({ state, foreground, toggleRequest, onFocus, onC
                 }} />
             </div>
           )}
-          {item && ['asset', 'project', 'page'].includes(item.kind) && (
+          {item && ['asset', 'project', 'page', 'studio'].includes(item.kind) && (
             <button type="button" className="nx-open-rail" onClick={() => menu.folders.pin(item)}
               aria-label={pinned ? 'Unpin from sidebar' : 'Pin to sidebar'} aria-pressed={pinned}>
               {pinned ? <PinOff size={16} /> : <Pin size={16} />}

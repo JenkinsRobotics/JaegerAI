@@ -143,6 +143,9 @@ class PluginRuntime:
                 )
                 """
             )
+        from .studio_jobs import StudioJobs
+
+        self.studios = StudioJobs(self)
         self._autoload_enabled()
 
     @property
@@ -313,6 +316,7 @@ class PluginRuntime:
                 self._load_plugin(manifests[pid], self._effective_config(manifests[pid], row["config"]))
 
     def _unload_plugin(self, plugin_id: str) -> None:
+        self.studios.revoke(plugin_id)
         loaded = self._loaded.pop(plugin_id, None)
         if loaded is not None:
             teardown = getattr(loaded.module, "teardown", None)
@@ -374,6 +378,10 @@ class PluginRuntime:
             register = getattr(module, "register", None)
             if callable(register):
                 register(ctx)
+            if manifest.id in _CATALOG_BY_ID:
+                from .market_plugins.studios import register as register_studios
+
+                register_studios(ctx)
             pack = ctx.services.get("workflow")
             if pack is not None and self._tool_host is not None:
                 try:
@@ -382,6 +390,8 @@ class PluginRuntime:
                     pack.close()
                     raise
             self._loaded[manifest.id] = _LoadedPlugin(manifest.id, mod_name, module, ctx)
+            if ctx.studios:
+                self.studios.changed()
             self._health[manifest.id] = (True, "")
             return True
         except Exception as exc:

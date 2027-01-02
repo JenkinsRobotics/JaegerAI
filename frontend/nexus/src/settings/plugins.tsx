@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CatalogPluginEntry, InstalledPlugin } from '../gateway/types'
+import { StudioLinks } from '../studios/StudioLinks.tsx'
+import { refreshStudios } from '../studios/store.ts'
 import type { TabProps } from './shared'
 
 type Row = Record<string, unknown>
@@ -136,6 +138,7 @@ export default function Page({ gateway, open, installedOnly }: TabProps & { inst
     if (owner !== generation.current) return null
     const parsed = catalog(settingsSnap)
     setSnapshot({ api, data: parsed })
+    void refreshStudios()
     if (runtimeRes) {
       setInstalled(runtimeRes.plugins)
       setPluginsDir(runtimeRes.pluginsDir)
@@ -274,8 +277,9 @@ export default function Page({ gateway, open, installedOnly }: TabProps & { inst
             {meta?.error && <p role="alert">{meta.error}</p>}
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            {meta?.enabled && meta.loaded && <StudioLinks plugin={meta.id} />}
             {meta?.enabled && meta.loaded && meta.ownerPage && (
-              <a href={meta.ownerPage} target="_blank" rel="noopener noreferrer">Open {meta.name} ↗</a>
+              <a href={meta.ownerPage} target="_blank" rel="noopener noreferrer">{meta.ownerPage.endsWith('/record') ? 'Open recorder' : 'Open ' + meta.name} ↗</a>
             )}
             {meta && gateway.setPluginEnabled && (
               <button

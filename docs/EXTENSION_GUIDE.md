@@ -127,3 +127,23 @@ Guided by [skills/workspace-extension-builder/SKILL.md](../skills/workspace-exte
 ## Creator examples
 
 [YouTube Director and Generative Studio](CREATOR_MARKET.md) are optional Market plugins. They demonstrate resumable video study, editing with original footage and local image generation under a shared model lease.
+
+## Adding a Work studio
+
+A trusted Python plugin can expose a local tool in **Work → Studios**. See the [script timer example](../examples/studios/reading_time.py). Give its source to `extension_scaffold` as `entry_source`, name the tool in `tools`, run `extension_test` and review the code before enabling it in **Settings → Plugins**. A studio needs no client rebuild. Use a separate declaration for each action.
+
+```python
+ctx.register_studio(
+    "reading_time",
+    title="Script timer",
+    action="Estimate duration",
+    fields={"script": "Narration", "pace": "Words per minute"},
+    multiline=["script"],
+)
+```
+
+Register the callable with `ctx.register_tool` first. The host derives controls from its parameter schema. Include all required fields. Supported types are string, string enum, integer, number, boolean and JSON array. Check nested data, input semantics and permissions in the handler. Return a JSON result or an error with `ok=False` and a useful `hint`. Use `jaeger_tools.registry.tool_checkpoint(message)` between stages for progress and cooperative cancellation.
+
+The client renders plain text and native controls. The local Gateway runs enabled Python plugins in process with host privileges. Only enable trusted code. Keep secrets, account actions, publication and approvals out of studio declarations. Inputs and results are retained in the profile database. For inline previews, return an absolute `path` to a uniquely named MP4, WebM, WAV, JPEG, PNG or WebP directly under `creator-drafts` or `generated-images` in the profile. Symlinks and hard links are rejected. Files stay in their original folders.
+
+Chat tool calls and Work submissions share the same history. A card belongs to the session that invoked the tool. A project started outside a chat stays in Work. Leaving a tab keeps its draft in memory. Closing a tab or reloading discards unsent edits. Submitted versions persist, including after disablement. Disabling removes the plugin's editors and shortcuts, requests cancellation and retains completed results in **Library → Studio outputs**. A stopped Gateway marks interrupted jobs on recovery and never automatically repeats a render.

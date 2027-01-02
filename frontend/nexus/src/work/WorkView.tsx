@@ -19,7 +19,10 @@ import {
   closeWork, openWork, workKey, type Workspace,
   type WorkItem, type WorkSection,
 } from './workNavigation.ts';
+import { studioOpen, useCatalog } from '../studios/store.ts';
+import type { StudioItem } from '../studios/model.ts';
 import './work-tabs.css';
+import Studios from '../studios/Studios.tsx';
 import './work-layout.css';
 
 const DestinationSetting = lazy(() => import('../settings/SettingsHome.tsx').then(m => ({ default: m.DestinationSetting })));
@@ -70,6 +73,23 @@ export function useWorkNavigation(page: string, initial: WorkSection = 'board', 
     if (target !== visible) navigate(target);
   }
   const open = (item: WorkItem) => update(openWork(state, item));
+  const catalog = useCatalog();
+  useEffect(() => {
+    if (!route) return;
+    function receive(event: Event) {
+      const item = (event as CustomEvent<StudioItem>).detail;
+      if (item?.kind === 'studio' && catalog.some(s => s.id === item.id)) open(item);
+    }
+    window.addEventListener(studioOpen, receive);
+    return () => window.removeEventListener(studioOpen, receive);
+  });
+  useEffect(() => {
+    const removed = items.filter(i => i.kind === 'studio' && !catalog.some(s => s.id === i.id));
+    if (!removed.length) return;
+    setItems(old => old.filter(i => !removed.includes(i)));
+    setPlaces(old => old.work && removed.some(item => workKey(item) === old.work?.active)
+      ? { ...old, work: { section: 'studios', active: null } } : old);
+  }, [catalog, items]);
   const close = (key: string) => update(closeWork(state, key));
   const toggle = useCallback(() => setToggle(n => n + 1), []);
   return { state, intent, select, open, close, toggle, toggleRequest, filters, setFilters };
@@ -93,7 +113,7 @@ export function WorkView({ folders, children, foreground = true, navigation, gat
   const advanced = useContext(InterfaceMode)?.mode === 'advanced';
   const { intent } = navigation;
   const selected = items.find(item => workKey(item) === active);
-  const panels = items.filter(item => (foreground && item === selected) || item.kind === 'project' || item.kind === 'page');
+  const panels = items.filter(item => (foreground && item === selected) || item.kind === 'project' || item.kind === 'page' || item.kind === 'studio');
   if (!foreground && !panels.length) return null;
   const nav = { gateway, go: onNavigate, back: () => onNavigate('chat') };
 
@@ -101,6 +121,10 @@ export function WorkView({ folders, children, foreground = true, navigation, gat
     const setting = settingFor[section];
     if (!item && setting) return <DestinationSetting id={setting} gateway={gateway} open={id => onNavigate('settings:' + id)} />;
     if (!item && children) return children;
+    if (item?.kind === 'studio' || (!item && (section === 'studios' || section === 'outputs'))) {
+      return <Studios item={item} outputs={section === 'outputs'} session={sessionId ?? ''}
+        open={open} go={onNavigate} browse={select} active={foreground && (!item || workKey(item) === active)} />;
+    }
     if (item?.kind === 'project' || (!item && (section === 'plans' || section === 'projects'))) {
       return <ProjectsPlansTab projectsOnly={!item && section === 'projects'} projectId={item?.id} onOpenProject={(id, label) => open({ kind: 'project', id, label })} />;
     }

@@ -113,6 +113,8 @@ def _default_test_source(plugin_id: str) -> str:
         "        self.hooks.setdefault(hook_name, []).append(callback)\n\n"
         "    def register_tool(self, name, handler=None, **_kwargs):\n"
         "        self.tools[name] = handler\n\n"
+        "    def register_studio(self, tool, **kwargs):\n"
+        "        if tool not in self.tools: raise ValueError('missing studio tool')\n"
         "    def register_slot(self, slot_type, name, impl, **_kwargs):\n"
         "        self.slots.append((slot_type, name, impl))\n\n\n"
         "def test_extension_register_and_teardown():\n"
@@ -280,6 +282,8 @@ def _run_isolated_validation(plugin_dir: Path, entry_name: str | None, *, timeou
         "        self.hooks.setdefault(name, []).append(cb)\n"
         "    def register_tool(self, name, handler=None, **_kw):\n"
         "        self.tools.append(str(name))\n"
+        "    def register_studio(self, tool, **kwargs):\n"
+        "        if tool not in self.tools: raise ValueError('missing studio tool')\n"
         "    def register_slot(self, slot_type, name, impl, **_kw):\n"
         "        if impl is None: raise ValueError('slot impl cannot be None')\n"
         "        self.slots.append({'slot_type': str(slot_type), 'name': str(name)})\n"
@@ -628,7 +632,10 @@ def call_extension_tool(
     if entry is None:
         raise KeyError(f"Tool {tool_name!r} is not registered by extension {plugin_id!r}.")
     try:
-        output = entry.handler(dict(arguments or {}))
+        if tool_name in loaded.context.studios:
+            output = runtime.studios.invoke(loaded.context, tool_name, dict(arguments or {}))
+        else:
+            output = entry.handler(dict(arguments or {}))
     except Exception as exc:
         runtime._health[plugin_id] = (False, str(exc))
         raise RuntimeError(f"Extension tool {plugin_id}.{tool_name} failed: {exc}") from exc
