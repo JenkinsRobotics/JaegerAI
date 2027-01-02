@@ -252,6 +252,7 @@ def _input_file(root, folders, filename, extensions):
         try:
             return media_path(root, folder, filename, extensions)
         except ValueError:
+            _LOG.debug("No accepted presenter input in this media folder")
             continue
     raise ValueError(
         f"Choose a local file in {' or '.join(folders)} with a supported extension."

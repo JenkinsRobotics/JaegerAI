@@ -39,7 +39,7 @@ def media(root, path):
         ):
             return candidate
     except (ValueError, RuntimeError, OSError):
-        pass
+        _LOG.debug("Studio media candidate could not be validated")
     return None
 
 
