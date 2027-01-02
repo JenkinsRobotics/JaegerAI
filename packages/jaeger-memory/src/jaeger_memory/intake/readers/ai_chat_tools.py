@@ -177,35 +177,45 @@ def _mutate(state: dict, line: dict) -> dict:
     """VS Code chatSessions mutation log: kind 0 full state, 1 set, 2 array push/splice, 3 delete."""
     kind = line.get("kind")
     if kind == 0:
-        for key in ("state", "data", "value", "snapshot", "session"):
+        for key in ("v", "state", "data", "value", "snapshot", "session"):
             if isinstance(line.get(key), dict):
                 return dict(line[key])
         return {k: v for k, v in line.items() if k != "kind"}
     keys = line.get("k") or line.get("path") or line.get("key") or []
-    keys = [k for k in keys if isinstance(k, (str, int))] if isinstance(keys, list) else [keys]
+    keys = keys if isinstance(keys, list) else [keys]
+    if not keys or any(type(k) not in (str, int) for k in keys):
+        return state
     value = line.get("v", line.get("value"))
     target = state
     for key in keys[:-1]:
-        nxt = target.get(key) if isinstance(target, dict) else None
-        if not isinstance(nxt, (dict, list)):
-            nxt = {}
-            target[key] = nxt
-        target = nxt
-    if not keys or not isinstance(target, (dict, list)):
-        return state
+        if isinstance(target, list):
+            if type(key) is not int or not 0 <= key < len(target):
+                return state
+            target = target[key]
+        elif isinstance(target, dict):
+            target = target.setdefault(key, {})
+        else:
+            return state
     last = keys[-1]
+    if isinstance(target, list):
+        if type(last) is not int or not 0 <= last < len(target):
+            return state
+        current = target[last]
+    elif isinstance(target, dict):
+        current = target.get(last)
+    else:
+        return state
     if kind == 1:
         target[last] = value
     elif kind == 2:
-        items = value if isinstance(value, list) else [value]
-        current = target.get(last) if isinstance(target, dict) else None
+        items = [] if "v" not in line and "value" not in line else (value if isinstance(value, list) else [value])
         bucket = current if isinstance(current, list) else []
-        target[last] = bucket
-        start = line.get("start", line.get("index"))
-        if start is None:
-            bucket.extend(items)
-        else:
-            bucket[start:start + int(line.get("deleteCount", 0) or 0)] = items
+        start = line.get("i", line.get("start", line.get("index", len(bucket))))
+        # Compact journals replace the tail at i, including truncation without v.
+        count = len(bucket) if "i" in line else line.get("deleteCount", 0)
+        if type(start) is int and 0 <= start <= len(bucket) and type(count) is int and count >= 0:
+            bucket[start:start + count] = items
+            target[last] = bucket
     elif kind == 3 and isinstance(target, dict):
         target.pop(last, None)
     return state

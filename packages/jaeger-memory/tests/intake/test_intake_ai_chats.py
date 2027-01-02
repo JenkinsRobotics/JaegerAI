@@ -240,3 +240,14 @@ def test_archive_pages_resume_without_persisting_text(tmp_path):
     assert len(last.items) == 1 and not last.has_more
     assert first.items[0]["source_id"] != last.items[0]["source_id"]
     assert not restarted.read(cursor=last.next_cursor).items
+
+
+def test_vscode_nested_index_patch_preserves_messages_and_truncates_tail():
+    from jaeger_memory.intake.readers.ai_chat_tools import _mutate
+
+    state = _mutate({}, {"kind": 0, "v": {"requests": [{"message": "one", "response": ["a", "b"]}]}})
+    _mutate(state, {"kind": 1, "k": ["requests", 0, "status"], "v": "done"})
+    _mutate(state, {"kind": 2, "k": ["requests", 0, "response"], "i": 1, "v": ["c", "d"]})
+    _mutate(state, {"kind": 2, "k": ["requests", 0, "response"], "i": 2})
+    _mutate(state, {"kind": 1, "k": ["requests", 99, "status"], "v": "ignored"})
+    assert state == {"requests": [{"message": "one", "response": ["a", "c"], "status": "done"}]}
