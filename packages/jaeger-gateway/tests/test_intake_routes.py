@@ -196,3 +196,38 @@ async def test_two_gateway_listeners_share_one_polling_owner(tmp_path, monkeypat
             assert (tmp_path / "intake" / "intake.sqlite3").is_file()
         assert thread.is_alive()
     assert not thread.is_alive() and runtime.intake_service is None
+
+
+@pytest.mark.asyncio
+async def test_first_listener_can_exit_and_restart_while_ui_survives(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from aiohttp import web
+    from jaeger_gateway.routes_intake import register_intake_routes
+    from jaeger_orchestration import ResourceGovernor
+
+    monkeypatch.setenv("JAEGER_INTAKE_POLLING", "1")
+    monkeypatch.delenv("JAEGER_INTAKE_DB", raising=False)
+    runtime = SimpleNamespace(state_dir=tmp_path)
+
+    from jaeger_gateway.routes_helpers import ACTOR_KEY
+
+    @web.middleware
+    async def fixture_owner(request, handler):
+        request[ACTOR_KEY] = "owner:loopback"
+        return await handler(request)
+
+    def listener():
+        app = web.Application(middlewares=[fixture_owner])
+        register_intake_routes(app, governor=ResourceGovernor(), runtime=runtime)
+        return TestClient(TestServer(app))
+
+    async with listener() as first, listener() as ui:
+        service = runtime.intake_service
+        thread = service._thread
+        await first.close()
+        assert thread.is_alive() and (await ui.get(STATUS)).status == 200
+        async with listener():
+            assert runtime.intake_service is service and service._thread is thread
+        assert (await ui.get(STATUS)).status == 200
+    assert not thread.is_alive() and runtime.intake_service is None

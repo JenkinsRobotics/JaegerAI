@@ -61,32 +61,44 @@ def register_intake_routes(
 
         from .runtime_modules.intake_runtime_service import IntakeRuntimeService
 
-        # API and UI listeners start sequentially on the same Gateway runtime.
-        shared = getattr(runtime, "intake_service", None)
-        if shared is not None and intake_store is None:
-            state["store"] = shared.store
-            if state["index"] is None:
-                state["index"] = shared.index
-            yield
-            return
-
-        service = IntakeRuntimeService(
-            store=await asyncio.to_thread(_store), governor=governor,
-            readers=default_readers(), enable_triage=False,
-        )
-        if state["index"] is None:
-            state["index"] = service.index
+        # A runtime may serve two apps. Lease one service until the last app exits.
+        owner = runtime if intake_store is None else None
+        guard = asyncio.Lock()
+        if owner is not None:
+            guard = vars(owner).setdefault("_intake_lock", guard)
+        async with guard:
+            service = getattr(owner, "intake_service", None)
+            managed = service is None or getattr(owner, "_intake_users", 0) > 0
+            if service is None:
+                service = IntakeRuntimeService(
+                    store=await asyncio.to_thread(_store), governor=governor,
+                    readers=default_readers(), enable_triage=False,
+                )
+                try:
+                    service.start_background(interval_s=service.scheduler.config.live_interval_s)
+                except Exception:
+                    if intake_store is None:
+                        await asyncio.to_thread(service.close)
+                    raise
+                if owner is not None:
+                    owner.intake_service = service
+            if owner is not None and managed:
+                owner._intake_users = getattr(owner, "_intake_users", 0) + 1
+            state["store"] = service.store
+            state["index"] = knowledge_index if knowledge_index is not None else service.index
         try:
-            if runtime is not None and intake_store is None:
-                runtime.intake_service = service
-            service.start_background(interval_s=service.scheduler.config.live_interval_s)
             yield
         finally:
-            await asyncio.to_thread(service.stop, timeout_s=None)
-            if getattr(runtime, "intake_service", None) is service:
-                runtime.intake_service = None
-            if intake_store is None:
-                await asyncio.to_thread(service.store.close)
+            async with guard:
+                if owner is not None and managed:
+                    owner._intake_users -= 1
+                if managed and not getattr(owner, "_intake_users", 0):
+                    if owner is not None:
+                        owner.intake_service = None
+                    await asyncio.to_thread(service.stop, timeout_s=None)
+                    if intake_store is None:
+                        await asyncio.to_thread(service.store.close)
+                state["store"], state["index"] = intake_store, knowledge_index
 
     # Deployment permission is separate from owner consent for each source.
     if os.environ.get("JAEGER_INTAKE_POLLING") == "1" and callable(getattr(governor, "snapshot", None)):
