@@ -28,6 +28,7 @@ _MESSAGES = {
     "provider_busy": "The model provider is temporarily unavailable. Retry later.",
     "local_model_busy": "The local model slot is currently busy with another heavy model turn. Wait a moment and retry, or switch to a cloud model.",
     "quota": "The provider quota is exhausted. Check your account limits before retrying.",
+    "grok_tool_conflict": "Grok CLI intercepted the tool request. Select another connected model for this task and retry.",
     "provider_error": "The model request failed. Check the selected model and provider settings.",
     "setup_required": "Choose a model in setup before starting a chat.",
 }
@@ -64,6 +65,8 @@ def provider_failure(exc: Exception) -> dict[str, Any]:
                 "error": message, "reset_at": cause.reset_at}
     if isinstance(cause, PlanAccessDenied) and cause.reason in {"plan_denied", "gemini_service_disabled", "ultra_method_missing"}:
         return failure(cause.reason)
+    if any("cannot run Jaeger tools via Grok CLI" in str(e) for e in (exc, cause)):
+        return failure("grok_tool_conflict")
     text = str(exc)
     status = getattr(cause, "code", None) or getattr(exc, "status_code", None)
     reason = classify_provider_error(

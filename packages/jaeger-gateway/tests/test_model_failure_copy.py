@@ -12,3 +12,13 @@ def test_local_model_slot_busy_produces_actionable_retryable_message() -> None:
     assert res["retryable"] is True
     assert "local model slot" in res["content"].lower()
     assert "busy_with:" not in res["content"]
+
+
+def test_grok_tool_interception_is_actionable_without_leaking_provider_output() -> None:
+    error = RuntimeError("grok:example cannot run Jaeger tools via Grok CLI (private data)")
+    result = provider_failure(error)
+    assert result["error_code"] == "grok_tool_conflict"
+    assert "Grok CLI" in result["content"]
+    assert "private data" not in str(result)
+    assert not result["retryable"]
+    assert provider_failure(RuntimeError("unrelated"))["error_code"] == "provider_error"
