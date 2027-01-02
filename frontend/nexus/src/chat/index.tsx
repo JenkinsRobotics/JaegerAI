@@ -1,5 +1,5 @@
 import { Intelligence } from '../Intelligence.tsx';
-import { Drawer, Routines } from './AgentPanel.tsx';
+import { AgentSummary, Drawer, Routines } from './AgentPanel.tsx';
 // Nexus chat as a standalone module. The host mounts <ChatModule gateway={Gateway} initialSessionId? /> or calls mountChat().
 // Everything the screen knows comes from one ChatController, which is the only code in this module that touches the gateway.
 import { createRoot } from 'react-dom/client';
@@ -139,17 +139,16 @@ export function ChatModule(props: ChatModuleProps) {
         <p>Open Agent details for routines and files. Click the Jaeger mark to collapse or expand navigation.</p>
         <button onClick={()=>{closeDrawer();onOpenLayouts?.();}}>Explore layouts</button></Drawer>}
       {drawer==='agent' && <Drawer label="agent details" close={closeDrawer}>
-        <img className="nx-agent-photo" src="jaeger-mark.svg" alt=""/><h2>{name}</h2>
-        <div className="nx-agent-status" data-online={!offline}>{status}</div>
+        <AgentSummary name={name} status={status} online={!offline} />
         <Routines gateway={gateway} onOpen={onRoutines}/>
         <section className="nx-items"><strong>Items</strong>
           {items.length ? items.map((url,i)=><img key={i} src={url} alt={`Attachment ${i+1}`}/>) : <p>Files from this chat show up here.</p>}
         </section>
         <div className="nx-panel-tools">
-          <button onClick={()=>{closeDrawer();onOpenLayouts?.();}}>Layouts</button>
+          {onOpenLayouts && <button onClick={()=>{closeDrawer();onOpenLayouts();}}>Layouts</button>}
           <button onClick={()=>{closeDrawer();setHelp(true);}}>Keyboard shortcuts</button>
           <button onClick={openSetup}>Setup and suggestions</button>
-          {!simple && <button onClick={()=>{closeDrawer();onTogglePane?.();}}>Toggle browser</button>}
+          {!simple && onTogglePane && <button onClick={()=>{closeDrawer();onTogglePane();}}>Toggle browser</button>}
         </div>
       </Drawer>}
       {drawer === 'setup' && (

@@ -209,6 +209,54 @@
     outline: none;
   }
 
+  /* Modal dialogs escape the shell's safe-area grid. Reserve the system status band here too. */
+  :root[data-jaeger-host="ios"] dialog.nx-agent-dialog {
+    --drawer-inset: max(var(--jaeger-native-safe-area-top, 0px), var(--safe-top, 0px), var(--jaeger-status-island-bottom, 0px));
+    top: var(--drawer-inset);
+    height: calc(100dvh - var(--drawer-inset));
+    padding-bottom: max(16px, var(--jaeger-native-safe-area-bottom, 0px));
+    overscroll-behavior: contain;
+    scroll-padding-block: 12px;
+  }
+
+  .nx-agent-dialog .nx-panel-close,
+  .nx-agent-dialog .nx-panel-tools button {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: var(--radius-md);
+    color: var(--ink-primary);
+    background: var(--control-background);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .nx-agent-dialog .nx-panel-close {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    justify-content: center;
+    width: 44px;
+  }
+
+  .nx-agent-dialog .nx-items,
+  .nx-agent-dialog .nx-panel-tools {
+    display: grid;
+    gap: 6px;
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .nx-agent-dialog .nx-items img {
+    max-width: 100%;
+    max-height: 160px;
+    object-fit: contain;
+  }
+
+  .nx-agent-dialog .nx-overview-name { overflow-wrap: anywhere; }
+
   dialog.nx-agent-dialog::backdrop {
     background: rgba(0, 0, 0, 0.5);
   }

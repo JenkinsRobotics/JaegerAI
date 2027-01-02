@@ -55,6 +55,20 @@ export function Routines({gateway, onOpen}: {gateway: Gateway; onOpen?: () => vo
   </section>;
 }
 
+export function AgentSummary({name, online, status, avatarSrc = 'jaeger-mark.svg'}: {
+  name: string; online: boolean; status: string; avatarSrc?: string;
+}) {
+  return (
+    <div className="nx-overview-hero">
+      <div className="nx-overview-avatar-wrap">
+        <img className="nx-agent-photo" src={avatarSrc} alt="" />
+      </div>
+      <h2 className="nx-overview-name">{name}</h2>
+      <div className="nx-agent-status" data-online={online}>{status}</div>
+    </div>
+  );
+}
+
 export function AgentOverviewPane({
   gateway,
   name = 'Jaeger',
@@ -96,13 +110,7 @@ export function AgentOverviewPane({
         </header>
       )}
       <div className="nx-overview-scroll">
-        <div className="nx-overview-hero">
-          <div className="nx-overview-avatar-wrap">
-            <img className="nx-agent-photo" src={avatarSrc} alt="" />
-          </div>
-          <h2 className="nx-overview-name">{name}</h2>
-          <div className="nx-agent-status" data-online={online}>{status}</div>
-        </div>
+        <AgentSummary name={name} online={online} status={status} avatarSrc={avatarSrc} />
         <Routines gateway={gateway} onOpen={onOpenRoutines} />
       </div>
     </aside>
