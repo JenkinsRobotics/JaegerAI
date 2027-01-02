@@ -148,6 +148,10 @@ function chart(kind, t, accent, track, pos) {
 async function init({ wav, scenes, title, demo }) {
   const ch = new VrmChar(actor, marks, '/model.vrm');
   await ch.loaded;
+  // The actor stands on the right but can point all the way across the image.
+  // Shift the camera's projection so the actor layer always covers the full frame.
+  const width = 1360, height = 800, anchor = 982;
+  ch.cam.setViewOffset(width, height, width / 2 - anchor, 0, width, height);
   const { samples, sr } = readWav(Uint8Array.from(atob(wav), (c) => c.charCodeAt(0)).buffer);
   const track = analyze(samples, sr),
     driver = new AvatarPerformanceDriver('presenter');
@@ -172,7 +176,7 @@ async function init({ wav, scenes, title, demo }) {
       pulse = (a, b, c, d) => s(a, b) - s(c, d);
     const action = demo ? rehearsalCue(t, track.dur) : direction(shot, index, elapsed, track, t);
     const out = driver.step({ mood: action.emotion, playing: { id: 1, t, track }, action, level: 0 }, 1 / 30);
-    ch.draw(driver.rig, 1024, 800, 1 / 30, true);
+    ch.draw(driver.rig, width, height, 1 / 30, true);
     if (ch.gl.isContextLost()) throw Error('WebGL context lost');
     const replay = demo && clock >= 9.6 && clock < 13.8,
       hit = demo && clock >= 17.45;
@@ -229,7 +233,7 @@ async function init({ wav, scenes, title, demo }) {
         await image.decode();
         slide = { key: shot.image, image };
         // WebGL buffers can be discarded while waiting for an image decode.
-        ch.draw(driver.rig, 1024, 800, 0, true);
+        ch.draw(driver.rig, width, height, 0, true);
       }
       const img = slide.image,
         scale = Math.min(554 / img.width, 372 / img.height);
@@ -238,8 +242,8 @@ async function init({ wav, scenes, title, demo }) {
       ctx.drawImage(img, 325 - w / 2, 404 - h / 2, w, h);
     } else if (!solo) chart(shot.visual, t, accent, track, t);
     const h = (687 + 98 * dolly) * 800 / 680,
-      w = h * 1024 / 800,
-      x = 942 - w / 2,
+      w = h * width / height,
+      x = 942 - h * anchor / height,
       y = -14 - 28 * dolly;
     ctx.drawImage(actor, x, y, w, h);
     ctx.drawImage(marks, x, y, w, h);
