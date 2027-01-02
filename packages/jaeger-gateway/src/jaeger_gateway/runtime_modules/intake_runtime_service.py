@@ -238,7 +238,7 @@ class IntakeRuntimeService:
             self._thread.start()
             return True
 
-    def stop(self, *, timeout_s: float = 2.0) -> None:
+    def stop(self, *, timeout_s: float | None = 2.0) -> None:
         self._stop_event.set()
         thread = self._thread
         if thread is not None and thread.is_alive():
