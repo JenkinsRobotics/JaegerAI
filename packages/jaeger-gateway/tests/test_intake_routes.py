@@ -13,8 +13,13 @@ import json
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
-
-from jaeger_gateway import GatewayAuthPolicy, GatewayStore, RunCoordinator, SessionEventHub, create_gateway_app
+from jaeger_gateway import (
+    GatewayAuthPolicy,
+    GatewayStore,
+    RunCoordinator,
+    SessionEventHub,
+    create_gateway_app,
+)
 from jaeger_memory.intake import SOURCE_KINDS, IntakeStore
 
 OWNER = {"Sec-Fetch-Site": "same-origin"}
@@ -22,6 +27,13 @@ JSON = {"Content-Type": "application/json"}
 SOURCES = "/v1/intake/sources"
 STATUS = "/v1/intake/status"
 FAKE_SECRET = "sk-fixture0123456789abcdefghij"
+
+
+@pytest.fixture(autouse=True)
+def isolate_intake_server(monkeypatch):
+    """Model a standalone loopback API even when launched by a WebUI Gateway."""
+    monkeypatch.delenv("JAEGER_WEBUI_DIR", raising=False)
+    monkeypatch.delenv("JAEGER_WEB_PORTAL_CONFIG", raising=False)
 
 
 def _app(store: GatewayStore, intake_store: IntakeStore | None = None, *, auth: GatewayAuthPolicy | None = None):
