@@ -217,9 +217,7 @@ jobs:
       - name: Verify cross-platform installer dry-run and core tool/hygiene suites
         shell: bash
         run: |
-          SEP=":"
-          if [[ "$RUNNER_OS" == "Windows" ]]; then SEP=";"; fi
-          STANDALONE_SRC="packages/jaeger-contracts/src${SEP}packages/jaeger-models/src${SEP}packages/jaeger-tools/src${SEP}packages/jaeger-loop/src${SEP}packages/jaeger-memory/src${SEP}packages/jaeger-authority/src${SEP}packages/jaeger-orchestration/src${SEP}packages/jaeger-reliability/src${SEP}packages/jaeger-events/src${SEP}packages/jaeger-gateway/src${SEP}packages/jaeger-acp/src${SEP}packages/jaeger-mcp/src${SEP}packages/jaeger-macos/src${SEP}packages/jaeger-skills/src${SEP}packages/jaeger-cognition/src${SEP}packages/jaeger-checkpoints/src${SEP}packages/jaeger-lsp/src${SEP}packages/jaeger-protocols/src${SEP}."
+          STANDALONE_SRC="$(python -B scripts/discover_packages.py --src-paths --include-root)"
           PYTHONPATH="${STANDALONE_SRC}" python -B -m pytest -q --no-header -p no:cacheprovider \
             packages/jaeger-contracts/tests \
             packages/jaeger-tools/tests \

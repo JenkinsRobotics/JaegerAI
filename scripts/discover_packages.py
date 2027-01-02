@@ -29,6 +29,9 @@ def discover(repo_root: Path = REPO_ROOT) -> dict[str, list[str]]:
                 continue
             src = pkg / "src"
             tests = pkg / "tests"
+            # Flat distributions (e.g. Kokoro) import from the package root.
+            if not src.is_dir() and (pkg / pkg.name.replace("-", "_") / "__init__.py").is_file():
+                src = pkg
             if src.is_dir():
                 src_paths.append(src.relative_to(repo_root).as_posix())
                 package_names.append(pkg.name)

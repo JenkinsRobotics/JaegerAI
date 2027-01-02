@@ -15,7 +15,9 @@ struct ProjectPickerTest {
         try files.createSymbolicLink(at: link, withDestinationURL: outside)
         precondition(ProjectPicker.accepts(selected, root: root))
         precondition(ProjectPicker.accepts(root, root: root))
-        precondition(!ProjectPicker.accepts(outside, root: root))
+        // Workspace switching allows another project, but not the filesystem root.
+        precondition(ProjectPicker.accepts(outside, root: root))
+        precondition(!ProjectPicker.accepts(URL(fileURLWithPath: "/"), root: root))
         precondition(!ProjectPicker.accepts(link, root: root))
         precondition(!ProjectPicker.accepts(root.appendingPathComponent("gone"), root: root))
         print("Mac project scope and Unicode folder checks passed.")

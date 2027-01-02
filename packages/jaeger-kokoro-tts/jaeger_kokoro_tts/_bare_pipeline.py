@@ -201,11 +201,11 @@ class MlxBarePipeline(_EnglishVoices):
         )
 
     def _load_voice(self, voice: str) -> Any:
+        if voice in self.voices:
+            return self.voices[voice]
         import mlx.core as mx
         from mlx_audio.tts.models.kokoro.voice import load_voice_tensor
 
-        if voice in self.voices:
-            return self.voices[voice]
         packs = [load_voice_tensor(self._voice_file(one)) for one in voice.split(",")]
         pack = packs[0] if len(packs) == 1 else mx.mean(mx.stack(packs), axis=0)
         self.voices[voice] = pack

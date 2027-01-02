@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -200,6 +199,9 @@ def notify(rows: list[dict], now: float) -> None:
 
 
 def main() -> None:
+    # Only the device CLI needs POSIX locking; helpers are portable.
+    import fcntl
+
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     add = sub.add_parser("enroll")

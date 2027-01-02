@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import json
 import os
 import plistlib
@@ -248,6 +247,9 @@ def self_test():
 
 
 def main():
+    # Only the device CLI needs POSIX locking; helpers are portable.
+    import fcntl
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=ACTIONS, nargs="?")
     parser.add_argument("device", nargs="?")

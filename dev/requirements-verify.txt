@@ -6,7 +6,8 @@ pydantic>=2.7
 pyyaml>=6.0
 numpy
 # Exercise the image fixtures even on machines with no display or camera.
-pillow
+# Upstream ImageMath fix for CVE-2026-137940; replace with a patched stable wheel when released.
+Pillow @ https://github.com/python-pillow/Pillow/archive/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08.tar.gz#sha256=df52016021bf423b62e56a09d5feb303d3ff429c320df4b2dbe7dff6bff25e05
 opencv-python-headless
 pytest
 pytest-asyncio
@@ -17,3 +18,10 @@ PyJWT[crypto]>=2.10,<3
 huggingface_hub>=0.24
 pywhispercpp>=1.4
 coverage>=7.6
+soundfile>=0.13
+# Require SPDX license metadata on Python 3.11 runners.
+setuptools>=80.9
+misaki>=0.9.4
+num2words>=0.5.14
+spacy>=3.8
+en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl#sha256=1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85
