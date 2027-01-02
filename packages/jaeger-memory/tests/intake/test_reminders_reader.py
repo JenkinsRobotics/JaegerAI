@@ -127,3 +127,19 @@ def test_missing_stores_are_unavailable(tmp_path: Path) -> None:
     reader = RemindersReader(tmp_path / "nope")
     assert reader.probe() == "unavailable"
     assert reader.read(cursor=None, lane="live").status == "unavailable"
+
+
+def test_remcdreminder_follows_modified_order_across_pages(tmp_path):
+    import sqlite3
+
+    conn = sqlite3.connect(tmp_path / "Data-Test.sqlite")
+    conn.executescript("""
+        CREATE TABLE ZREMCDREMINDER (Z_PK INTEGER PRIMARY KEY, ZTITLE TEXT, ZLASTMODIFIEDDATE REAL);
+        INSERT INTO ZREMCDREMINDER VALUES (1, 'Later', 710000000);
+        INSERT INTO ZREMCDREMINDER VALUES (2, 'Earlier', 700000000);
+    """)
+    conn.close()
+    reader = RemindersReader(tmp_path)
+    page = reader.read(cursor=reader.init_cursor("backfill"), lane="backfill", limit=1)
+    assert page.items[0]["title"] == "Earlier"
+    assert reader.read(cursor=page.next_cursor, lane="backfill").items[0]["title"] == "Later"

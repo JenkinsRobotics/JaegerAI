@@ -23,19 +23,19 @@ from .base import Batch, connect_readonly, copy_with_wal, make_item, probe_path
 DEFAULT_ROOT = "~/Library/Group Containers/group.com.apple.reminders/Container_v1/Stores"
 STORE_GLOB = "Data-*.sqlite"
 
-_TABLE_CANDIDATES = ("znode", "zreminder", "zreminders", "reminders", "reminder")
+_TABLE_CANDIDATES = ("zremcdreminder", "znode", "zreminder", "zreminders", "reminders", "reminder")
 _COLUMN_CANDIDATES: dict[str, tuple[str, ...]] = {
     "title": ("ztitle1", "ztitle", "title", "name", "zsummary", "summary"),
     "notes": ("zcontent", "content", "znotes", "notes", "zdescription", "description", "body"),
     "due": ("zduedate", "duedate", "due", "due_date", "duedateutc"),
-    "completed": ("zcompleteddate", "completeddate", "completed", "completed_at", "completion_date"),
+    "completed": ("zcompletiondate", "zcompleteddate", "completeddate", "completed", "completed_at", "completion_date"),
     "modified": (
-        "zmodificationdate", "zmodifieddate", "modificationdate", "modification_date",
+        "zlastmodifieddate", "zmodificationdate", "zmodifieddate", "modificationdate", "modification_date",
         "modified", "lastmodified", "updated_at",
     ),
     "created": ("zcreationdate", "creationdate", "creation_date", "created", "created_at"),
     "identifier": ("zidentifier", "identifier", "zuuid", "uuid", "zguid", "guid"),
-    "deleted": ("zmarkedfordeletion", "markedfordeletion", "deleted", "is_deleted"),
+    "deleted": ("zmarkedfordeletion", "zmarkedfordeletiondate", "markedfordeletion", "deleted", "is_deleted"),
     "priority": ("zpriority", "priority"),
 }
 
@@ -173,10 +173,10 @@ class RemindersReader:
                 notes.append(f"{store.name}: {type(exc).__name__}")
                 continue
             emitted_here = 0
-            for row in rows:
-                item = self._item(row, schema, store.name)
-                if item is None:
-                    continue
+            pairs = [(row, self._item(row, schema, store.name)) for row in rows]
+            ordered = [(row, item) for row, item in pairs if item is not None]
+            ordered.sort(key=lambda pair: cd.sort_key(pair[1]["ts"], int(pair[0]["pk"])))
+            for row, item in ordered:
                 key = cd.sort_key(item["ts"], int(row["pk"]))
                 if after and key <= after:
                     continue
