@@ -21,7 +21,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIs(kwargs["read_only"], True)
         self.handler = args[1]
         ram = Mock()
-        ram.virtual_memory.return_value = SimpleNamespace(available=2**30, total=4**30)
+        ram.virtual_memory.return_value = SimpleNamespace(available=2**30, total=4 * 2**30)
         for stub in (
             patch.dict(sys.modules, psutil=ram),
             patch.object(
@@ -59,6 +59,7 @@ class DiagnosticsTests(unittest.TestCase):
         metrics = result["metrics"]
         self.assertEqual(metrics["disk"]["free_bytes"], 3)
         self.assertEqual(metrics["memory"]["available_bytes"], 2**30)
+        self.assertEqual(metrics["memory"]["total_bytes"], 4 * 2**30)
         self.assertEqual(metrics["gateway"], "healthy")
         self.assertEqual(
             metrics["signing"], {"status": "valid", "expires_at": 1800000000}
