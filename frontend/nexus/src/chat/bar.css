@@ -156,7 +156,7 @@
     .mp .nb-search { grid-template-columns: minmax(0, 1fr) 66px; }
     .mp .mp-provider { grid-column: 1 / -1; }
   }
-  @container model-menu (max-height: 290px) {
+  @container model-menu (max-height: 440px) {
     .nb-popup .mp { overflow-y: auto; }
     .mp > * { flex-shrink: 0; }
     .mp .mp-list { flex: none; overflow: visible; }
