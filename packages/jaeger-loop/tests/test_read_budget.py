@@ -135,3 +135,24 @@ def test_real_read_file_offsets_grant_only_forward_pages():
         assert _read_slice_key(args) == _read_slice_key({"start_line": start, "end_line": start + 19})
     for offset, limit in [(161, 20), (175, 20), (181, 19)]:
         assert not budget.check_and_record("read_file", {"path": "pages.txt", "offset": offset, "limit": limit}).allowed
+
+
+def test_failed_read_summary_pauses_without_dumping_file_contents(tmp_path: Path) -> None:
+    tools = ToolRegistry(workspace=tmp_path)
+    tools.register(ToolSpec(
+        name="read_file", description="Read file",
+        schema={"type": "object", "properties": {"path": {"type": "string"}}},
+        handler=lambda args: ToolResult("read_file", True, output="private first line"),
+        read_only=True,
+    ))
+    batch = [{"name": "read_file", "arguments": {"path": f"item_{i}.py"}} for i in range(4)]
+    model = ReplayModel([{"content": "", "tool_calls": batch}, RuntimeError("summary unavailable")])
+    loop = AgentLoop(model=model, tools=tools, workspace=tmp_path, progressive_tools=False)
+    loop._read_budget = ReadBudget(max_reads_per_file=2, max_reads_per_turn=2, workspace=tmp_path)
+    result = loop.run_turn("Audit the project and fix any issue.")
+    assert result["verdict"] == "budget_exhausted"
+    assert "checkpoint_id" in result
+    assert "Paused" in result["content"] and "unverified" in result["content"]
+    assert "private first line" not in result["content"]
+    assert sum(t["ok"] for t in result["tool_calls"]) == 2
+    assert len(model.calls) == 2
