@@ -401,7 +401,7 @@ def _bound_calls(loop, tool_calls, remaining_tool_calls, mutation_limit):
     return bounded_tool_calls, tool_calls_truncated, mutation_batch_truncated
 
 
-def _initial_context(loop: AgentLoop, prompt: str, history) -> tuple[TurnContext, set[str]]:
+def _initial_context(loop: AgentLoop, prompt: str, history, user_request=None) -> tuple[TurnContext, set[str]]:
     volatile_tail = loop._volatile_system_suffix.strip()
     milestone_rule = loop._turn_milestone_rule.strip()
     if milestone_rule:
@@ -417,6 +417,7 @@ def _initial_context(loop: AgentLoop, prompt: str, history) -> tuple[TurnContext
         {"role": "user", "content": user_content},
     ]
     ctx = TurnContext(session_id=loop._session_id, messages=messages)
+    resume_progress(loop, ctx, user_request or prompt)
     used_call_ids = {str(row["tool_call_id"]) for row in messages if row.get("tool_call_id")}
     for row in messages:
         used_call_ids.update(
@@ -574,8 +575,7 @@ def execute_turn(
     try:
         loop._apply_turn_toolset_routing(prompt, user_request=user_request)
         loop._compactions_in_turn = 0
-        ctx, used_call_ids = _initial_context(loop, prompt, history)
-        resume_progress(loop, ctx, user_request or prompt)
+        ctx, used_call_ids = _initial_context(loop, prompt, history, user_request)
         issued_call_ids: set[str] = set()
         liveness_wd = _start_liveness_watchdog(loop, ctx, mailbox=mailbox, cancel_scope=cancel_scope)
         liveness_token = ACTIVE_LIVENESS_WATCHDOG.set(liveness_wd)

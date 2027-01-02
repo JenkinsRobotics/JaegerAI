@@ -460,7 +460,8 @@ def resume_progress(loop, ctx, request):
         return
     try:
         saved = latest(ctx.session_id)
-    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        loop._emit("turn.checkpoint_load_failed", {"error_type": type(exc).__name__})
         return
     progress = saved.get("progress") if isinstance(saved, Mapping) else None
     if not isinstance(progress, Mapping) or progress.get("session") != ctx.session_id:
