@@ -44,7 +44,7 @@ details{margin-top:24px}summary{cursor:pointer;font-weight:600}
 <p id="receipt" role="status"></p>
 <div id="review" hidden>
 <video id="preview" controls playsinline preload="metadata"></video>
-<a id="download" download>Save MP4</a>
+<button id="download" type="button">Save MP4</button>
 </div>
 </section>
 <script>
@@ -66,11 +66,28 @@ details{margin-top:24px}summary{cursor:pointer;font-weight:600}
      const result=await response.json(), draft=result.output;
      if(!result.ok||!draft?.ok){receipt.textContent=draft?.hint||result.error||'Check plugin settings.';return}
      const url=root+'drafts/'+encodeURIComponent(draft.file);
-     el('preview').src=el('download').href=url;el('download').download=draft.file;el('review').hidden=false;
+     el('preview').src=url;el('download').dataset.file=draft.file;el('review').hidden=false;
      receipt.textContent=draft.avatar+' · '+draft.duration_s+' seconds · Saved in creator-drafts';
    }catch{receipt.textContent='Connection lost. Check creator-drafts before retrying.'}
    finally{render.disabled=demo.disabled=false}
  }
+ // A native download can lose the embedded browser's authentication headers.
+ // Fetch through this page, then give the browser a local object URL.
+ el('download').onclick=async()=>{
+   const button=el('download'),file=button.dataset.file;
+   if(!file||button.disabled)return;
+   button.disabled=true;button.textContent='Preparing MP4…';
+   try{
+     const response=await fetch(root+'drafts/'+encodeURIComponent(file),{cache:'no-store',redirect:'error'});
+     if(!response.ok||!response.headers.get('content-type')?.startsWith('video/mp4'))throw Error();
+     const blob=await response.blob();
+     if(!blob.size)throw Error();
+     const link=document.createElement('a'),url=URL.createObjectURL(blob);
+     link.href=url;link.download=file;document.body.append(link);link.click();link.remove();
+     setTimeout(()=>URL.revokeObjectURL(url),60000);
+   }catch{receipt.textContent='Could not save a copy. Your draft is still in creator-drafts.'}
+   finally{button.disabled=false;button.textContent='Save MP4'}
+ };
  render.onclick=()=>run(false);demo.onclick=()=>run(true);
 })();
 </script>
