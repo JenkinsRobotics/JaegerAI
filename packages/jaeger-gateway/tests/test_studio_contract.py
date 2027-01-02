@@ -154,3 +154,19 @@ def test_goal_boost_respects_client_ceiling():
     assert ClientControls().budget(base, goal)["max_tool_calls"] == 280
     controls = ClientControls.parse({"max_iterations": 3, "max_tool_calls": 5})
     assert controls.budget(base, goal) == {"max_steps": 3, "extra_slices": 0, "max_tool_calls": 5}
+
+
+def test_focused_work_order_preserves_invariants_without_history_scan():
+    from jaeger_gateway.runtime_modules.turn_context_builder import collect_hysteresis_history
+
+    assert not ClientControls.parse({}).focused_context
+    with pytest.raises(ValueError):
+        ClientControls.parse({"focused_context": "true"})
+    controls = ClientControls.parse({"focused_context": True})
+    store = Mock()
+    store.get_session.return_value = {"metadata": {"preserved_invariants": ["Do not publish."]}}
+    runtime = SimpleNamespace(store=store)
+    history, note = collect_hysteresis_history(runtime, "one", "test", "test", None, focused=controls.focused_context)
+    assert history == [] and "Do not publish" in note
+    store.list_messages.assert_not_called()
+    store.sync_single_thread_context.assert_not_called()

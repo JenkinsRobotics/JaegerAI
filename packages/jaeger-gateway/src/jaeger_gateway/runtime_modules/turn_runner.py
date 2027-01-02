@@ -442,7 +442,7 @@ def _execute_turn_inner(
             )
 
         recent_verbatim_newest, digest_prompt_note = collect_hysteresis_history(
-            rt, session_id, prompt, effective_prompt, images,
+            rt, session_id, prompt, effective_prompt, images, focused=client_controls.focused_context,
         )
 
         run_ctx = ACTIVE_RUN_CONTEXT.get() or {}

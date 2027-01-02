@@ -175,6 +175,7 @@ class ClientControls:
     model: str = ""
     capability_tier: str = ""
     offline_only: bool = False
+    focused_context: bool = False
 
     @classmethod
     def parse(cls, value):
@@ -182,7 +183,7 @@ class ClientControls:
             return cls()
         if not isinstance(value, dict) or set(value) - set(cls.__dataclass_fields__):
             raise ValueError("Unknown client controls")
-        for key in ("tools_enabled", "read_only_tools", "helpers_enabled", "offline_only"):
+        for key in ("tools_enabled", "read_only_tools", "helpers_enabled", "offline_only", "focused_context"):
             if key in value and not isinstance(value[key], bool):
                 raise ValueError(f"{key} must be boolean")
         for key in ("max_iterations", "max_tool_calls"):
@@ -215,6 +216,7 @@ class ClientControls:
             max_iterations=value.get("max_iterations"),
             max_tool_calls=value.get("max_tool_calls"),
             system_prompt=prompt, model=model, capability_tier=norm_tier,
+            focused_context=value.get("focused_context", False),
             offline_only=value.get("offline_only", False),
         )
 

@@ -329,14 +329,40 @@ def volatile_turn_tail(
     return (chr(10) + compiled.text) if compiled.text else ""
 
 
+def _invariant_note(rt, session_id, recent_verbatim_newest):
+    # Inject any persisted durable compaction handoff invariants if not already in verbatim history
+    handoff_note = ""
+    try:
+        from .session_lifecycle import dedupe_invariants
+
+        sess_meta = (rt.store.get_session(session_id) or {}).get("metadata") or {}
+        persisted_invs = dedupe_invariants(sess_meta.get("preserved_invariants") or [], cap=16)
+        if persisted_invs and not any("[Session context compressed]" in str(m.get("content") or "") for m in recent_verbatim_newest):
+            handoff_note = (
+                "\nPreserved session invariants from earlier compacted turns:\n"
+                + "\n".join(f"- {inv}" for inv in persisted_invs)
+            )
+    except Exception:  # noqa: BLE001
+        logger.debug("Unable to read persisted invariants for %s", session_id, exc_info=True)
+
+    return handoff_note
+
+
 def collect_hysteresis_history(
     rt: Any,
     session_id: str,
     prompt: str,
     effective_prompt: str,
     images: list[str] | None,
+    *, focused: bool = False,
 ) -> tuple[list[dict[str, Any]], str]:
     """Collect active-epoch verbatim messages using a hysteresis anchor for KV-cache stability."""
+    if focused:
+        # Explicitly self-contained work orders need neither transcript replay nor a
+        # compaction call. Preserve policy invariants and leave the chat epoch intact.
+        rt._last_auto_compactions = getattr(rt, "_last_auto_compactions", {})
+        rt._last_auto_compactions[session_id] = 0
+        return [], _invariant_note(rt, session_id, [])
     idle_gap_s = float(os.environ.get("JAEGER_THREAD_IDLE_GAP_S") or "14400")
     verbatim_cap = max(4, min(int(os.environ.get("JAEGER_VERBATIM_WINDOW_MESSAGES") or "16"), 64))
     epoch = rt.store.sync_single_thread_context(
@@ -463,21 +489,7 @@ def collect_hysteresis_history(
     rt._last_auto_compactions = getattr(rt, "_last_auto_compactions", {})
     rt._last_auto_compactions[session_id] = auto_compacted
 
-    # Inject any persisted durable compaction handoff invariants if not already in verbatim history
-    handoff_note = ""
-    try:
-        from .session_lifecycle import dedupe_invariants
-
-        sess_meta = (rt.store.get_session(session_id) or {}).get("metadata") or {}
-        persisted_invs = dedupe_invariants(sess_meta.get("preserved_invariants") or [], cap=16)
-        if persisted_invs and not any("[Session context compressed]" in str(m.get("content") or "") for m in recent_verbatim_newest):
-            handoff_note = (
-                "\nPreserved session invariants from earlier compacted turns:\n"
-                + "\n".join(f"- {inv}" for inv in persisted_invs)
-            )
-    except Exception:  # noqa: BLE001
-        logger.debug("Unable to read persisted invariants for %s", session_id, exc_info=True)
-
+    handoff_note = _invariant_note(rt, session_id, recent_verbatim_newest)
     combined_digest = rt.store._merge_rolling_digest(rolling_digest, overflow_topics, cap=8)  # noqa: SLF001
     digest_prompt_note = handoff_note
     if combined_digest:
