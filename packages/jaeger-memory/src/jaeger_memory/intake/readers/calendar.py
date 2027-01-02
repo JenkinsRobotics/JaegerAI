@@ -40,6 +40,7 @@ _CANDIDATE_TABLES = (
     "calendar_items",
     "calendaritems",
     "calendar_item",
+    "calendaritem",
     "events",
     "event",
 )
@@ -54,7 +55,7 @@ _COLUMN_CANDIDATES: dict[str, tuple[str, ...]] = {
         "zlastmodifieddate", "zlastmodified", "zmodifieddate", "zmodificationdate",
         "last_modified", "lastmodified", "modified_date", "modification_date", "updated_at", "modified",
     ),
-    "uid": ("zuid", "uid", "zcalendaruid", "calendaruid", "guid", "zguid"),
+    "uid": ("zuid", "uid", "zcalendaruid", "calendaruid", "guid", "zguid", "uuid"),
 }
 
 
@@ -137,7 +138,7 @@ class CalendarReader:
         cols = {str(r[1]).lower(): str(r[1]) for r in conn.execute(f"PRAGMA table_info('{table}')")}
         if not cols:
             return None
-        core_data = table.startswith("Z") and any(orig.startswith("Z") for orig in cols.values())
+        core_data = table.lower() == "calendaritem" or (table.startswith("Z") and any(orig.startswith("Z") for orig in cols.values()))
         mapped: dict[str, str] = {}
         for key, names in _COLUMN_CANDIDATES.items():
             for name in names:
@@ -208,15 +209,16 @@ class CalendarReader:
                         status="unavailable",
                         note="calendar store schema not recognised (no calendar-item table)",
                     )
-                pk = "ROWID" if not schema.core_data else "Z_PK"
+                pk = "Z_PK" if schema.table.startswith("Z") and schema.core_data else "ROWID"
                 rows = conn.execute(
                     f"SELECT {pk} AS pk, * FROM {_quote(schema.table)} ORDER BY {pk}"
                 ).fetchall()
                 batch = Batch(self.source, status="ok")
                 count = 0
                 last_row: Any = None
-                for row in rows:
-                    item = self._item(row, schema)
+                ordered = [(row, self._item(row, schema)) for row in rows]
+                ordered.sort(key=lambda pair: _key(pair[1]["ts"], int(pair[0]["pk"])))
+                for row, item in ordered:
                     row_key = _key(item["ts"], int(row["pk"]))
                     if after and row_key <= after:
                         continue

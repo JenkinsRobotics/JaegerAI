@@ -89,3 +89,20 @@ def test_backfill_cursor_resumes_without_duplicates(fx, calendar_root: Path) -> 
         seen.extend(i["source_id"] for i in batch.items)
         cursor = batch.next_cursor
     assert seen == [f"ev-{n}" for n in range(1, 6)]
+
+
+def test_calendaritem_uses_rowid_apple_epoch_and_cursor_order(tmp_path):
+    import sqlite3
+
+    conn = sqlite3.connect(tmp_path / "Calendar.sqlitedb")
+    conn.executescript("""
+        CREATE TABLE CalendarItem (summary TEXT, start_date REAL, last_modified REAL, UUID TEXT);
+        INSERT INTO CalendarItem VALUES ('Later', 710000000, 710000000, 'second');
+        INSERT INTO CalendarItem VALUES ('Earlier', 700000000, 700000000, 'first');
+    """)
+    conn.close()
+    reader = CalendarReader(tmp_path)
+    page = reader.read(cursor=reader.init_cursor("backfill"), lane="backfill", limit=1)
+    assert page.items[0]["ts"] == 1678307200
+    assert page.items[0]["source_id"] == "first"
+    assert reader.read(cursor=page.next_cursor, lane="backfill").items[0]["source_id"] == "second"
