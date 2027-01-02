@@ -1,4 +1,5 @@
 import json
+import logging
 import math
 import shutil
 import time
@@ -6,11 +7,14 @@ from datetime import UTC, datetime
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
+_log = logging.getLogger(__name__)
+
 
 def _load(path):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
+    except (OSError, ValueError, RecursionError) as exc:
+        _log.debug("Diagnostics state unavailable (%s)", type(exc).__name__)
         return None
 
 
@@ -75,7 +79,8 @@ def _disk(root):
     try:
         usage = shutil.disk_usage(root)
         return {"free_bytes": usage.free, "total_bytes": usage.total}
-    except OSError:
+    except OSError as exc:
+        _log.debug("Diagnostics disk unavailable (%s)", type(exc).__name__)
         return None
 
 
@@ -85,7 +90,8 @@ def _memory():
 
         usage = psutil.virtual_memory()
         return {"available_bytes": usage.available, "total_bytes": usage.total}
-    except (ImportError, OSError, RuntimeError, NotImplementedError):
+    except (ImportError, OSError, RuntimeError, NotImplementedError) as exc:
+        _log.debug("Diagnostics memory unavailable (%s)", type(exc).__name__)
         return None
 
 
