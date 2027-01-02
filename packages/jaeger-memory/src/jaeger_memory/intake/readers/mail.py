@@ -165,7 +165,13 @@ def parse_emlx(data: bytes) -> dict[str, Any]:
         msg = email.message_from_bytes(mime, policy=email.policy.default)
     except Exception:  # noqa: BLE001 - malformed fixture or truncated mail  # health: allow JH003 -- boundary handler returns structured error without crashing caller
         msg = email.message_from_bytes(mime, policy=email.policy.compat32)
-    headers = {k.lower(): _decode_header_value(msg.get(k)) for k in ("subject", "from", "to", "cc", "date", "message-id", "in-reply-to", "references")}
+    headers: dict[str, str] = {}
+    for key in ("subject", "from", "to", "cc", "date", "message-id", "in-reply-to", "references"):
+        try:
+            headers[key] = _decode_header_value(msg.get(key))
+        except (ValueError, IndexError, email.errors.HeaderParseError):
+            # Header parsing is lazy. Ignore only the malformed field, preserving the body.
+            headers[key] = ""
     ts = 0.0
     if headers["date"]:
         try:

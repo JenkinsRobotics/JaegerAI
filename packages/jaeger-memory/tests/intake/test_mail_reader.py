@@ -174,3 +174,12 @@ def test_symlinked_emlx_is_never_followed(fx, mail_root: Path, tmp_path: Path) -
     assert reader.total_estimate() == 1
     items = reader.read(cursor=reader.init_cursor("backfill"), lane="backfill", limit=5).items
     assert [i["title"] for i in items] == ["Real"]
+
+
+def test_invalid_encoded_sender_preserves_other_headers_and_body() -> None:
+    parsed = parse_emlx(
+        b"From: =?utf-8?q?A=0DB?= <a@example.org>\nSubject: Valid\n\nReadable"
+    )
+    assert "\r" not in parsed["from"]
+    assert parsed["subject"] == "Valid"
+    assert parsed["text"] == "Readable"
