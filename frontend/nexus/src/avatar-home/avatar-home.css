@@ -4,6 +4,15 @@
  */
 
 @layer components {
+  .jg-page-scroll:has(> .jg-avatar-slate) {
+    height: 100%;
+  }
+
+  .jg-avatar-slate-stage > .face.vrm {
+    position: absolute;
+    inset: 0;
+  }
+
   .jg-avatar-slate {
     position: relative;
     display: flex;
