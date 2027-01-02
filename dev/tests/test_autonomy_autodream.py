@@ -507,3 +507,21 @@ def test_autonomy_hardening_dossier_untruncated_goal_completion_backoff_and_casc
         assert ev_edit.mutating_tool_calls == 1
     finally:
         rt.close()
+
+
+def test_first_maintenance_not_starved_by_continuous_goals(tmp_path: Path):
+    calls = []
+    engine = InitiativeEngine(
+        tmp_path,
+        goal_provider=lambda: [{'goal_id': 'g1', 'title': 'Ongoing goal'}],
+        goal_executor=lambda _: (calls.append('goal') or {'acted': True}),
+        maintenance_executor=lambda _: (calls.append('maint') or {'acted': True}),
+        enabled=True, maintenance_interval_s=60.0,
+    )
+    with engine._connect() as conn:
+        conn.execute(
+            "INSERT INTO initiative_journal VALUES ('prior', 'board_worker_settled', 'failed', '', '', '{}', ?)",
+            (time.time() - 7200,),
+        )
+    asyncio.run(engine.evaluate_tick({}))
+    assert calls == ['maint']

@@ -376,12 +376,18 @@ class InitiativeEngine:
         #    and never let maintenance burn hourly slots more frequently than maintenance_interval_s!
         maint_interval = max(60.0, float(cfg.get("maintenance_interval_s") or self._maintenance_interval_s))
         last_maint = self._last_kind_at("self_maintenance")
+        # Before the first successful maintenance, age the fair-share slot from
+        # the oldest journal entry. Keep idle fallback eligible immediately.
+        fair_share_since = last_maint
+        if not last_maint and not force and not goals_only and self._maintenance_executor is not None:
+            with self._lock, self._connect() as conn:
+                first = conn.execute("SELECT MIN(created_at) FROM initiative_journal").fetchone()[0]
+            fair_share_since = float(first or now)
         maint_due = (
             not force
             and not goals_only
             and self._maintenance_executor is not None
-            and last_maint > 0.0
-            and (now - last_maint) >= maint_interval
+            and (now - fair_share_since) >= maint_interval
         )
         if maint_due:
             outcome = await self._call(self._maintenance_executor, {"drives": drives, "ctx": ctx})
@@ -504,7 +510,7 @@ class InitiativeEngine:
 
         # 3. Safe self-maintenance / memory curation heartbeat (strictly gated by maintenance_interval_s
         #    so empty goal queues never burn all hourly actions repeating AutoDream every 15 minutes)
-        if self._maintenance_executor is not None and (force or last_maint == 0.0 or (now - last_maint) >= maint_interval):
+        if not maint_due and self._maintenance_executor is not None and (force or last_maint == 0.0 or (now - last_maint) >= maint_interval):
             outcome = await self._call(self._maintenance_executor, {"drives": drives, "ctx": ctx})
             if outcome.get("acted"):
                 self._update_drives_tick(acted=True)

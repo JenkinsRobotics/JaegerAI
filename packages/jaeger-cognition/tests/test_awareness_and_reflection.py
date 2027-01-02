@@ -172,3 +172,23 @@ def test_reflector_crystallizes_recovered_workflow_and_self_patches_auto_skill(t
     proposals = dream.list_proposals()
     assert any(p["kind"] == "workflow_skill" for p in proposals)
 
+
+
+def test_complete_does_not_clear_unresolved_tool_failure(tmp_path: Path) -> None:
+    from jaeger_cognition import PostTaskReflector
+    from jaeger_memory import PersistentLearningStore
+
+    saved = []
+    ref = PostTaskReflector(
+        learning_store=PersistentLearningStore(tmp_path / 'learning.sqlite3'),
+        skill_saver=lambda name, md: saved.append(name),
+    )
+    for last in ({'tool': 'read_file', 'ok': True}, {'tool': 'shell'}, {'tool': 'shell', 'ok': False}):
+        out = ref.reflect_sync(prompt='Check the build', result={
+            'verdict': 'complete', 'tool_calls': [
+                {'tool': 'shell', 'status': 'completed'},
+                {'tool': 'shell', 'status': 'failed'}, last,
+            ],
+        })
+        assert out.lesson_kind == 'failure_reflection'
+    assert not saved
