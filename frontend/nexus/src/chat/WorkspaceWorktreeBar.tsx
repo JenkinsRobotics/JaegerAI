@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isIOSHost } from '../shell/iosBridge.ts';
+import { observeChatMenu } from './chatPopover.ts';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   Check,
@@ -60,6 +62,8 @@ export function WorkspaceWorktreeBar({
   onToggleBrowser,
   onWorkspaceChanged,
 }: WorkspaceWorktreeBarProps) {
+  const ios = isIOSHost();
+  const hostLabel = ios ? 'Gateway computer' : 'This Computer';
   const [openMenu, setOpenMenu] = useState<PopoverKind>('');
   const [defaultCwd, setDefaultCwd] = useState<string>('');
   const refreshSeq = useRef(0);
@@ -190,6 +194,12 @@ export function WorkspaceWorktreeBar({
     },
     [gateway, offline],
   );
+
+  useLayoutEffect(() => {
+    const bar = popRef.current;
+    const box = bar?.querySelector<HTMLElement>('.nx-wt-popover');
+    if (bar && box && openMenu) return observeChatMenu(box, bar, openMenu);
+  }, [openMenu]);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -393,11 +403,12 @@ export function WorkspaceWorktreeBar({
           className="nx-wt-pill nx-wt-pill-host"
           aria-haspopup="dialog"
           aria-expanded={openMenu === 'host'}
-          title={workspacePath ? `This Computer · ${workspacePath}` : 'This Computer'}
+          aria-label={hostLabel}
+          title={workspacePath ? `${hostLabel} · ${workspacePath}` : hostLabel}
           onClick={() => toggleMenu('host')}
         >
           <Monitor size={13} strokeWidth={1.8} aria-hidden="true" />
-          <span className="nx-wt-pill-text">This Computer</span>
+          <span className="nx-wt-pill-text">{hostLabel}</span>
           <ChevronDown size={11} strokeWidth={1.8} aria-hidden="true" />
         </button>
 
@@ -470,12 +481,12 @@ export function WorkspaceWorktreeBar({
         <div className={`nx-wt-popover nx-wt-popover-${placement}`} role="dialog" aria-label="Target environment">
           <div className="nx-wt-pop-head">
             <div>
-              <div className="nx-wt-pop-title">Active Target · This Computer</div>
+              <div className="nx-wt-pop-title">Active Target · {hostLabel}</div>
               <div className="nx-wt-pop-sub">
                 {activeWorktree ? 'Isolated Git worktree active' : canUseGit ? 'Direct local checkout active' : 'Local folder · ' + branchBadge.label}
               </div>
             </div>
-            <span className="nx-wt-state-badge" data-state="active">local</span>
+            <span className="nx-wt-state-badge" data-state="active">{ios ? 'Gateway' : 'local'}</span>
           </div>
           <div className="nx-wt-path-box" title={workspacePath}>
             {workspacePath || 'Default configured workspace'}
@@ -487,7 +498,7 @@ export function WorkspaceWorktreeBar({
             <button type="button" className="nx-wt-action-btn" onClick={() => { setOpenMenu(''); onOpenReview(); }}>
               <FileDiff size={11} aria-hidden="true" /> Review diff{changedCount ? ` (${changedCount})` : ''}
             </button>
-            {workspacePath && gateway.footer?.reveal && (
+            {!ios && workspacePath && gateway.footer?.reveal && (
               <button
                 type="button"
                 className="nx-wt-action-btn"

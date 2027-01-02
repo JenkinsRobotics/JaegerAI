@@ -471,3 +471,26 @@
     }
   }
 }
+
+@layer components {
+  .nx-wt-popover {
+    box-sizing: border-box;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .nx-wt-popover > * { flex-shrink: 0; }
+  :root[data-jaeger-host="ios"] .nx-wt-popover {
+    overflow-wrap: anywhere;
+  }
+  :root[data-jaeger-host="ios"] .nx-wt-path-box {
+    white-space: normal;
+    user-select: text;
+  }
+  :root[data-jaeger-host="ios"] .nx-wt-popover :is(input, select) { font-size: 16px; }
+  :root[data-jaeger-host="ios"] .nx-wt-popover .nx-wt-action-btn {
+    max-width: 100%;
+    height: auto;
+    min-height: 36px;
+  }
+  :root[data-jaeger-host="ios"] .nx-wt-popover .nx-wt-create-box { flex-wrap: wrap; }
+}
