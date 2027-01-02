@@ -292,6 +292,15 @@ def _workflows():
 
 
 BUILTIN_CATALOG: tuple[CatalogPlugin, ...] = (
+    CatalogPlugin(
+        manifest=PluginManifest(
+            id="system-diagnostics", name="System Diagnostics", version="0.1.0",
+            description="Check Gateway availability, disk space, memory and earliest iOS signing expiry on demand.",
+            author="JaegerAI", category="workspace", entry="plugin.py", hooks=(),
+            tools=("system_diagnostics",), tags=("health", "monitoring", "signing"), settings_schema=(),
+        ),
+        bundled_module="system_diagnostics",
+    ),
     *_workflows(),
     CatalogPlugin(
         manifest=PluginManifest(
