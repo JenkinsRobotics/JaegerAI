@@ -25,8 +25,29 @@ def _gateway(root):
     try:
         conn.request("GET", "/health")
         with conn.getresponse() as response:
-            return "healthy" if 200 <= response.status < 300 else "unhealthy"
-    except (OSError, HTTPException):
+            if response.status != 200:
+                return "unhealthy"
+            data = json.loads(response.read(65537))
+            if not isinstance(data, dict) or data.get("service") != "jaeger-gateway":
+                return "unknown"
+            if lock.get("pid") and data.get("pid") != lock["pid"]:
+                return "unknown"
+            if (
+                data.get("status") == "degraded"
+                or data.get("all_green") is False
+                or data.get("ok") is False
+            ):
+                return "degraded"
+            if data.get("sign_in_required") is True:
+                return "reachable"
+            if (
+                data.get("ok") is True
+                and data.get("status") == "ok"
+                and data.get("all_green") is True
+            ):
+                return "healthy"
+            return "unknown"
+    except (OSError, HTTPException, ValueError, RecursionError):
         return "unknown"
     finally:
         conn.close()

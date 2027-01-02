@@ -21,7 +21,9 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIs(kwargs["read_only"], True)
         self.handler = args[1]
         ram = Mock()
-        ram.virtual_memory.return_value = SimpleNamespace(available=2**30, total=4 * 2**30)
+        ram.virtual_memory.return_value = SimpleNamespace(
+            available=2**30, total=4 * 2**30
+        )
         for stub in (
             patch.dict(sys.modules, psutil=ram),
             patch.object(
@@ -40,6 +42,9 @@ class DiagnosticsTests(unittest.TestCase):
             self.http.return_value.getresponse.return_value.__enter__.return_value
         )
         self.response.status = 200
+        self.response.read.return_value = (
+            b'{"service":"jaeger-gateway","status":"ok","all_green":true,"ok":true}'
+        )
 
     def fixture(self, name, data):
         path = self.root / name
@@ -92,3 +97,66 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn("expired", result["markdown"])
         self.assertEqual(result["metrics"]["gateway"], "unhealthy")
         self.http.return_value.request.assert_called_once_with("GET", "/health")
+
+    def test_http_success_alone_never_proves_health(self):
+        self.fixture("run/gateway.lock", {"port": 8123, "pid": 42})
+        for body, expected in [
+            (
+                {
+                    "service": "jaeger-gateway",
+                    "pid": 42,
+                    "ok": True,
+                    "sign_in_required": True,
+                },
+                "reachable",
+            ),
+            (
+                {
+                    "service": "jaeger-gateway",
+                    "pid": 42,
+                    "status": "degraded",
+                    "all_green": False,
+                },
+                "degraded",
+            ),
+            ({"service": "unknown", "ok": True}, "unknown"),
+            (
+                {
+                    "service": "jaeger-gateway",
+                    "pid": 41,
+                    "status": "ok",
+                    "all_green": True,
+                },
+                "unknown",
+            ),
+            (None, "unknown"),
+        ]:
+            self.response.read.return_value = json.dumps(body).encode()
+            self.assertEqual(self.handler({})["metrics"]["gateway"], expected)
+
+
+def test_catalog_install_restart_disable_uninstall_reinstall(tmp_path):
+    import pytest
+    from jaeger_gateway import GatewayStore
+    from jaeger_gateway.plugin_runtime import PluginRuntime
+    from jaeger_gateway.workspace_extensions import (
+        call_extension_tool,
+        list_extension_tools,
+    )
+
+    store = GatewayStore(tmp_path / "gateway.sqlite3")
+    pid = "system-diagnostics"
+    runtime = PluginRuntime(store)
+    for _ in range(2):
+        assert not runtime.install(pid)["enabled"]
+        assert not list_extension_tools(runtime, plugin_id=pid)
+        assert runtime.set_enabled(pid, True)["loaded"]
+        runtime = PluginRuntime(store)
+        result = call_extension_tool(runtime, pid, "system_diagnostics")
+        assert result["output"]["metrics"]["disk"]["total_bytes"] > 0
+        assert "System Diagnostics" in result["output"]["markdown"]
+        runtime.set_enabled(pid, False)
+        with pytest.raises(RuntimeError):
+            call_extension_tool(runtime, pid, "system_diagnostics")
+        runtime.uninstall(pid)
+        assert not (tmp_path / "plugins" / pid).exists()
