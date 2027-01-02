@@ -592,7 +592,7 @@ export function WorkspaceWorktreeBar({
                       }
                     }
                   }}
-                  autoFocus
+                  autoFocus={!ios}
                 />
                 {(projectFilter.trim().startsWith('/') || projectFilter.trim().startsWith('~/')) && (
                   <button
@@ -730,7 +730,7 @@ export function WorkspaceWorktreeBar({
                 value={newWtName}
                 onChange={(e) => setNewWtName(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') void handleCreateWorktree(); }}
-                autoFocus
+                autoFocus={!ios}
               />
               <button
                 type="button"

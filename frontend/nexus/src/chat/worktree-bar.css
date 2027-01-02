@@ -494,3 +494,15 @@
   }
   :root[data-jaeger-host="ios"] .nx-wt-popover .nx-wt-create-box { flex-wrap: wrap; }
 }
+
+@layer components {
+  :root[data-typing-short][data-jaeger-host="ios"] .nx-cover-ws-sheet:has(.nx-wt-popover) {
+    position: relative;
+    z-index: 26;
+    margin-block: 0;
+    padding-block: 0;
+  }
+  :root[data-typing-short][data-jaeger-host="ios"] .nx-cover-ws-sheet:has(.nx-wt-popover) .nx-cover-ws-head {
+    display: none;
+  }
+}
