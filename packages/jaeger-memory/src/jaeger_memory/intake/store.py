@@ -498,10 +498,14 @@ class IntakeStore(_IntakeStoreQueriesMixin):
         *,
         source: str | None = None,
         lane: str | None = None,
+        require_enabled: bool = False,
     ) -> CommitResult:
+        if require_enabled and (not source or source_id is not None or cursor_kind is not None):
+            raise ValueError("Scheduled commits require one explicit source and lane")
         if source_id is not None and cursor_kind is not None:
             return self._commit_items_ki0(source_id, cursor_kind, None if cursor is _UNSET else cursor, items or ())
-        return self._commit_items_ki2(items=items or (), cursor=None if cursor is _UNSET else cursor, source=source, lane=lane or "live")
+        return self._commit_items_ki2(items=items or (), cursor=None if cursor is _UNSET else cursor, source=source, lane=lane or "live",
+                                      require_enabled=require_enabled)
 
     def _commit_items_ki0(self, source_id: str, cursor_kind: str, cursor: Any, items: Iterable[Mapping[str, Any]]) -> CommitResult:
         self._check_cursor_kind(cursor_kind)
@@ -565,7 +569,8 @@ class IntakeStore(_IntakeStoreQueriesMixin):
                 raise
         return CommitResult(added=added, duplicates=duplicates, cursor=next_cursor, item_ids=tuple(item_ids))
 
-    def _commit_items_ki2(self, *, items: Iterable[Mapping[str, Any]], cursor: Any, source: str | None = None, lane: str = "live") -> CommitResult:
+    def _commit_items_ki2(self, *, items: Iterable[Mapping[str, Any]], cursor: Any, source: str | None = None,
+                          lane: str = "live", require_enabled: bool = False) -> CommitResult:
         batch = list(items)
         if batch and cursor is None:
             raise ValueError("cursor is required when committing non-empty items")
@@ -579,8 +584,14 @@ class IntakeStore(_IntakeStoreQueriesMixin):
             conn = self._conn
             conn.execute("BEGIN IMMEDIATE")
             try:
+                # Writers changing consent serialize against this transaction, even
+                # on a separate connection. Items and cursor share the same check.
+                if require_enabled and (self.paused() or not self.is_enabled(source)):
+                    raise PermissionError("Intake source no longer authorized")
                 for raw in batch:
                     src = str(raw.get("source") or source or "")
+                    if require_enabled and src != source:
+                        raise PermissionError("Reader returned an unexpected source")
                     if not src:
                         raise ValueError("item missing source")
                     if inferred_source is None:

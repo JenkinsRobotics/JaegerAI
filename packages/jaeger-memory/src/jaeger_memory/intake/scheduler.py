@@ -186,15 +186,19 @@ class IntakeScheduler:
         if lane == "backfill":
             for item in batch.items:
                 item["lane"] = "backfill"
-        result = self._store.commit_items(
-            cursor=batch.next_cursor, items=batch.items, source=name, lane=lane
-        )
+        try:
+            result = self._store.commit_items(
+                cursor=batch.next_cursor, items=batch.items, source=name, lane=lane, require_enabled=True
+            )
+        except PermissionError:
+            report.status = "skipped"
+            report.note = "Source authorization changed or mismatched"
+            return report
         report.added, report.updated = result.added, result.updated
         report.cursor = batch.next_cursor
         self._store.set_source_status(name, "ok")
         report.status = "ok"
         if batch.items:
-            self._store.set_watermark(name, lane, batch.next_cursor)
             processed = self._process(result.item_ids)
             report.triaged = processed["triaged"]
             report.actions = processed["actions"]

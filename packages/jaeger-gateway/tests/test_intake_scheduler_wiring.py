@@ -313,3 +313,24 @@ def test_revocation_during_poll_discards_inflight_data(tmp_path: Path, stage: st
         assert svc.search("revokedfixture")["count"] == 0
     finally:
         svc.close()
+
+
+@pytest.mark.parametrize("change", ["revoke", "wrong_source"])
+def test_commit_rechecks_consent_before_cursor_and_item_write(tmp_path, change):
+    from jaeger_memory.intake import IntakeStore
+
+    store = IntakeStore(state_dir=tmp_path)
+    owner = IntakeStore(state_dir=tmp_path)
+    try:
+        owner.set_enabled("mail:all", True)
+        item = make_item(source="mail" if change == "revoke" else "notes",
+                         source_id="fixture", text="uncommittedfixture")
+        if change == "revoke":
+            owner.set_enabled("mail:all", False)
+        with pytest.raises(PermissionError):
+            store.commit_items(source="mail", lane="live", cursor={"seen": 1}, items=[item], require_enabled=True)
+        assert store.get_watermark("mail", "live") is None
+        assert not store.search("uncommittedfixture")
+    finally:
+        owner.close()
+        store.close()
